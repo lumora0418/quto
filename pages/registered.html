@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>🚀 Q10 Auto - 상품 등록 완료</title>
+<link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:#0d0d14; --bg2:#14141f; --bg3:#1c1c2e; --bg4:#22223a;
+    --border:#2e2e45; --red:#ff3b3b; --green:#1fd96a;
+    --blue:#3d9eff; --orange:#ff7a2f; --purple:#a78bfa;
+    --text:#eeeef5; --text2:#8888aa; --text3:#444466;
+    --font-ko: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, 'Apple SD Gothic Neo', 'Noto Sans JP', 'Malgun Gothic', sans-serif;
+  }
+  * { box-sizing:border-box; }
+  html,body {
+    margin:0; padding:0; background:var(--bg); color:var(--text);
+    font-family:var(--font-ko);
+    font-weight:500; letter-spacing:-0.01em;
+    -webkit-font-smoothing: antialiased;
+    font-size:15px;
+  }
+  body { min-height:100vh; padding:30px 20px 60px; }
+
+  /* 컨테이너 */
+  .reg-wrap { max-width:1100px; margin:0 auto; }
+
+  /* 헤더 */
+  .reg-header {
+    background:linear-gradient(135deg, #1fd96a 0%, #3d9eff 100%);
+    padding:40px 30px; border-radius:16px;
+    text-align:center; margin-bottom:30px;
+    box-shadow:0 10px 40px rgba(31,217,106,.25);
+    animation: slideDown .6s ease-out;
+  }
+  @keyframes slideDown {
+    from { opacity:0; transform:translateY(-20px); }
+    to { opacity:1; transform:translateY(0); }
+  }
+  .reg-header h1 { margin:0 0 12px; font-size:32px; font-weight:900; color:#fff; letter-spacing:-1px; }
+  .reg-header .sub { color:rgba(255,255,255,.9); font-size:16px; font-weight:500; }
+  .reg-header .stamp {
+    display:inline-block; margin-top:14px; padding:6px 18px;
+    background:rgba(0,0,0,.3); border-radius:20px;
+    font-size:13px; font-weight:700; letter-spacing:.5px;
+  }
+
+  /* 메인 그리드 */
+  .reg-grid { display:grid; grid-template-columns:280px 1fr; gap:24px; align-items:start; }
+  @media (max-width:780px) { .reg-grid { grid-template-columns:1fr; } }
+
+  /* 썸네일 카드 */
+  .reg-thumb-card {
+    background:var(--bg2); border:1px solid var(--border); border-radius:14px;
+    padding:18px; position:sticky; top:20px;
+  }
+  .reg-thumb-card .label {
+    font-size:12px; color:var(--text2); margin-bottom:10px;
+    text-transform:uppercase; letter-spacing:1px; font-weight:700;
+  }
+  .reg-thumb-img {
+    width:100%; aspect-ratio:1/1; background:#fff;
+    border-radius:10px; overflow:hidden;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .reg-thumb-img img { width:100%; height:100%; object-fit:cover; }
+  .reg-thumb-empty { color:#888; font-size:14px; }
+
+  .reg-price-card {
+    background:linear-gradient(135deg, rgba(31,217,106,.08), rgba(61,158,255,.08));
+    border:1px solid rgba(31,217,106,.3); border-radius:10px;
+    padding:14px; margin-top:14px; text-align:center;
+  }
+  .reg-price-card .price-jpy { font-size:28px; font-weight:900; color:var(--green); margin-bottom:4px; }
+  .reg-price-card .price-info { font-size:11px; color:var(--text2); }
+
+  /* 정보 카드 */
+  .reg-info-card {
+    background:var(--bg2); border:1px solid var(--border); border-radius:14px;
+    padding:24px; margin-bottom:18px;
+  }
+  .reg-info-card h2 {
+    margin:0 0 16px; font-size:18px; color:var(--text); font-weight:700;
+    display:flex; align-items:center; gap:8px;
+    padding-bottom:12px; border-bottom:1px solid var(--border);
+  }
+
+  .reg-row { display:flex; padding:10px 0; border-bottom:1px solid var(--bg3); align-items:flex-start; gap:14px; }
+  .reg-row:last-child { border-bottom:none; }
+  .reg-row .k { flex:0 0 130px; color:var(--text2); font-size:13px; padding-top:2px; }
+  .reg-row .v { flex:1; color:var(--text); font-size:14px; line-height:1.6; word-break:break-all; }
+  .reg-row .v.bold { font-weight:700; }
+  .reg-row .v.green { color:var(--green); font-weight:700; }
+  .reg-row .v.blue { color:var(--blue); font-weight:700; }
+  .reg-row .v small { color:var(--text3); }
+
+  /* 액션 버튼 */
+  .reg-actions {
+    display:flex; gap:12px; margin-top:24px; flex-wrap:wrap; justify-content:center;
+  }
+  .reg-btn {
+    padding:12px 22px; border-radius:10px; cursor:pointer; font-weight:700;
+    font-size:14px; border:none; font-family:inherit;
+    transition:all .15s; display:inline-flex; align-items:center; gap:6px;
+  }
+  .reg-btn:hover { transform:translateY(-1px); box-shadow:0 4px 12px rgba(0,0,0,.3); }
+  .reg-btn-primary { background:linear-gradient(135deg, #1fd96a, #3d9eff); color:#fff; }
+  .reg-btn-ghost { background:var(--bg3); color:var(--text); border:1px solid var(--border); }
+  .reg-btn-blue { background:rgba(61,158,255,.15); color:var(--blue); border:1px solid rgba(61,158,255,.3); }
+  .reg-btn-orange { background:rgba(255,122,47,.15); color:var(--orange); border:1px solid rgba(255,122,47,.3); }
+
+  /* 상세 미리보기 */
+  .reg-preview {
+    background:var(--bg2); border:1px solid var(--border); border-radius:14px;
+    padding:0; margin-top:24px; overflow:hidden;
+  }
+  .reg-preview-head {
+    padding:14px 20px; background:var(--bg3); border-bottom:1px solid var(--border);
+    display:flex; align-items:center; justify-content:space-between;
+  }
+  .reg-preview-head h2 { margin:0; font-size:15px; color:var(--text); }
+  .reg-preview-body {
+    background:#fff; min-height:300px; max-height:80vh; overflow:auto;
+    color:#222;
+  }
+  .reg-preview-body iframe { width:100%; min-height:600px; border:none; display:block; }
+
+  /* 토스트 */
+  .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%);
+    padding:12px 24px; background:var(--bg3); border:1px solid var(--green);
+    color:var(--green); border-radius:10px; font-weight:700; z-index:1000;
+    display:none; animation:fadeIn .3s; }
+  @keyframes fadeIn { from{opacity:0;transform:translate(-50%,10px)} to{opacity:1;transform:translate(-50%,0)} }
+</style>
+</head>
+<body>
+<div class="reg-wrap">
+  <!-- 등록 완료 헤더 -->
+  <div class="reg-header">
+    <div style="font-size:48px;line-height:1">🎉</div>
+    <h1>상품 등록 완료!</h1>
+    <div class="sub">큐텐재팬에 새 상품이 성공적으로 등록되었습니다</div>
+    <div class="stamp" id="regTime">⏰ -</div>
+  </div>
+
+  <!-- 본문 그리드 -->
+  <div class="reg-grid">
+    <!-- 좌측: 썸네일 + 가격 -->
+    <div>
+      <div class="reg-thumb-card">
+        <div class="label">📷 대표 썸네일</div>
+        <div class="reg-thumb-img" id="regThumb">
+          <span class="reg-thumb-empty">이미지 없음</span>
+        </div>
+        <div class="reg-price-card">
+          <div class="price-label" style="font-size:11px;color:var(--text2);font-weight:700;margin-bottom:4px;letter-spacing:.5px">🏷️ 큐텐 판매가</div>
+          <div class="price-jpy" id="regPriceJpy">¥0</div>
+          <div class="price-info" id="regPriceInfo">-</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 우측: 상세 정보 -->
+    <div>
+      <div class="reg-info-card">
+        <h2>📋 상품 정보</h2>
+        <div class="reg-row"><span class="k">한국어 상품명</span><span class="v bold" id="regTitle">-</span></div>
+        <div class="reg-row"><span class="k">日本語商品名</span><span class="v bold" id="regJaTitle">-</span></div>
+        <div class="reg-row"><span class="k">브랜드</span><span class="v" id="regBrand">-</span></div>
+        <div class="reg-row"><span class="k">상품 코드</span><span class="v" id="regCode">-</span></div>
+        <div class="reg-row"><span class="k">QOO10 카테고리</span><span class="v" id="regCategory">-</span></div>
+        <div class="reg-row"><span class="k">소싱 사이트</span><span class="v" id="regSite">-</span></div>
+        <div class="reg-row"><span class="k">소싱 URL</span><span class="v"><a id="regUrl" href="#" target="_blank" style="color:var(--blue);text-decoration:none">-</a></span></div>
+      </div>
+
+      <div class="reg-info-card">
+        <h2>💰 가격 / 마진 정보</h2>
+        <div class="reg-row"><span class="k">한국 구입가</span><span class="v" id="regPriceKrw">-</span></div>
+        <div class="reg-row"><span class="k">일본 판매가</span><span class="v green" id="regPriceJp2">-</span></div>
+        <div class="reg-row"><span class="k">예상 순이익</span><span class="v blue" id="regProfit">-</span></div>
+        <div class="reg-row"><span class="k">마진율</span><span class="v" id="regMargin">-</span></div>
+        <div class="reg-row"><span class="k">선택한 카드</span><span class="v" id="regCardLabel">-</span></div>
+      </div>
+
+      <!-- 액션 버튼 -->
+      <div class="reg-actions">
+        <button class="reg-btn reg-btn-primary" id="btnOpenQSM">🛒 QSM에서 확인하기</button>
+        <button class="reg-btn reg-btn-blue" id="btnOpenSheet">📊 Google Sheet 열기</button>
+        <button class="reg-btn reg-btn-orange" id="btnOpenSource">🔗 소싱 페이지 열기</button>
+        <button class="reg-btn reg-btn-ghost" id="btnCopyAll">📋 정보 전체 복사</button>
+        <button class="reg-btn reg-btn-ghost" id="btnClose">✖ 창 닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 상세페이지 미리보기 (헤더+본문+푸터 합성) -->
+  <div class="reg-preview">
+    <div class="reg-preview-head">
+      <h2>👁️ 등록된 상세페이지 미리보기 (헤더 + 본문 + 푸터)</h2>
+      <button class="reg-btn reg-btn-ghost" id="btnFullPreview" style="font-size:12px;padding:6px 14px">🔗 새 창으로 크게 보기</button>
+    </div>
+    <div class="reg-preview-body">
+      <iframe id="regPreviewFrame" sandbox="allow-same-origin"></iframe>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast">✅ 복사됨</div>
+<script src="registered.js"></script>
+</body>
+</html>

@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QSM 분석 | Q10 Auto</title>
+  <style>
+    @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css');
+    :root {
+      --bg:#0d0d14; --bg2:#14141f; --bg3:#1c1c2e; --bg4:#22223a;
+      --border:#2e2e45; --red:#ff3b3b; --green:#1fd96a;
+      --blue:#3d9eff; --orange:#ff7a2f; --purple:#a78bfa; --yellow:#ffd24a;
+      --text:#eeeef5; --text2:#8888aa; --text3:#444466;
+      --font: 'Pretendard Variable','Pretendard',-apple-system,BlinkMacSystemFont,system-ui,'Noto Sans KR',sans-serif;
+      --mono: 'JetBrains Mono','Pretendard Variable',monospace;
+    }
+    *, *::before, *::after { box-sizing:border-box; margin:0; padding:0; }
+    body {
+      background:var(--bg); color:var(--text);
+      font-family:var(--font); font-size:14px; font-weight:500;
+      min-height:100vh; -webkit-font-smoothing:antialiased;
+    }
+
+    /* ── HEADER ── */
+    .hdr {
+      display:flex; align-items:center; gap:12px;
+      padding:14px 24px; background:var(--bg2);
+      border-bottom:1px solid var(--border);
+      position:sticky; top:0; z-index:100;
+    }
+    .hdr-logo { font-family:var(--mono); font-size:18px; font-weight:700; letter-spacing:-1px; }
+    .hdr-logo .q { color:var(--red); }
+    .hdr-title { font-size:16px; font-weight:800; color:var(--text); }
+    .hdr-badge {
+      padding:3px 10px; background:rgba(61,158,255,.15);
+      border:1px solid rgba(61,158,255,.4); color:var(--blue);
+      border-radius:20px; font-size:11px; font-weight:700;
+    }
+    .hdr-r { margin-left:auto; display:flex; align-items:center; gap:8px; }
+    .btn-hdr {
+      padding:7px 14px; border-radius:8px; font-size:12px; font-weight:700;
+      cursor:pointer; font-family:var(--font); border:1px solid var(--border);
+      background:var(--bg3); color:var(--text2); transition:all .15s;
+    }
+    .btn-hdr:hover { border-color:var(--blue); color:var(--blue); }
+    .btn-hdr.primary { background:linear-gradient(135deg,var(--blue),var(--purple)); border:none; color:#fff; }
+    .btn-hdr.primary:hover { opacity:.9; transform:translateY(-1px); }
+    .btn-hdr.danger { border-color:rgba(255,59,59,.4); color:var(--red); }
+    .btn-hdr.danger:hover { background:rgba(255,59,59,.1); }
+    .status-dot { width:8px; height:8px; border-radius:50%; background:var(--text3); transition:all .3s; }
+    .status-dot.on { background:var(--green); box-shadow:0 0 8px var(--green); }
+
+    /* ── LAYOUT ── */
+    .page { max-width:1400px; margin:0 auto; padding:24px; }
+
+    /* ── ALERT BANNER ── */
+    .alert-banner {
+      display:none; align-items:center; gap:12px;
+      padding:14px 18px; margin-bottom:20px;
+      border-radius:12px; font-size:13px;
+    }
+    .alert-banner.show { display:flex; }
+    .alert-warn { background:rgba(255,122,47,.1); border:1px solid rgba(255,122,47,.4); color:var(--orange); }
+    .alert-info { background:rgba(61,158,255,.1); border:1px solid rgba(61,158,255,.35); color:var(--blue); }
+    .alert-banner strong { font-weight:800; }
+    .alert-banner .alert-btn {
+      margin-left:auto; padding:6px 14px; border-radius:7px; font-size:12px;
+      font-weight:700; cursor:pointer; border:1px solid currentColor;
+      background:transparent; color:inherit; font-family:var(--font); flex-shrink:0;
+    }
+    .alert-banner .alert-btn:hover { opacity:.8; }
+    .alert-btn-dismiss {
+      background:none; border:none; color:inherit; cursor:pointer; font-size:16px;
+      opacity:.6; padding:2px 4px; flex-shrink:0;
+    }
+    .alert-btn-dismiss:hover { opacity:1; }
+
+    /* ── PERIOD TABS ── */
+    .period-bar {
+      display:flex; align-items:center; gap:8px; margin-bottom:20px; flex-wrap:wrap;
+    }
+    .period-bar h2 { font-size:18px; font-weight:800; flex:1; }
+    .period-btn {
+      padding:7px 16px; border-radius:8px; font-size:13px; font-weight:700;
+      cursor:pointer; border:1.5px solid var(--border);
+      background:var(--bg3); color:var(--text2); font-family:var(--font); transition:all .15s;
+    }
+    .period-btn:hover { border-color:var(--blue); color:var(--blue); }
+    .period-btn.active { border-color:var(--blue); background:rgba(61,158,255,.15); color:var(--blue); }
+    .last-fetch { font-size:11px; color:var(--text3); }
+
+    /* ── KPI CARDS ── */
+    .kpi-grid {
+      display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));
+      gap:14px; margin-bottom:24px;
+    }
+    .kpi-card {
+      background:var(--bg3); border:1px solid var(--border);
+      border-radius:14px; padding:18px 20px; position:relative; overflow:hidden;
+    }
+    .kpi-card::before {
+      content:''; position:absolute; inset:0;
+      background:linear-gradient(135deg, var(--accent,transparent) 0%, transparent 60%);
+      opacity:.06; pointer-events:none;
+    }
+    .kpi-card.green { --accent: var(--green); border-color:rgba(31,217,106,.25); }
+    .kpi-card.blue  { --accent: var(--blue);  border-color:rgba(61,158,255,.25); }
+    .kpi-card.orange{ --accent: var(--orange); border-color:rgba(255,122,47,.25); }
+    .kpi-card.purple{ --accent: var(--purple); border-color:rgba(167,139,250,.25); }
+    .kpi-icon { font-size:22px; margin-bottom:10px; display:block; }
+    .kpi-label { font-size:11px; color:var(--text2); font-weight:600; text-transform:uppercase; letter-spacing:.5px; margin-bottom:6px; }
+    .kpi-val { font-size:28px; font-weight:900; font-family:var(--mono); line-height:1; }
+    .kpi-card.green .kpi-val { color:var(--green); }
+    .kpi-card.blue  .kpi-val { color:var(--blue); }
+    .kpi-card.orange .kpi-val { color:var(--orange); }
+    .kpi-card.purple .kpi-val { color:var(--purple); }
+    .kpi-sub { font-size:11px; color:var(--text3); margin-top:5px; }
+    .kpi-trend { font-size:12px; font-weight:700; margin-top:6px; }
+    .kpi-trend.up { color:var(--green); }
+    .kpi-trend.dn { color:var(--red); }
+    .kpi-skeleton { background:var(--bg4); border-radius:4px; height:28px; width:80px; animation:pulse 1.2s ease-in-out infinite; }
+    @keyframes pulse { 0%,100%{opacity:.6} 50%{opacity:.3} }
+
+    /* ── CHART SECTION ── */
+    .chart-section {
+      background:var(--bg3); border:1px solid var(--border);
+      border-radius:14px; padding:20px; margin-bottom:24px;
+    }
+    .chart-header { display:flex; align-items:center; gap:10px; margin-bottom:16px; flex-wrap:wrap; }
+    .chart-title { font-size:15px; font-weight:800; flex:1; }
+    .chart-legend { display:flex; gap:14px; }
+    .chart-legend-item { display:flex; align-items:center; gap:5px; font-size:11px; color:var(--text2); }
+    .chart-legend-dot { width:10px; height:10px; border-radius:50%; flex-shrink:0; }
+    .chart-wrap { position:relative; width:100%; height:220px; }
+    #salesChart { width:100%; height:100%; border-radius:8px; }
+    .chart-empty {
+      position:absolute; inset:0; display:flex; flex-direction:column;
+      align-items:center; justify-content:center; gap:8px;
+      color:var(--text3); font-size:13px;
+    }
+    .chart-empty-icon { font-size:36px; }
+
+    /* ── TWO-COL ── */
+    .two-col { display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-bottom:24px; }
+    @media (max-width:900px) { .two-col { grid-template-columns:1fr; } }
+
+    /* ── TABLE SECTION ── */
+    .table-section {
+      background:var(--bg3); border:1px solid var(--border);
+      border-radius:14px; overflow:hidden;
+    }
+    .table-head {
+      display:flex; align-items:center; gap:10px;
+      padding:14px 18px; border-bottom:1px solid var(--border);
+      background:var(--bg2); flex-wrap:wrap; gap:8px;
+    }
+    .table-title { font-size:14px; font-weight:800; }
+    .table-badge {
+      padding:2px 9px; background:rgba(61,158,255,.12);
+      border:1px solid rgba(61,158,255,.3); color:var(--blue);
+      border-radius:10px; font-size:11px; font-weight:700; font-family:var(--mono);
+    }
+    .table-actions { margin-left:auto; display:flex; gap:6px; align-items:center; }
+    .tbl-search {
+      padding:6px 11px; background:var(--bg4); border:1px solid var(--border);
+      border-radius:7px; color:var(--text); font-size:12px; font-family:var(--font);
+      width:180px;
+    }
+    .tbl-search:focus { outline:none; border-color:var(--blue); }
+    .tbl-filter {
+      padding:6px 10px; background:var(--bg4); border:1px solid var(--border);
+      border-radius:7px; color:var(--text); font-size:12px; cursor:pointer;
+    }
+    .tbl-btn {
+      padding:6px 12px; border-radius:7px; font-size:12px; font-weight:700;
+      cursor:pointer; border:1px solid var(--border); background:var(--bg4);
+      color:var(--text2); font-family:var(--font); transition:all .15s;
+    }
+    .tbl-btn:hover { border-color:var(--blue); color:var(--blue); }
+    .tbl-wrap { overflow-x:auto; max-height:380px; overflow-y:auto; }
+    table { width:100%; border-collapse:collapse; font-size:12px; }
+    thead { position:sticky; top:0; background:var(--bg2); z-index:1; }
+    thead th {
+      padding:10px 14px; text-align:left; font-weight:700;
+      color:var(--text2); white-space:nowrap; border-bottom:1px solid var(--border);
+    }
+    tbody tr { border-bottom:1px solid rgba(46,46,69,.5); transition:background .1s; }
+    tbody tr:hover { background:var(--bg4); }
+    tbody td { padding:10px 14px; color:var(--text); }
+    .td-mono { font-family:var(--mono); font-size:11px; }
+    .td-name { max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .td-name a { color:var(--text); text-decoration:none; }
+    .td-name a:hover { color:var(--blue); }
+
+    /* Status badges */
+    .badge {
+      display:inline-block; padding:2px 8px; border-radius:4px;
+      font-size:10px; font-weight:700; white-space:nowrap;
+    }
+    .badge-on  { background:rgba(31,217,106,.15); color:var(--green); border:1px solid rgba(31,217,106,.3); }
+    .badge-off { background:rgba(136,136,170,.12); color:var(--text3); border:1px solid var(--border); }
+    .badge-pend { background:rgba(255,122,47,.12); color:var(--orange); border:1px solid rgba(255,122,47,.3); }
+    .badge-new { background:rgba(61,158,255,.15); color:var(--blue); border:1px solid rgba(61,158,255,.3); }
+    .badge-ship { background:rgba(167,139,250,.12); color:var(--purple); border:1px solid rgba(167,139,250,.3); }
+    .badge-done { background:rgba(31,217,106,.12); color:var(--green); border:1px solid rgba(31,217,106,.3); }
+    .badge-cancel { background:rgba(255,59,59,.1); color:var(--red); border:1px solid rgba(255,59,59,.25); }
+
+    .tbl-empty { text-align:center; padding:40px 20px; color:var(--text3); }
+    .tbl-empty-icon { font-size:36px; margin-bottom:10px; }
+    .tbl-pagination {
+      display:flex; align-items:center; justify-content:center; gap:8px;
+      padding:12px; border-top:1px solid var(--border);
+    }
+    .pg-btn {
+      padding:5px 12px; border-radius:6px; font-size:12px;
+      cursor:pointer; border:1px solid var(--border); background:var(--bg4);
+      color:var(--text2); font-family:var(--font);
+    }
+    .pg-btn:hover:not(:disabled) { border-color:var(--blue); color:var(--blue); }
+    .pg-btn:disabled { opacity:.4; cursor:not-allowed; }
+    .pg-info { font-size:12px; color:var(--text3); font-family:var(--mono); }
+
+    /* ── DATA MANAGEMENT SECTION ── */
+    .data-section {
+      background:var(--bg3); border:1px solid var(--border);
+      border-radius:14px; padding:20px; margin-bottom:24px;
+    }
+    .data-section-title { font-size:15px; font-weight:800; margin-bottom:16px; display:flex; align-items:center; gap:8px; }
+    .data-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:14px; }
+    .data-card {
+      background:var(--bg4); border:1px solid var(--border);
+      border-radius:10px; padding:14px;
+    }
+    .data-card-title { font-size:12px; color:var(--text2); font-weight:700; margin-bottom:10px; display:flex; align-items:center; gap:6px; }
+    .retention-options { display:flex; flex-direction:column; gap:6px; }
+    .retention-opt {
+      display:flex; align-items:center; gap:10px;
+      padding:10px 12px; background:var(--bg3); border:1.5px solid var(--border);
+      border-radius:8px; cursor:pointer; transition:all .15s;
+    }
+    .retention-opt:hover { border-color:var(--blue); }
+    .retention-opt.selected { border-color:var(--blue); background:rgba(61,158,255,.1); }
+    .retention-opt input[type="radio"] { display:none; }
+    .retention-radio {
+      width:16px; height:16px; border-radius:50%; border:2px solid var(--border);
+      flex-shrink:0; transition:all .15s; position:relative;
+    }
+    .retention-opt.selected .retention-radio {
+      border-color:var(--blue);
+      background:radial-gradient(circle, var(--blue) 50%, transparent 50%);
+    }
+    .retention-opt-label { flex:1; }
+    .retention-opt-title { font-size:13px; font-weight:700; color:var(--text); }
+    .retention-opt-desc { font-size:10px; color:var(--text3); margin-top:2px; }
+    .retention-opt-badge { font-size:10px; padding:2px 7px; border-radius:4px; font-weight:700; }
+
+    .storage-bar-wrap { margin-top:10px; }
+    .storage-label { display:flex; justify-content:space-between; font-size:11px; color:var(--text3); margin-bottom:5px; }
+    .storage-bar { height:6px; background:var(--bg3); border-radius:3px; overflow:hidden; }
+    .storage-fill { height:100%; border-radius:3px; background:linear-gradient(90deg,var(--green),var(--blue)); transition:width .5s; }
+    .storage-fill.warn { background:linear-gradient(90deg,var(--orange),var(--red)); }
+
+    .data-action-list { display:flex; flex-direction:column; gap:8px; }
+    .data-action-btn {
+      display:flex; align-items:center; gap:10px;
+      padding:11px 14px; border-radius:9px; cursor:pointer;
+      border:1px solid var(--border); background:var(--bg3);
+      color:var(--text); font-size:12px; font-weight:600;
+      font-family:var(--font); text-align:left; transition:all .15s;
+    }
+    .data-action-btn:hover { border-color:var(--blue); }
+    .data-action-btn.danger { border-color:rgba(255,59,59,.3); }
+    .data-action-btn.danger:hover { background:rgba(255,59,59,.08); border-color:var(--red); color:var(--red); }
+    .data-action-icon { font-size:18px; flex-shrink:0; }
+    .data-action-text { flex:1; }
+    .data-action-title { font-size:12px; font-weight:700; }
+    .data-action-sub { font-size:10px; color:var(--text3); margin-top:1px; }
+
+    /* ── LOADING OVERLAY ── */
+    .loading-overlay {
+      position:fixed; inset:0; background:rgba(8,8,18,.85);
+      display:none; flex-direction:column; align-items:center; justify-content:center;
+      z-index:200; backdrop-filter:blur(4px);
+    }
+    .loading-overlay.show { display:flex; }
+    .spin { width:44px; height:44px; border:3px solid var(--border); border-top-color:var(--blue); border-radius:50%; animation:sp .7s linear infinite; margin-bottom:14px; }
+    @keyframes sp { to { transform:rotate(360deg); } }
+    .loading-text { font-size:14px; color:var(--text2); margin-bottom:8px; }
+    .loading-sub { font-size:12px; color:var(--text3); }
+
+    /* ── CONFIRM MODAL ── */
+    .modal-overlay {
+      position:fixed; inset:0; background:rgba(0,0,0,.75);
+      display:none; align-items:center; justify-content:center; z-index:300;
+      backdrop-filter:blur(4px);
+    }
+    .modal-overlay.show { display:flex; }
+    .modal-box {
+      background:var(--bg2); border:1px solid var(--border);
+      border-radius:16px; padding:28px 24px; width:92%; max-width:420px;
+      animation:popUp .2s cubic-bezier(.34,1.56,.64,1);
+    }
+    @keyframes popUp { from{opacity:0;transform:scale(.9)} to{opacity:1;transform:scale(1)} }
+    .modal-icon { font-size:40px; margin-bottom:14px; display:block; text-align:center; }
+    .modal-title { font-size:18px; font-weight:900; text-align:center; margin-bottom:8px; }
+    .modal-desc { font-size:13px; color:var(--text2); line-height:1.7; text-align:center; margin-bottom:20px; }
+    .modal-detail {
+      background:var(--bg3); border:1px solid var(--border); border-radius:9px;
+      padding:12px 14px; margin-bottom:20px; font-size:12px; color:var(--text2); line-height:1.7;
+    }
+    .modal-detail strong { color:var(--orange); }
+    .modal-btns { display:flex; gap:10px; }
+    .modal-btn {
+      flex:1; padding:12px; border-radius:10px; font-size:13px; font-weight:700;
+      cursor:pointer; border:none; font-family:var(--font); transition:all .15s;
+    }
+    .modal-btn.primary { background:linear-gradient(135deg,var(--red),var(--orange)); color:#fff; }
+    .modal-btn.primary:hover { transform:translateY(-1px); box-shadow:0 4px 16px rgba(255,59,59,.3); }
+    .modal-btn.ghost { background:var(--bg3); border:1px solid var(--border); color:var(--text2); }
+    .modal-btn.ghost:hover { border-color:var(--text); color:var(--text); }
+
+    /* ── TOAST ── */
+    .toast {
+      position:fixed; bottom:20px; left:50%; transform:translateX(-50%);
+      padding:10px 20px; border-radius:20px; font-size:13px; font-weight:600;
+      background:var(--bg3); border:1px solid var(--border); color:var(--text);
+      display:none; white-space:nowrap; z-index:400; box-shadow:0 4px 20px rgba(0,0,0,.4);
+    }
+    .toast.show { display:block; animation:toastIn .2s ease; }
+    @keyframes toastIn { from{opacity:0;transform:translateX(-50%) translateY(8px)} to{opacity:1;transform:translateX(-50%) translateY(0)} }
+    .toast.ok { color:var(--green); border-color:rgba(31,217,106,.4); }
+    .toast.err { color:var(--red); border-color:rgba(255,59,59,.4); }
+
+    /* ── EMPTY STATE ── */
+    .page-empty {
+      display:flex; flex-direction:column; align-items:center; justify-content:center;
+      min-height:60vh; gap:16px; color:var(--text3);
+    }
+    .page-empty-icon { font-size:56px; }
+    .page-empty-title { font-size:20px; font-weight:800; color:var(--text2); }
+    .page-empty-desc { font-size:13px; line-height:1.7; text-align:center; max-width:380px; }
+    .page-empty-btn {
+      padding:12px 28px; background:linear-gradient(135deg,var(--blue),var(--purple));
+      border:none; border-radius:10px; color:#fff; font-size:14px; font-weight:700;
+      cursor:pointer; font-family:var(--font); transition:all .2s;
+    }
+    .page-empty-btn:hover { transform:translateY(-2px); box-shadow:0 6px 20px rgba(61,158,255,.35); }
+
+    ::-webkit-scrollbar { width:5px; height:5px; }
+    ::-webkit-scrollbar-track { background:var(--bg); }
+    ::-webkit-scrollbar-thumb { background:var(--border); border-radius:3px; }
+  </style>
+</head>
+<body>
+
+<!-- HEADER -->
+<div class="hdr">
+  <div class="hdr-logo"><span class="q">Q</span>10</div>
+  <div class="hdr-title">📊 QSM 분석</div>
+  <div class="hdr-badge" id="hdrBadge">연결 중...</div>
+  <div class="hdr-r">
+    <div class="last-fetch" id="lastFetch"></div>
+    <div class="status-dot" id="statusDot"></div>
+    <button class="btn-hdr primary" id="btnFetch">🔄 데이터 새로고침</button>
+    <button class="btn-hdr" id="btnSettings">⚙️ 설정</button>
+  </div>
+</div>
+
+<div class="page" id="mainPage">
+
+  <!-- 보존 기간 초과 알림 배너 -->
+  <div class="alert-banner alert-warn" id="retentionBanner">
+    <span>⚠️</span>
+    <span id="retentionBannerMsg"><strong>데이터 정리 시기입니다.</strong> 보존 기간을 초과한 데이터가 있습니다.</span>
+    <button class="alert-btn" id="btnRetentionCleanup">지금 정리하기</button>
+    <button class="alert-btn-dismiss" id="btnRetentionDismiss">✕</button>
+  </div>
+
+  <!-- 저장 용량 경고 배너 -->
+  <div class="alert-banner alert-info" id="storageBanner" style="display:none">
+    <span>💾</span>
+    <span id="storageBannerMsg">저장 용량 정보</span>
+    <button class="alert-btn-dismiss" id="btnStorageDismiss">✕</button>
+  </div>
+
+  <!-- 기간 선택 -->
+  <div class="period-bar">
+    <h2>📈 판매 현황</h2>
+    <button class="period-btn active" data-period="1month">1개월</button>
+    <button class="period-btn" data-period="6months">6개월</button>
+    <button class="period-btn" data-period="1year">1년</button>
+  </div>
+
+  <!-- KPI 카드 -->
+  <div class="kpi-grid" id="kpiGrid">
+    <div class="kpi-card green">
+      <span class="kpi-icon">📦</span>
+      <div class="kpi-label">판매 중 상품</div>
+      <div class="kpi-val" id="kpiOnSale"><div class="kpi-skeleton"></div></div>
+      <div class="kpi-sub" id="kpiOnSaleSub">전체 상품 로딩 중...</div>
+    </div>
+    <div class="kpi-card blue">
+      <span class="kpi-icon">🛒</span>
+      <div class="kpi-label">신규 주문</div>
+      <div class="kpi-val" id="kpiNewOrders"><div class="kpi-skeleton"></div></div>
+      <div class="kpi-sub" id="kpiNewOrdersSub">처리 대기 중...</div>
+    </div>
+    <div class="kpi-card orange">
+      <span class="kpi-icon">💴</span>
+      <div class="kpi-label">이번 달 매출 (추정)</div>
+      <div class="kpi-val" id="kpiRevenue"><div class="kpi-skeleton"></div></div>
+      <div class="kpi-sub" id="kpiRevenueSub">집계 중...</div>
+    </div>
+    <div class="kpi-card purple">
+      <span class="kpi-icon">⏸️</span>
+      <div class="kpi-label">판매 중지 상품</div>
+      <div class="kpi-val" id="kpiStopped"><div class="kpi-skeleton"></div></div>
+      <div class="kpi-sub" id="kpiStoppedSub">재활성화 검토 필요</div>
+    </div>
+  </div>
+
+  <!-- 차트 -->
+  <div class="chart-section">
+    <div class="chart-header">
+      <div class="chart-title">📊 일별 주문 추이</div>
+      <div class="chart-legend">
+        <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#3d9eff"></div>주문 수</div>
+        <div class="chart-legend-item"><div class="chart-legend-dot" style="background:#1fd96a"></div>판매 중 상품</div>
+      </div>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="salesChart"></canvas>
+      <div class="chart-empty" id="chartEmpty">
+        <div class="chart-empty-icon">📊</div>
+        <div>데이터를 새로고침하면 차트가 표시됩니다</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 상품 목록 + 주문 현황 -->
+  <div class="two-col">
+
+    <!-- 상품 목록 -->
+    <div class="table-section">
+      <div class="table-head">
+        <div class="table-title">📦 상품 목록</div>
+        <div class="table-badge" id="productCountBadge">-</div>
+        <div class="table-actions">
+          <input type="text" class="tbl-search" id="productSearch" placeholder="🔍 상품명 검색">
+          <select class="tbl-filter" id="productFilter">
+            <option value="all">전체</option>
+            <option value="S2">판매 중</option>
+            <option value="S1">판매 중지</option>
+            <option value="S3">검수 중</option>
+          </select>
+        </div>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>상품명</th>
+              <th>판매가</th>
+              <th>재고</th>
+              <th>상태</th>
+            </tr>
+          </thead>
+          <tbody id="productTbody">
+            <tr><td colspan="4" class="tbl-empty"><div class="tbl-empty-icon">📦</div>새로고침 버튼을 눌러주세요</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="tbl-pagination" id="productPagination" style="display:none">
+        <button class="pg-btn" id="productPrev">← 이전</button>
+        <span class="pg-info" id="productPageInfo">1 / 1</span>
+        <button class="pg-btn" id="productNext">다음 →</button>
+      </div>
+    </div>
+
+    <!-- 주문 현황 -->
+    <div class="table-section">
+      <div class="table-head">
+        <div class="table-title">🛒 주문 현황</div>
+        <div class="table-badge" id="orderCountBadge">-</div>
+        <div class="table-actions">
+          <select class="tbl-filter" id="orderStatusFilter">
+            <option value="all">전체</option>
+            <option value="new">신규</option>
+            <option value="shipping">배송 중</option>
+            <option value="done">완료</option>
+            <option value="cancel">취소</option>
+          </select>
+        </div>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>상품명</th>
+              <th>금액</th>
+              <th>날짜</th>
+              <th>상태</th>
+            </tr>
+          </thead>
+          <tbody id="orderTbody">
+            <tr><td colspan="4" class="tbl-empty"><div class="tbl-empty-icon">🛒</div>새로고침 버튼을 눌러주세요</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="tbl-pagination" id="orderPagination" style="display:none">
+        <button class="pg-btn" id="orderPrev">← 이전</button>
+        <span class="pg-info" id="orderPageInfo">1 / 1</span>
+        <button class="pg-btn" id="orderNext">다음 →</button>
+      </div>
+    </div>
+
+  </div><!-- /.two-col -->
+
+  <!-- 데이터 관리 -->
+  <div class="data-section">
+    <div class="data-section-title">💾 데이터 관리 <span style="font-size:12px;color:var(--text3);font-weight:400">— 데이터가 쌓이면 용량을 차지하므로 주기적으로 정리하세요</span></div>
+    <div class="data-grid">
+
+      <!-- 보존 기간 설정 -->
+      <div class="data-card">
+        <div class="data-card-title">📅 데이터 보존 기간</div>
+        <div class="retention-options">
+          <label class="retention-opt" data-period="1month">
+            <input type="radio" name="retention" value="1month">
+            <div class="retention-radio"></div>
+            <div class="retention-opt-label">
+              <div class="retention-opt-title">1개월</div>
+              <div class="retention-opt-desc">최근 30일 데이터만 유지 (권장 — 가장 가벼움)</div>
+            </div>
+            <span class="retention-opt-badge badge-on">경량</span>
+          </label>
+          <label class="retention-opt" data-period="6months">
+            <input type="radio" name="retention" value="6months">
+            <div class="retention-radio"></div>
+            <div class="retention-opt-label">
+              <div class="retention-opt-title">6개월</div>
+              <div class="retention-opt-desc">최근 180일 데이터 유지 (추세 분석용)</div>
+            </div>
+            <span class="retention-opt-badge" style="background:rgba(255,122,47,.12);color:var(--orange);border:1px solid rgba(255,122,47,.3)">중간</span>
+          </label>
+          <label class="retention-opt" data-period="1year">
+            <input type="radio" name="retention" value="1year">
+            <div class="retention-radio"></div>
+            <div class="retention-opt-label">
+              <div class="retention-opt-title">1년</div>
+              <div class="retention-opt-desc">최근 365일 데이터 유지 (연간 분석용)</div>
+            </div>
+            <span class="retention-opt-badge" style="background:rgba(255,59,59,.1);color:var(--red);border:1px solid rgba(255,59,59,.3)">무거움</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 저장 용량 현황 -->
+      <div class="data-card">
+        <div class="data-card-title">📊 저장 용량 현황</div>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px">
+          <div>
+            <div class="storage-label"><span>스냅샷 데이터</span><span id="snapshotSize">-</span></div>
+            <div class="storage-bar"><div class="storage-fill" id="snapshotFill" style="width:0%"></div></div>
+            <div style="font-size:10px;color:var(--text3);margin-top:3px" id="snapshotCount">스냅샷 0개</div>
+          </div>
+          <div>
+            <div class="storage-label"><span>상품/주문 캐시 (1h 자동 만료)</span><span id="cacheSize">-</span></div>
+            <div class="storage-bar"><div class="storage-fill" id="cacheFill" style="width:0%"></div></div>
+            <div style="font-size:10px;color:var(--text3);margin-top:3px">새로고침 후 1시간 뒤 자동 삭제</div>
+          </div>
+          <div>
+            <div class="storage-label"><span>전체 Q10 Auto 사용량</span><span id="totalSize">-</span></div>
+            <div class="storage-bar"><div class="storage-fill" id="totalFill" style="width:0%"></div></div>
+            <div style="font-size:10px;color:var(--text3);margin-top:3px">한도: 10MB</div>
+          </div>
+        </div>
+        <button class="tbl-btn" id="btnRefreshStorage" style="width:100%">🔄 용량 다시 측정</button>
+      </div>
+
+      <!-- 정리 액션 -->
+      <div class="data-card">
+        <div class="data-card-title">🧹 데이터 정리</div>
+        <div class="data-action-list">
+          <button class="data-action-btn" id="btnCleanByPeriod">
+            <span class="data-action-icon">📅</span>
+            <div class="data-action-text">
+              <div class="data-action-title">보존 기간 외 데이터 삭제</div>
+              <div class="data-action-sub">현재 설정된 기간보다 오래된 스냅샷 삭제</div>
+            </div>
+          </button>
+          <button class="data-action-btn" id="btnCleanCache">
+            <span class="data-action-icon">🗑️</span>
+            <div class="data-action-text">
+              <div class="data-action-title">캐시 즉시 삭제</div>
+              <div class="data-action-sub">상품/주문 캐시 지금 삭제 (1h 자동 만료되지만 수동 삭제 가능)</div>
+            </div>
+          </button>
+          <button class="data-action-btn danger" id="btnCleanAll">
+            <span class="data-action-icon">⚠️</span>
+            <div class="data-action-text">
+              <div class="data-action-title">모든 분석 데이터 삭제</div>
+              <div class="data-action-sub">스냅샷 + 캐시 전체 삭제 (복구 불가)</div>
+            </div>
+          </button>
+        </div>
+        <div style="margin-top:12px;padding:10px 12px;background:var(--bg3);border:1px solid var(--border);border-radius:8px;font-size:11px;color:var(--text3);line-height:1.6">
+          💡 <strong style="color:var(--text2)">성능 팁:</strong> 스냅샷 1년치는 약 73KB로 매우 가볍습니다. 가장 큰 용량은 상품 목록 캐시이며, 이는 1시간 후 자동으로 삭제됩니다.
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+</div><!-- /.page -->
+
+<!-- API 키 없을 때 빈 화면 -->
+<div class="page-empty" id="emptyPage" style="display:none">
+  <div class="page-empty-icon">🔑</div>
+  <div class="page-empty-title">QSM API 연결 필요</div>
+  <div class="page-empty-desc">
+    QSM 분석을 사용하려면 Qoo10 QSM API 키와<br>판매자 ID / 비밀번호를 설정해야 합니다.<br><br>
+    설정 → Qoo10 QSM API 연동 섹션에서 입력해주세요.
+  </div>
+  <button class="page-empty-btn" id="btnGoSettings">⚙️ 설정 페이지 열기</button>
+</div>
+
+<!-- 로딩 오버레이 -->
+<div class="loading-overlay" id="loadingOverlay">
+  <div class="spin"></div>
+  <div class="loading-text" id="loadingText">데이터 로드 중...</div>
+  <div class="loading-sub" id="loadingSub"></div>
+</div>
+
+<!-- 확인 모달 -->
+<div class="modal-overlay" id="confirmModal">
+  <div class="modal-box">
+    <span class="modal-icon" id="modalIcon">⚠️</span>
+    <div class="modal-title" id="modalTitle">확인</div>
+    <div class="modal-desc" id="modalDesc"></div>
+    <div class="modal-detail" id="modalDetail" style="display:none"></div>
+    <div class="modal-btns">
+      <button class="modal-btn ghost" id="modalCancel">취소</button>
+      <button class="modal-btn primary" id="modalConfirm">확인</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="qsm_analytics.js"></script>
+</body>
+</html>

@@ -1,0 +1,87 @@
+# QLens (큐렌즈) CHANGELOG — Qooto Unified
+
+## Qooto Unified v5.8.0 — 2026-07-02 · 재고 안전장치 + 주문조회 "0건" 버그 수정
+
+### 🛡️ 재고 업데이트 철벽 방어 (`item_manager.js` — `setPriceAndQty`)
+- `skipBlocked` 옵션 신설. **대량 시트 동기화(QSM 가격/재고 푸시) 시** 품절/단종/판매중지 상품은 재고·가격 API를 아예 **태우지 않고 스킵**.
+  - 차단 조건: `S3(단종)` / `S1(판매중지·품절대기)` / `S2 & 재고 0(품절)`. **정상 '판매중(S2, 재고>0)'만 통과.**
+  - 스킵 로그: `[Inventory Skip] ItemCode: {code} - 상태({품절/단종/판매중지})로 인해 재고 수정 제외`.
+  - 결과 토스트/로그에 스킵 건수 표기.
+- ⚠️ **품절 처리·재입고 같은 '의도적 단일 조작'은 `skipBlocked` 없이 호출**하므로 영향 없음 (재입고는 거래가능 전환 후 수량 세팅이라 정상 동작). 안전장치는 대량 동기화 경로에만 opt-in.
+
+### 🐞 주문관리 "조회된 주문 내역이 없습니다" 버그 수정 (`popup.js` — `mirrorQsmOrders`)
+- 기존 `ShippingStat` **1·2만** 조회 → 배송요청/배송준비 건 누락으로 "0건" 표시되던 문제.
+- **상태 1·2·3 전부 `Promise.all` 병렬 조회**로 확장 (1=신규주문 / 2=배송요청 / 3=배송준비). 중복은 OrderNo로 제거.
+- 상태 매핑·UI 게이팅 재정렬: **[배송준비 전환]**(발송예정일)은 **배송요청(2)** 행에, **[발송 처리]**(택배사·송장)는 **배송준비(3)** 행에만 노출.
+- ⚠️ 이전 v5.6 노트의 "3=발송완료 제외"를 **본 릴리즈에서 반전**(3=배송준비로 취급). 라이브 3건 대조로 검증 필요.
+
+---
+
+## Qooto Unified v5.7.0 — 2026-07-02 · 발송 2단계 원스톱 (예정일 → 송장 처리)
+
+> 통합 확장 `5.6.0 → 5.7.0`. 주문관리 탭에서 **발주부터 최종 발송까지 한 화면**에서 처리.
+
+### 🚚 주문관리 '발송 처리' 컬럼 — 상태별 2단계 워크플로 (`popup.js`)
+- **1단계 · 신규(`_stat==='1'`)** → `<input type="date">` + **[배송준비 전환]** 버튼.
+  클릭 → `yyyyMMdd` 변환 → confirm → **`ShippingBasic.SetSellerCheckYN_V2`**(`OrderNo`, `EstShipDt`) → 배송준비 전환.
+- **2단계 · 배송준비(`_stat==='2'`)** → **택배사** 입력 + **송장번호** 입력 + **[발송 처리]** 버튼.
+  클릭 → confirm → **`ShippingBasic.SetSendingInfo`**(`OrderNo`, `ShippingCorp`, `TrackingNo`) → 발송 완료 처리.
+- 두 버튼 모두 **이벤트 위임**(컨테이너 1회 부착)으로 재렌더에도 유실 없음. 성공 시 목록 자동 새로고침 → 상태 갱신.
+- 라이브 주문 변경이라 각 단계 **confirm() 방어**. 기존 QAPI 인증키 로직(`_qsmCall`) 그대로 활용.
+
+> ⚠️ `SetSendingInfo`의 파라미터명(`ShippingCorp`/`TrackingNo`)은 사장님 지시 기준. 큐텐 응답이 파라미터 오류(-10001 등)를 내면 실제 QSM 스펙에 맞춰 필드명(예: `DeliveryCorp`/`ShippingCorpCd`) 조정 필요.
+
+---
+
+## Qooto Unified v5.6.0 — 2026-07-01 · 주문관리 원스톱 + UI 3단 개편 (세션 종합)
+
+> 통합 확장 버전 `5.0.0 → 5.6.0` (manifest). 이번 세션 전체 변경 종합.
+
+### 📦 주문관리 탭 고도화 (`popup.js` — 팝업/사이드패널 공용)
+- **신규 주문 OS 알림** — `mirrorQsmOrders()`가 이전 대비 신규주문(`_stat==='1'`) 증가를 감지하면 `chrome.notifications`로 "🎉 신규 주문 도착!" OS 알림. *첫 로드는 기준선만 저장해 오알림 방지, 직전 카운트는 `_prevNewOrderCount`로 영속.*
+- **소싱처 직결 링크** — 주문 조회 시 큐렌즈 시트를 1회 패치(`LENS_WEBHOOK_PROXY`)해 **ItemCode→sourceUrl 맵** 구성. 주문표에 `[🔗 발주가기]`(새창) 노출. 매칭 없으면 큐텐 상품페이지(`qoo10.jp/g/ItemCode`)로 폴백.
+- **발송예정일 입력 + API 전송** — 신규/배송준비 행에 `<input type="date">` + `[적용]` 버튼. 클릭 → `confirm()` 후 **`ShippingBasic.SetSellerCheckYN_V2`**(`OrderNo`, `EstShipDt=yyyyMMdd`, v1.0)로 큐텐 서버 즉시 반영 → 주문이 '배송준비'로 전환 + 성공 토스트 + 목록 새로고침. *[적용]은 이벤트 위임으로 재렌더에도 유실 없음.*
+- 발송완료(`ShippingStat='3'`) 조회 제외 유지, 상태 텍스트는 `_stat` 최우선.
+
+### 🎨 UI 3대 그룹화 (`sidepanel.html` 주력 + `popup.html`)
+- 상단 탭 3그룹 + 세로 구분선(`.tab-sep`): **①상품등록**(스캔·상세&디자인·등록) ｜ **②판매운영**(분석뷰어·주문관리) ｜ **③아이템발굴**(소싱·키워드).
+- 잉여 탭 **[저장목록]·[상품수정] 제거** (분석뷰어와 중복, 패널 DOM/JS는 dormant 유지), QLens 뷰어 **'📦 상품 가격관리' 헤더 삭제**.
+
+### (하위 큐렌즈 로직 — v1.9.32, 아래 상세)
+
+## v1.9.32 — 2026-07-01 · 통합버전 UX 고도화 + 레거시 버그 일괄 수정
+
+### ✨ 신규 (표준 소싱코드 · 데이터 보호)
+- **표준 소싱코드 신설** — `generateSourceCode(brand, url)` 추가. URL을 파싱해 `[브랜드]_[플랫폼약어]_[상품ID]` 형태의 코드를 **새 전용 필드 `p.sourceCode`** 에 저장.
+  - 플랫폼 약어: OY(올리브영)/CP(쿠팡)/NV(네이버)/MS(무신사)/KL(컬리)/DS(다이소)/11/GM/ETC.
+  - ⚠️ **한국어 상품명(`p.sellerCode`)은 절대 미변경** — 덮어쓰기 요구를 별도 필드로 분리해 데이터 파괴 방지.
+  - 소싱처 열에 소싱코드를 작은 모노 텍스트/툴팁으로 노출 (기존 레이아웃 유지).
+
+### 🔌 배선 직결 (공회전 해결)
+- `openUrlEditModal`(URL 수동입력) / `applyCsvImport`(CSV 병합) / `loadFromSheet`(시트 로드) 실행 시
+  `sourceUrl`·`sourcePrice`를 뷰어에 **1순위 즉시 바인딩** + `sourceCode` 재생성 + `_dirty` 등록 + `renderTable()` 즉시 반영.
+- 매칭 Primary Key는 항상 **ItemCode(`p.code`)** 유지 (합성코드는 표시·추적용, 매칭키 아님).
+
+### 🐞 버그 수정
+- **[Bug③] 시트 병합 후 마진 먹통** — 렌더가 `base = it.basePrice || calc(...)` 구조라 stale `basePrice`가 남으면 새 소싱가로 재계산되지 않던 문제.
+  `loadFromSheet` 병합 루프에서 `sourcePrice > 0` 행의 `basePrice`를 **강제 재계산**(수동값 보존 위해 조건부) → 마진율 새로고침 없이 즉시 갱신. 추적 로그 `[Q10-Merge]` 추가.
+- **[Bug④] 상세수정 버튼 이벤트 유실** — 재렌더 시 리스너가 날아가던 문제를 **이벤트 위임**(`tbody`에 1회 부착 + `_detailDelegBound` 가드)으로 해결. 정렬/필터 후에도 100% 동작.
+
+### 🔄 상세수정 내부 직결 (통합버전)
+- 외부 확장 `chrome.runtime.sendMessage(extId, ...)` + "확장 ID를 먼저 연결해주세요" 에러 **완전 폐기**.
+- 대신 `q10PendingUpdate`를 `chrome.storage.local`에 스테이징 후,
+  - iframe(분석뷰어 탭) → 부모(큐토) `applyPendingUpdateRequest()` **직접 호출** → 등록 탭 수정모드 즉시 진입.
+  - 전체화면 독립 탭 → 요청만 저장, 큐토 팝업/사이드패널 열 때 자동 진입 (에러 없음).
+
+### 🎨 UI 재편 (3대 그룹화)
+- 상단 탭을 3개 논리 그룹 + 옅은 세로 구분선(`.tab-sep`)으로 재배치:
+  - **① 상품 등록**: 스캔 · 상세&디자인 · 등록
+  - **② 판매 운영**: 분석뷰어 · 주문관리
+  - **③ 아이템 발굴**: 소싱 · 키워드
+- 잉여 탭 **[저장목록]·[상품수정] 제거** (분석뷰어와 기능 중복). *패널 DOM·JS는 다른 참조 보호를 위해 dormant 유지, 탭 진입 경로만 제거.*
+- QLens 뷰어 상단 **'📦 상품 가격관리' 헤더 텍스트 삭제** (중복 정리).
+- sidepanel.html(주력 UI)·popup.html 양쪽 반영. *popup.html은 소싱 탭 미보유 → 3그룹은 키워드만.*
+
+### 📝 참고
+- CSV 가져오기 헤더 매칭은 이미 `_guessCol`+`_csvNorm` fuzzy 방식(`소싱가(원)` 등 괄호 헤더 정상 매핑, 값은 `parseInt(replace(/[^\d]/g,''))`)이라 별도 변경 없음.
+- 통합 확장 실제 UI = 사이드패널(`manifest.side_panel.default_path = sidepanel.html`, `default_popup` 없음).

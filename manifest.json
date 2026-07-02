@@ -1,0 +1,125 @@
+{
+  "manifest_version": 3,
+  "name": "Qooto Unified v4 (큐토+큐렌즈 통합)",
+  "version": "5.8.0",
+  "description": "큐토(스캔·AI상세·등록) + 큐렌즈(판매분석·정산) 통합 — 네이버/쿠팡/올리브영/무신사/다이소 → 큐텐 재팬",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabs",
+    "windows",
+    "sidePanel",
+    "clipboardWrite",
+    "alarms",
+    "notifications",
+    "identity",
+    "cookies"
+  ],
+  "host_permissions": [
+    "https://*.coupang.com/*",
+    "https://*.coupangcdn.com/*",
+    "https://*.oliveyoung.co.kr/*",
+    "https://*.image-oliveyoung.kr/*",
+    "https://*.musinsa.com/*",
+    "https://*.musinsacdn.com/*",
+    "https://image.musinsa.com/*",
+    "https://*.daiso.co.kr/*",
+    "https://*.daisomall.co.kr/*",
+    "https://dimg.daisomall.co.kr/*",
+    "https://smartstore.naver.com/*",
+    "https://brand.naver.com/*",
+    "https://*.pstatic.net/*",
+    "https://store.kakao.com/*",
+    "https://gift.kakao.com/*",
+    "https://*.kakaocdn.net/*",
+    "https://api.anthropic.com/*",
+    "https://api.openai.com/*",
+    "https://generativelanguage.googleapis.com/*",
+    "https://api.remove.bg/*",
+    "https://api-inference.huggingface.co/*",
+    "https://router.huggingface.co/*",
+    "https://huggingface.co/*",
+    "https://cdn-lfs.huggingface.co/*",
+    "https://cdn-lfs-us-1.huggingface.co/*",
+    "https://cdn.jsdelivr.net/*",
+    "https://api.groq.com/*",
+    "https://api.qoo10.jp/*",
+    "https://api.qoo10.com/*",
+    "https://qsm.qoo10.jp/*",
+    "https://www.qoo10.jp/*",
+    "https://qoo10.jp/*",
+    "https://*.qoo10.jp/*",
+    "https://search.qoo10.jp/*",
+    "https://image.qoo10.jp/*",
+    "https://gd.image-qoo10.jp/*",
+    "https://script.google.com/*",
+    "https://script.googleusercontent.com/*",
+    "https://api.frankfurter.app/*",
+    "https://open.er-api.com/*",
+    "https://www.googleapis.com/*",
+    "https://oauth2.googleapis.com/*",
+    "https://drive.google.com/*",
+    "https://lh3.googleusercontent.com/*",
+    "https://sheets.googleapis.com/*",
+    "https://api.imgbb.com/*",
+    "https://api-free.deepl.com/*",
+    "https://api.deepl.com/*",
+    "https://openrouter.ai/*"
+  ],
+  "action": {
+    "default_title": "Q10 Auto — 큐텐 자동 등록기",
+    "default_icon": {
+      "16": "assets/icons/q10-16.png",
+      "32": "assets/icons/q10-32.png",
+      "48": "assets/icons/q10-48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background/service_worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.coupang.com/*",
+        "https://*.oliveyoung.co.kr/*",
+        "https://*.musinsa.com/*",
+        "https://*.daiso.co.kr/*",
+        "https://*.daisomall.co.kr/*"
+      ],
+      "js": [
+        "content/scanner.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "pages/*",
+        "data/*",
+        "assets/*",
+        "qlens/*",
+        "*.gs"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "externally_connectable": {
+    "ids": [
+      "*"
+    ]
+  },
+  "icons": {
+    "16": "assets/icons/q10-16.png",
+    "32": "assets/icons/q10-32.png",
+    "48": "assets/icons/q10-48.png",
+    "128": "assets/icons/q10-128.png"
+  }
+}

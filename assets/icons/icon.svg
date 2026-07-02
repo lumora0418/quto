@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <!-- Background gradient circle (Q10 orange theme) -->
+  <defs>
+    <linearGradient id="q10grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fb923c"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+    <linearGradient id="q10shine" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Main rounded square background -->
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#q10grad)"/>
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#q10shine)"/>
+
+  <!-- Q letter (큰 원 + 꼬리) -->
+  <circle cx="58" cy="62" r="28" stroke="#ffffff" stroke-width="9" fill="none"/>
+  <line x1="76" y1="80" x2="92" y2="96" stroke="#ffffff" stroke-width="9" stroke-linecap="round"/>
+
+  <!-- Automation arrow (자동화 표시 - 회전 화살표) -->
+  <path d="M 90 38 Q 100 38 100 48 L 100 54 M 100 48 L 96 52 M 100 48 L 104 52"
+        stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.85"/>
+</svg>
