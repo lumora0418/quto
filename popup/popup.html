@@ -2526,6 +2526,14 @@
     <span class="sec-badge">약 10초</span>
   </div>
 
+  <!-- 📦/🎁 단품·기획 토글 (기본: 단품) — 시트 저장 시 itemType 플래그로 전송 -->
+  <div id="scanTypeBar" style="display:flex;align-items:center;gap:8px;margin:2px 0 12px;flex-wrap:wrap">
+    <div style="display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden">
+      <button type="button" id="btnTypeSingle" style="padding:6px 13px;border:none;background:var(--blue);color:#fff;font-size:12px;font-weight:700;cursor:pointer">📦 단품</button>
+      <button type="button" id="btnTypeBundle" style="padding:6px 13px;border:none;background:var(--bg3);color:var(--text2);font-size:12px;font-weight:700;cursor:pointer">🎁 기획(세트)</button>
+    </div>
+  </div>
+
   <!-- 스캔 전 안내 -->
   <div class="empty" id="scanEmpty">
     <div class="empty-emoji">🛒</div>

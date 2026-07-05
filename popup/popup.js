@@ -3034,6 +3034,10 @@ function bindAll() {
   document.getElementById('btnGoDesign')?.addEventListener('click', () => { try { switchTab('design'); } catch (_) {} });
   document.getElementById('btnScan')?.addEventListener('click', doScan);
 
+  // 📦/🎁 단품·기획 토글 (AI 프롬프트는 상품관리 화면에서 담당)
+  document.getElementById('btnTypeSingle')?.addEventListener('click', () => _setScanType('single'));
+  document.getElementById('btnTypeBundle')?.addEventListener('click', () => _setScanType('bundle'));
+
   // 🔪 v4.1.0: 기획세트 낱개 분할 연산 버튼 (구입가 하단)
   document.getElementById('btn-split-calc')?.addEventListener('click', handleSplitCalc);
 
@@ -25276,6 +25280,26 @@ async function _refreshShippingRecommendation() {
 function _isValidWebhookUrl(url) {
   return typeof url === 'string' && /^https:\/\/script\.google\.com\/macros\//i.test(url.trim());
 }
+/* ══════════════════════════════════════════════════════
+   📦/🎁 스캐너 단품·기획 토글 (payload itemType → GAS Z열 기록)
+   ※ AI 기획 프롬프트 생성은 상품관리 화면(item_manager)에서 담당 (여러 상품 시너지 필요)
+══════════════════════════════════════════════════════ */
+let _scanBundleType = 'single';   // 'single'(단품) | 'bundle'(기획세트) — 기본: 단품
+
+// 토글 상태 반영: 버튼 하이라이트만
+function _setScanType(t) {
+  _scanBundleType = (t === 'bundle') ? 'bundle' : 'single';
+  const on = _scanBundleType === 'bundle';
+  const single = document.getElementById('btnTypeSingle');
+  const bundle = document.getElementById('btnTypeBundle');
+  if (single && bundle) {
+    single.style.background = on ? 'var(--bg3)' : 'var(--blue)';
+    single.style.color      = on ? 'var(--text2)' : '#fff';
+    bundle.style.background  = on ? 'var(--blue)' : 'var(--bg3)';
+    bundle.style.color       = on ? '#fff' : 'var(--text2)';
+  }
+}
+
 async function syncToSpreadsheet(item, _silent = false) {
   const d = await chrome.storage.local.get(['sheetsWebhookUrl', 'sheetsEnabled', 'calcSettings', 'qsmShippingRates', 'userSpreadsheetColumns']);
   if (!d.sheetsEnabled || !d.sheetsWebhookUrl) {
@@ -25303,7 +25327,8 @@ async function syncToSpreadsheet(item, _silent = false) {
   // 상품 기본 정보
   const brand = item.brand || '';
   const brandCode = item.brandCode || '';   // 사용자가 별도 입력 (Qoo10 BrandNo)
-  const planType = item.planType || '단품';  // "기획" or "단품"
+  // ★ 스캐너 [📦 단품 / 🎁 기획] 토글 반영 → 시트 '기획/단품' 열 & Z(상품종류)
+  const planType = (_scanBundleType === 'bundle') ? '기획세트' : (item.planType || '단품');  // "기획세트" or "단품"
   const title = item.title || '';
   const sourcingSite = item.site || '';
   const sourcingUrl = item.url || '';
@@ -25363,6 +25388,7 @@ async function syncToSpreadsheet(item, _silent = false) {
     브랜드명: brand,
     브랜드코드: brandCode,
     기획_단품: planType,
+    itemType: _scanBundleType,   // ★ GAS _handleQ10ToLensItems가 Z열(상품종류)에 '기획'/'단품' 기록 ('bundle'/'single')
     상품명: title,
     한국어상품명: title,
     일본어상품명: item.jaTitle || '',

@@ -2330,7 +2330,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ★ 상품관리 페이지 열기 (CSP로 인해 인라인 onclick 사용 불가)
   document.getElementById('btnItemManager')?.addEventListener('click', () => {
-    chrome.tabs.create({ url: chrome.runtime.getURL('dashboard/item_manager.html') });
+    chrome.tabs.create({ url: chrome.runtime.getURL('qlens/item_manager.html') });
   });
 
   // ★ analyticsHint 클릭 시 Analytics 링크 열기

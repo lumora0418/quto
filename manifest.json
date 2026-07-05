@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Qooto Unified v4 (큐토+큐렌즈 통합)",
-  "version": "5.8.0",
+  "version": "5.9.0",
   "description": "큐토(스캔·AI상세·등록) + 큐렌즈(판매분석·정산) 통합 — 네이버/쿠팡/올리브영/무신사/다이소 → 큐텐 재팬",
   "permissions": [
     "activeTab",

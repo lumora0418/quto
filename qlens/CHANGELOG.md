@@ -1,5 +1,21 @@
 # QLens (큐렌즈) CHANGELOG — Qooto Unified
 
+## Qooto Unified v5.9.0 — 2026-07-05 · ✨ 기획 세트 파이프라인 (스캐너 분류 + 상품관리 AI 프롬프트)
+
+> **분업화(시나리오 2)** — 스캐너는 단품/기획 **분류만**, AI 상세 프롬프트는 여러 상품 시너지가 필요하므로 **상품관리 화면**에서 담당.
+
+### ① 스캐너 — [📦 단품 / 🎁 기획] 토글 + 시트 플래그 (`popup/popup.js` · `popup.html` · `sidepanel.html`)
+- 스캔 패널 상단에 **[📦 단품 / 🎁 기획(세트)] 토글**(기본 단품, `_scanBundleType`/`_setScanType`). *(스캐너 내 AI 프롬프트 버튼·모달은 제외 — 개별 상품 정보만 알아 시너지 카피 불가.)*
+- **시트 저장 플래그** — `syncToSpreadsheet` payload에 **`itemType: 'single'|'bundle'`** 추가 + `기획_단품`을 토글값('기획세트'/'단품')으로 기록. → GAS `_handleQ10ToLensItems`가 **이미** `data.itemType`을 읽어 **Z열(상품종류)에 '기획'/'단품' 기록**(기존 로직, **GAS 수정 불필요**). item_manager도 Z열을 그대로 역매핑.
+
+### ② 상품관리 — 다중 상품 AI 기획 세트 프롬프트 (`qlens/item_manager.js` · `item_manager.html`)
+- 툴바(📦 기획 전환 옆)에 **[✨ AI 기획 세트 상세생성]** 버튼. **체크박스 2개 이상 선택 시 활성화**(`updateBulkBar` `n>=2`).
+- **`buildSetDetailPrompt(items)`** — 선택 상품들의 한국어명/일본어명/브랜드/소싱처/소싱가(₩)/현재판매가(¥)/URL을 구성품 A·B·C…로 합쳐 마스터 프롬프트 생성. 필수 5구조: ①후킹 메인카피 ②세트 시너지(A+B) ③솔직한 단점 고지·상호 보완 방어 ④구성품별 핵심 스펙 ⑤아침/밤 스킨케어 루틴. 역할=Qoo10 JP 뷰티/라이프 수석 카피라이터, 출력=일본어.
+- **`showAiSetPromptModal`** — 중앙 모달 + textarea(`.value` 주입, XSS 안전) + **[📋 복사하기]**(`clipboard.writeText`, execCommand 폴백) + 미리캔버스 안내. ESC·배경클릭·✕ 닫기.
+- ⚠️ **API 직접 연동 전 단계** — 프롬프트를 ChatGPT Pro/Claude Pro에 수동 붙여넣는 방식. (CSP 준수: 인라인 onclick 없음 / 팝업·사이드패널 양쪽 반영)
+
+---
+
 ## Qooto Unified v5.8.0 — 2026-07-02 · 재고 안전장치 + 주문조회 "0건" 버그 수정
 
 ### 🛡️ 재고 업데이트 철벽 방어 (`item_manager.js` — `setPriceAndQty`)

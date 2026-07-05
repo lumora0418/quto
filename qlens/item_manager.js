@@ -3570,6 +3570,121 @@ function updateBulkBar() {
   document.getElementById('sumSelected').textContent = n;
   document.getElementById('bulkInfo').textContent = n + '개 선택됨';
   document.getElementById('bulkBar').classList.toggle('show', n > 0);
+  // ✨ AI 기획 세트 상세생성 — 상품 2개 이상 선택 시에만 활성화
+  const aiBtn = document.getElementById('btnAiSetDetail');
+  if (aiBtn) {
+    const on = n >= 2;
+    aiBtn.disabled = !on;
+    aiBtn.style.opacity = on ? '1' : '.45';
+    aiBtn.style.cursor  = on ? 'pointer' : 'not-allowed';
+  }
+}
+
+/* ══════════════════════════════════════════════════════
+   ✨ AI 기획 세트 상세생성 — 마스터 프롬프트 빌더 + 복사 모달
+   (여러 상품의 시너지 카피 → 상품관리 화면에서 2개 이상 선택 후 생성)
+══════════════════════════════════════════════════════ */
+// 선택된 구성품 배열 → LLM 마스터 프롬프트 문자열 (5구조)
+function buildSetDetailPrompt(items) {
+  const parts = items.map((it, i) => {
+    const label = String.fromCharCode(65 + i);   // A, B, C…
+    const ko    = it.sellerCode || it.name || '(이름 미상)';
+    const jp    = (it.name && it.name !== it.sellerCode) ? it.name : '';
+    const brand = it.brand || '미지정';
+    const site  = it.sourcingSite || '';
+    const krw   = it.sourcePrice ? `₩${(+it.sourcePrice).toLocaleString()}` : '미입력';
+    const jpy   = it.curPrice ? `¥${(+it.curPrice).toLocaleString()}` : '';
+    return [
+      `[구성품 ${label}] ${ko}${jp ? `  (JP명: ${jp})` : ''}`,
+      `  · 브랜드: ${brand}`,
+      site ? `  · 소싱처: ${site}` : '',
+      `  · 소싱가(원가): ${krw}${jpy ? `  / 현재 판매가: ${jpy}` : ''}`,
+      it.sourceUrl ? `  · 참고 URL: ${it.sourceUrl}` : '',
+    ].filter(Boolean).join('\n');
+  }).join('\n\n');
+
+  return `[역할]
+당신은 일본 이커머스(Qoo10 JP)의 뷰티/라이프스타일 전문 수석 카피라이터입니다.
+한국 상품 여러 개를 '기획 세트'로 묶어 일본 소비자에게 판매하는 상세페이지 초안을 작성합니다.
+과장이나 허위 없이, 그러나 강력하고 설득력 있게 구매를 유도하세요.
+
+[이번 기획 세트 구성품 — 총 ${items.length}종]
+${parts}
+
+[요구 상세페이지 구조 — 아래 5개 섹션을 순서대로, 각 섹션에 제목을 달아 작성]
+1) 후킹용 메인 카피
+   - 스크롤을 멈추게 하는 한 줄 헤드라인 + 짧은 서브카피. 이 세트를 사야 하는 이유를 즉시 각인.
+2) 세트 시너지 (조합의 폭발적 장점)
+   - 구성품이 함께 쓰일 때 나오는 시너지를 "A + B = ?" 형태로 구체적으로 설명.
+3) 솔직한 단점 고지 및 방어
+   - 각 구성품의 솔직한 단점/한계를 먼저 인정한 뒤, 다른 구성품이 그 단점을 어떻게 완벽히 보완하는지 설득.
+4) 구성품별 핵심 스펙 요약
+   - 구성품 각각의 핵심 성분·효능·용량·사용감을 스캔하기 쉽게 짧게 정리.
+5) 아침(AM)/밤(PM) 타임라인 스킨케어 루틴
+   - 이 세트를 아침과 밤에 어떤 순서로 사용하는지 단계별 루틴으로 제시.
+
+[작성 지침]
+- 본문 출력 언어: 일본어. (섹션 제목은 일본어로 하되 필요 시 한국어 병기 가능)
+- 톤: 전문적이고 신뢰감 있되, 일본 소비자에게 친근한 존댓말.
+- 이모지는 가독성을 위해 최소한만 사용.
+- 의학적 치료·완치 등 단정 표현은 피하고 일본 화장품 표시 규정을 준수.`;
+}
+
+// 생성된 프롬프트를 중앙 모달로 띄우고 원클릭 복사 제공
+function showAiSetPromptModal(promptText, items) {
+  const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  document.getElementById('aiSetPromptOverlay')?.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'aiSetPromptOverlay';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:24px';
+
+  const names = items.map(it => esc(it.sellerCode || it.name || '?')).join(' + ');
+  const box = document.createElement('div');
+  box.style.cssText = 'background:var(--bg2,#14141f);border:1px solid var(--border,#2e2e45);border-radius:14px;width:min(760px,96vw);max-height:88vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.5)';
+  box.innerHTML = `
+    <div style="padding:16px 20px;border-bottom:1px solid var(--border,#2e2e45);display:flex;align-items:center;gap:8px">
+      <span style="font-size:16px;font-weight:800;color:var(--text,#eee)">✨ AI 기획 세트 상세생성 프롬프트</span>
+      <span style="font-size:12px;color:var(--text2,#88a)">· ${items.length}종 세트</span>
+      <button id="aiSetClose" title="닫기" style="margin-left:auto;background:none;border:none;color:var(--text2,#88a);font-size:20px;cursor:pointer;line-height:1">✕</button>
+    </div>
+    <div style="padding:12px 20px 2px;font-size:12px;color:var(--text2,#88a)">구성: <b style="color:var(--text,#eee)">${names}</b></div>
+    <div style="padding:10px 20px 4px;flex:1;overflow:auto;min-height:0">
+      <textarea id="aiSetPromptText" readonly style="width:100%;height:46vh;resize:vertical;background:var(--bg3,#1c1c2e);border:1px solid var(--border,#2e2e45);border-radius:10px;color:var(--text,#eee);font-family:var(--font-mono,ui-monospace,monospace);font-size:12px;line-height:1.55;padding:12px;box-sizing:border-box"></textarea>
+    </div>
+    <div style="padding:8px 20px 16px;display:flex;flex-direction:column;gap:10px">
+      <div style="font-size:11.5px;color:var(--text3,#667);line-height:1.55">
+        💡 <b>[복사하기]</b>로 프롬프트를 복사한 뒤 <b>ChatGPT Pro / Claude Pro</b> 창에 붙여넣으면 상세페이지 초안이 나옵니다.<br>
+        받은 문구는 <b>미리캔버스</b> 등에서 디자인해 큐토 상세페이지로 등록하세요.
+      </div>
+      <button id="aiSetCopy" style="width:100%;padding:13px;border:none;border-radius:10px;background:linear-gradient(135deg,#ec4899,#f59e0b);color:#fff;font-size:14px;font-weight:800;cursor:pointer">📋 프롬프트 복사하기</button>
+    </div>`;
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  document.getElementById('aiSetPromptText').value = promptText;   // 텍스트는 .value로만 주입(안전)
+
+  const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  document.getElementById('aiSetClose').addEventListener('click', close);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+
+  document.getElementById('aiSetCopy').addEventListener('click', async () => {
+    const btn = document.getElementById('aiSetCopy');
+    const done = () => { btn.textContent = '✅ 복사 완료! ChatGPT / Claude에 붙여넣으세요'; setTimeout(() => { btn.textContent = '📋 프롬프트 복사하기'; }, 2600); };
+    try {
+      await navigator.clipboard.writeText(promptText);
+      done();
+    } catch (e) {
+      // 폴백: textarea 선택 → execCommand
+      const ta = document.getElementById('aiSetPromptText');
+      ta.removeAttribute('readonly'); ta.focus(); ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch(_) {}
+      ta.setAttribute('readonly', '');
+      ok ? done() : toast('복사 실패 — 텍스트를 직접 선택해 복사하세요', 'err');
+    }
+  });
 }
 
 /* ══════════════════════════════════════════════════════
@@ -4787,7 +4902,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // ── 대시보드로 돌아가기
   document.getElementById('btnBackToDashboard')?.addEventListener('click', () => {
-    chrome.tabs.create({ url: chrome.runtime.getURL('dashboard/index.html') });
+    chrome.tabs.create({ url: chrome.runtime.getURL('qlens/index.html') });
   });
 
   // ── Apps Script 코드 복사 (인라인 onclick 대체)
@@ -4846,6 +4961,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     if (!targets.length) return toast('선택된 상품이 모두 이미 기획세트입니다', 'err');
     openBulkBundleConvertModal(targets);
+  });
+
+  // ✨ AI 기획 세트 상세생성 — 체크된 2개 이상 상품으로 마스터 프롬프트 생성 → 복사 모달
+  document.getElementById('btnAiSetDetail')?.addEventListener('click', () => {
+    const sel = allProducts.filter(it => _checked.has(it.code));
+    if (sel.length < 2) return toast('기획 세트는 상품을 2개 이상 선택해야 합니다', 'err');
+    const prompt = buildSetDetailPrompt(sel);
+    showAiSetPromptModal(prompt, sel);
+    log(`✨ AI 기획 세트 프롬프트 생성 (${sel.length}종): ${sel.map(s => s.sellerCode || s.name).join(' + ')}`, 'ok');
   });
 
   // 벌크 액션

@@ -140,8 +140,23 @@ function _handleUpdatePrice(sheet,data){
 function _json(obj){return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);}
 
 function doPost(e){
+  // ★★ 텔레그램 웹훅 가로채기 — 기존 확장 로직보다 먼저, 조기 종료로 충돌 100% 차단 ★★
+  //    (자체 try-catch: 파싱 실패/텔레그램 아님이면 조용히 통과 → 아래 기존 로직 그대로 진행)
+  try{
+    const requestData = JSON.parse(e.postData.contents);
+    if(requestData && requestData.message && requestData.message.chat){
+      const chatId = requestData.message.chat.id;
+      sendTelegramMessage(chatId,
+        '✅ 인식 완료! 사장님의 Chat ID는 [' + chatId + '] 입니다. 이 숫자를 복사해주세요.');
+      return ContentService.createTextOutput('OK');
+    }
+  }catch(_tgErr){ /* 텔레그램 아님/파싱 실패 → 기존 확장 로직으로 흐름 유지 */ }
+
   try{
     const data=JSON.parse(e.postData.contents);
+    // ★ 안전망: 메시지 외 텔레그램 업데이트(callback_query·edited_message 등)도
+    //   update_id 로 식별해 위임 → 스캔 시트에 쓰레기 행 기록 방지.
+    if(data.update_id!==undefined) return handleTelegramUpdate(data);
     // LENS_ 액션은 QLens 전용 핸들러로
     if(data.action&&data.action.startsWith('LENS_')) return doPost_lens(e);
 
