@@ -7777,6 +7777,94 @@ function guessProductWeight(d) {
   return 100;  // 기본
 }
 
+// Blob → DataURL 변환 헬퍼
+function _blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(new Error('DataURL 변환 실패'));
+    r.readAsDataURL(blob);
+  });
+}
+
+// ✨ [3단계] 썸네일 퀵 누끼 — 하이브리드(Remove.bg API 우선 → 무료 오프라인 AI 폴백)
+//   · 설정의 removebg_api_key / bgRemoveMethod를 그대로 활용 (기존 배경제거 엔진 서브함수 재사용)
+//   · API 한도/권한 에러(402·403·429 등) 또는 키 없음 → 무료 브라우저 내장 AI(RMBG-1.4)로 자동 폴백
+async function _removeImageBackground(imageSlot) {
+  if (!imageSlot || imageSlot.dataset.nukiBusy === '1') return;
+  imageSlot.dataset.nukiBusy = '1';
+  const btn = imageSlot.querySelector('.img-nuki');
+  const imgEl = imageSlot.querySelector('img');
+  const idx = Number(imageSlot.dataset.thumbIdx);
+  const src = (S.product?.thumbnails || [])[idx] || imgEl?.src || '';
+  if (!src) { imageSlot.dataset.nukiBusy = ''; toast('이미지 소스를 찾을 수 없습니다', 'err'); return; }
+  if (btn) btn.disabled = true;
+
+  // 로딩 스피너 오버레이
+  const busy = document.createElement('div');
+  busy.className = 'img-nuki-busy';
+  busy.innerHTML = '<div class="img-nuki-spin"></div><span class="_nukiMsg">배경 제거 중...</span>';
+  imageSlot.appendChild(busy);
+  const setMsg = (m) => { const el = busy.querySelector('._nukiMsg'); if (el) el.textContent = m; };
+  const onProgress = (m) => { const s = String(m || '').replace(/^[^\w가-힣]+/, '').trim(); if (s) setMsg(s.slice(0, 44)); };
+
+  try {
+    const cfg = await chrome.storage.local.get(['removebg_api_key', 'bgRemoveMethod']);
+    const key = (cfg.removebg_api_key || '').trim();
+    const method = cfg.bgRemoveMethod || 'auto';
+
+    // 입력(URL/DataURL) → Blob 정규화 (CORS 안전: 외부 URL은 urlToDataUrl 경유)
+    let blob;
+    if (src.startsWith('data:') || src.startsWith('blob:')) {
+      blob = await (await fetch(src)).blob();
+    } else {
+      const du = await urlToDataUrl(src);
+      if (!du) throw new Error('이미지를 불러올 수 없습니다 (CORS/네트워크)');
+      blob = await (await fetch(du)).blob();
+    }
+
+    let outBlob;
+    if (method === 'local_ai') {
+      setMsg('브라우저 AI 구동 중... (최초 1회 모델 다운로드)');
+      outBlob = await removeBgViaLocalAI(blob, onProgress);
+    } else if (method === 'canvas') {
+      setMsg('로컬 처리 중...');
+      outBlob = await removeBgViaLocal(blob, onProgress);
+    } else if (key) {
+      // 1차: Remove.bg API
+      try {
+        setMsg('Remove.bg API 처리 중...');
+        outBlob = await removeBgViaRemoveBg(blob, onProgress);
+      } catch (apiErr) {
+        // 402/403/429/한도 소진 등 → 무료 로컬 AI로 자동 폴백
+        console.warn('[Q10-Nuki] Remove.bg 실패 → 무료 로컬 AI 폴백:', apiErr.message);
+        toast('⚠️ API 한도 소진. 브라우저 내장 AI로 자동 전환합니다...', 'warn');
+        setMsg('브라우저 AI 구동 중... (최초 1회 모델 다운로드)');
+        outBlob = await removeBgViaLocalAI(blob, onProgress);
+      }
+    } else {
+      // 키 없음 → 바로 무료 로컬 AI
+      setMsg('브라우저 AI 구동 중... (최초 1회 모델 다운로드)');
+      outBlob = await removeBgViaLocalAI(blob, onProgress);
+    }
+
+    if (!outBlob || outBlob.size === 0) throw new Error('빈 결과 이미지');
+    const dataUrl = await _blobToDataUrl(outBlob);
+
+    // 결과 반영: 썸네일 img.src 교체 + 내부 상태(thumbnails) 갱신 (기존 ✕ 삭제 버튼 등 UI는 그대로 유지)
+    if (imgEl) imgEl.src = dataUrl;
+    if (S.product && Array.isArray(S.product.thumbnails)) S.product.thumbnails[idx] = dataUrl;
+    toast('✨ 배경 제거 완료!', 'ok');
+  } catch (e) {
+    console.warn('[Q10-Nuki] 실패:', e);
+    toast('❌ 누끼 제거 실패: ' + (e.message || e), 'err');
+  } finally {
+    busy.remove();
+    if (btn) btn.disabled = false;
+    imageSlot.dataset.nukiBusy = '';
+  }
+}
+
 function renderScanResult(d) {
   document.getElementById('scanEmpty').style.display = 'none';
   document.getElementById('scanResult').style.display = 'block';
@@ -7982,7 +8070,8 @@ function renderScanResult(d) {
       if (!src) return;
       const item = document.createElement('div');
       item.className = 'img-item';
-      item.innerHTML = `<img src="${src}" alt="" loading="lazy"><button class="img-del" title="삭제">✕</button>`;
+      item.innerHTML = `<img src="${src}" alt="" loading="lazy"><button class="img-del" title="삭제">✕</button><button class="img-nuki" title="배경 제거 (퀵 누끼)">✨ 누끼</button>`;
+      item.dataset.thumbIdx = i;
       const thumbImg = item.querySelector('img');
       thumbImg.addEventListener('error', () => { item.style.display = 'none'; });
       thumbImg.addEventListener('click', () => {
@@ -7995,6 +8084,10 @@ function renderScanResult(d) {
         if (S.product.thumbnails) S.product.thumbnails[i] = null;
         const cnt = (S.product.thumbnails||[]).filter(Boolean).length;
         document.getElementById('thumbCnt').textContent = cnt + '장';
+      });
+      item.querySelector('.img-nuki').addEventListener('click', e => {
+        e.stopPropagation();   // 미리보기 열림 방지
+        _removeImageBackground(item);
       });
       thumbGrid.appendChild(item);
     });
