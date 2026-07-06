@@ -647,6 +647,19 @@
     <span class="tb-count" id="tbCount">0개</span>
   </div>
 
+  <!-- 🎁 드래그앤드롭 기획 세트 조립 상자 -->
+  <div id="setBuilderZone" style="margin:6px 0 14px;padding:14px 16px;border:2px dashed #ec4899;border-radius:14px;background:linear-gradient(135deg,rgba(236,72,153,.08),rgba(245,158,11,.08));transition:background .18s,border-color .18s">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <span style="font-size:15px;font-weight:800;color:var(--text)">🎁 기획 세트 조립 상자</span>
+      <span id="setBuilderHint" style="font-size:12px;color:var(--text2)">여기로 상품을 드래그하세요 — 2개 이상 모으면 AI 세트 생성</span>
+      <button type="button" id="setBuilderClear" style="margin-left:auto;display:none;padding:4px 10px;font-size:11px;border-radius:6px;border:1px solid var(--border);background:var(--bg3);color:var(--text2);cursor:pointer">🗑️ 비우기</button>
+    </div>
+    <div id="setBuilderItems" style="display:flex;flex-wrap:wrap;gap:8px;min-height:46px;align-items:center">
+      <span id="setBuilderEmpty" style="color:var(--text3);font-size:12px">📥 아직 담긴 상품이 없습니다 — 상품 행을 끌어다 놓으세요</span>
+    </div>
+    <button type="button" id="setBuilderGenerate" disabled style="margin-top:12px;width:100%;padding:12px;border:none;border-radius:10px;background:linear-gradient(135deg,#ec4899,#f59e0b);color:#fff;font-size:13px;font-weight:800;cursor:not-allowed;opacity:.45;transition:opacity .18s">✨ 이 구성으로 AI 세트 생성하기</button>
+  </div>
+
   <!-- 테이블 -->
   <div class="product-table-wrap">
     <div class="tbl-scroll">

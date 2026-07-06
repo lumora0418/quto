@@ -410,6 +410,31 @@ async function _uploadToDrive(token, blob, fileName, folderId) {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   // ═══════════════════════════════════════
+  //  🎈 플로팅 미니 스캐너 위젯 → 사이드패널 열기
+  //   content script의 위젯 클릭(사용자 제스처) → 여기서 동기 호출로 사이드패널 오픈.
+  // ═══════════════════════════════════════
+  if (msg.type === 'OPEN_SIDE_PANEL') {
+    const windowId = sender.tab?.windowId;
+    const tabId = sender.tab?.id;
+    try {
+      if (chrome.sidePanel?.open && windowId != null) {
+        // ★ 제스처 컨텍스트 유지를 위해 await 없이 동기 호출
+        chrome.sidePanel.open({ windowId })
+          .then(() => sendResponse({ ok: true }))
+          .catch(err => {
+            // 폴백: 탭 단위 열기 시도
+            if (tabId != null && chrome.sidePanel?.open) {
+              chrome.sidePanel.open({ tabId }).then(() => sendResponse({ ok: true })).catch(e => sendResponse({ ok: false, error: e.message }));
+            } else sendResponse({ ok: false, error: err.message });
+          });
+        return true;  // async 응답 가드
+      }
+      sendResponse({ ok: false, error: 'sidePanel API 사용 불가' });
+    } catch (e) { sendResponse({ ok: false, error: e.message }); }
+    return true;
+  }
+
+  // ═══════════════════════════════════════
   //  🟦 v4.7: 큐렌즈 시트 웹훅 프록시 (통합 시 누락 → message port closed 유발하던 핸들러 복원)
   //   item_manager.js가 LENS_WEBHOOK_PROXY로 GAS 웹훅을 호출 → 여기서 대신 fetch 후 JSON 반환.
   // ═══════════════════════════════════════

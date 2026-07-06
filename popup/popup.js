@@ -4351,24 +4351,110 @@ function _processAiImageFile(file) {
   };
   reader.readAsDataURL(file);
 }
+// 🖼️ 삽입된 이미지 = [래퍼(position:relative) + img + 삭제(✖) 버튼]  — 삭제 버튼은 hover 시 노출
+function _makeEditableImage(dataUrl, label) {
+  const wrap = document.createElement('div');
+  wrap.className = 'q10-img-wrap';
+  wrap.setAttribute('style', 'position:relative; display:block; width:100%; max-width:800px; margin:0 auto;');
+  if (label) wrap.setAttribute('data-label', label);
+
+  const img = document.createElement('img');
+  img.src = dataUrl;
+  if (label) img.setAttribute('data-label', label);
+  img.setAttribute('style', 'width:100%; max-width:800px; display:block; margin:0 auto; height:auto;');
+  img.style.cursor = 'pointer';
+  img.title = '클릭해서 이미지 교체';
+  img.addEventListener('click', (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    _aiUploadTarget = img;
+    const fi = document.getElementById('aiImgUpload');
+    if (fi) { fi.value = ''; fi.click(); }
+  });
+
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'q10-img-del';
+  del.textContent = '✖';
+  del.title = '이미지 삭제 (빈 슬롯으로 되돌리기)';
+  del.setAttribute('style', 'position:absolute; top:5px; right:5px; width:26px; height:26px; padding:0; border:none; border-radius:50%; background:#ff3b3b; color:#fff; font-size:13px; font-weight:800; line-height:1; cursor:pointer; display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,.4); opacity:0; transition:opacity .15s; z-index:5;');
+  del.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();   // ★ 재업로드 창 오픈 방지 (버블링 차단)
+    _removeAiImage(wrap);
+  });
+
+  // hover 시 삭제 버튼 노출
+  wrap.addEventListener('mouseenter', () => { del.style.opacity = '1'; });
+  wrap.addEventListener('mouseleave', () => { del.style.opacity = '0'; });
+
+  wrap.appendChild(img);
+  wrap.appendChild(del);
+  return wrap;
+}
+
+// 🗑️ 삽입 이미지 삭제 → 원래 빈 슬롯(.img-slot) 상태로 복구 + 내부 상태(base64) 제거
+function _removeAiImage(wrap) {
+  if (!wrap) return;
+  const label = wrap.getAttribute('data-label') || wrap.querySelector('img')?.getAttribute('data-label') || '이미지';
+  const slot = document.createElement('div');
+  slot.className = 'img-slot';
+  slot.setAttribute('data-label', label);
+  slot.setAttribute('style', 'width:100%; min-height:260px; background:#f5f5f5; display:flex; align-items:center; justify-content:center; color:#999; border:1px dashed #ccc; cursor:pointer;');
+  slot.textContent = `[클릭해서 ${label} 삽입]`;
+  slot.title = '클릭해서 ' + label + ' 업로드';
+  slot.addEventListener('click', (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    _aiUploadTarget = slot;
+    const fi = document.getElementById('aiImgUpload');
+    if (fi) { fi.value = ''; fi.click(); }
+  });
+  wrap.replaceWith(slot);
+  _syncAiHtmlToProduct();   // 삭제된 이미지 base64가 저장 데이터에서도 사라지도록 클린 반영
+  toast('🗑️ 이미지를 삭제하고 빈 슬롯으로 되돌렸습니다', 'ok');
+}
+
+// 🧹 편집용 요소(삭제 버튼·래퍼)를 제거한 '깨끗한' 상세 HTML을 S.product에 반영 (QSM 전송 찌꺼기 방지)
+function _serializeAiHtmlClean(outEl) {
+  if (!outEl) return '';
+  const clone = outEl.cloneNode(true);
+  clone.querySelectorAll('.q10-img-del').forEach(b => b.remove());   // 삭제 버튼 제거
+  clone.querySelectorAll('.q10-img-wrap').forEach(w => {             // 래퍼 언랩 → 순수 <img>만
+    const img = w.querySelector('img');
+    if (img) { img.style.cursor = ''; img.removeAttribute('title'); w.replaceWith(img); }
+    else w.remove();
+  });
+  return clone.innerHTML;
+}
+function _syncAiHtmlToProduct() {
+  const out = document.getElementById('aiHtmlResult');
+  if (!out || !S.product) return;
+  const clean = _serializeAiHtmlClean(out);
+  S.product.html = clean;
+  if (!S.product.htmlJa) S.product.htmlKo = clean;
+}
+// 🚀 등록 유효성: AI 빌더 상세 HTML 본문이 하나라도 있으면 true (필드명 편차 방어)
+function _hasAiDetailHtml() {
+  const p = S.product || {};
+  const cands = [p.html, p.htmlJa, p.htmlKo, p.htmlDetail];
+  return cands.some(h => typeof h === 'string' && h.trim().length > 30);
+}
+
 function _placeAiImage(dataUrl, resized) {
   const t = _aiUploadTarget;
   if (!t) return;
   if (t.tagName === 'IMG') {
-    t.setAttribute('src', dataUrl);
+    // 이미 편집 래퍼 안의 이미지면 src만 교체, 아니면(생성된 순수 img) 래퍼로 감싸기
+    if (t.closest('.q10-img-wrap')) {
+      t.setAttribute('src', dataUrl);
+    } else {
+      t.replaceWith(_makeEditableImage(dataUrl, t.getAttribute('data-label') || ''));
+    }
   } else {
-    // img-slot/placeholder div → 실제 img로 교체 (data-label 보존)
-    const img = document.createElement('img');
-    img.src = dataUrl;
-    if (t.getAttribute('data-label')) img.setAttribute('data-label', t.getAttribute('data-label'));
-    img.setAttribute('style', 'width:100%; max-width:800px; display:block; margin:0 auto; height:auto;');
-    img.style.cursor = 'pointer';
-    img.addEventListener('click', (ev2) => { ev2.preventDefault(); _aiUploadTarget = img; const fi = document.getElementById('aiImgUpload'); if (fi) { fi.value = ''; fi.click(); } });
-    t.replaceWith(img);
+    // img-slot/placeholder div → 삭제버튼 포함 편집 이미지로 교체 (data-label 보존)
+    t.replaceWith(_makeEditableImage(dataUrl, t.getAttribute('data-label') || ''));
   }
-  // 편집 결과를 S.product.html(+htmlKo)에 즉시 반영
-  const out = document.getElementById('aiHtmlResult');
-  if (out && S.product) { S.product.html = out.innerHTML; if (!S.product.htmlJa) S.product.htmlKo = out.innerHTML; }
+  // 편집 결과를 S.product.html(+htmlKo)에 즉시 반영 (편집용 요소 제거한 클린본)
+  _syncAiHtmlToProduct();
   _aiUploadTarget = null;
   if (_aiImgViaPaste) {
     _aiImgViaPaste = false;
@@ -26255,8 +26341,9 @@ async function _showRegisterPreviewModal() {
     if (!S.jaDetail?.jaTitle) warns.push('일본어 상품명이 비어있습니다');
     if (!thumbDataUrl) warns.push('🚨 썸네일이 없습니다 — 큐텐에 빈 이미지로 등록됩니다 (③ 디자인탭에서 썸네일 생성 권장)');
     else if (thumbSource.startsWith('⚠️')) warns.push('디자인탭 썸네일이 없어 원본 이미지가 사용됩니다 (직접 작업한 썸네일 사용 권장)');
-    // 🚀 v5.1: AI 빌더 상세페이지(S.product.html)가 있으면 캔버스 없어도 등록 가능 → 경고 억제
-    if (!detailDataUrl && !(S.product && S.product.html && S.product.html.length > 30)) warns.push('본문 캔버스가 없습니다 — ③ 디자인탭에서 "통합 상세페이지 생성" 클릭 또는 ② AI 상세페이지 빌더 사용');
+    // 🚀 v5.1: AI 빌더 상세페이지 HTML 본문이 있으면 캔버스(통합 이미지) 없어도 정상 통과 → 경고 억제
+    //   ★ 필드명 편차 방어: html / htmlJa / htmlKo / htmlDetail 중 하나라도 유효 본문이면 '자산 있음'으로 판정
+    if (!detailDataUrl && !_hasAiDetailHtml()) warns.push('본문 캔버스가 없습니다 — ③ 디자인탭에서 "통합 상세페이지 생성" 클릭 또는 ② AI 상세페이지 빌더 사용');
     if (!headerHtml) warns.push('헤더 HTML이 설정에 없음 — 설정 → 상세페이지 헤더에 입력');
     if (!footerHtml) warns.push('푸터 HTML이 설정에 없음 — 설정 → 상세페이지 푸터에 입력');
     if (priceJpy <= 0) warns.push('판매가가 0엔입니다');
@@ -27350,6 +27437,22 @@ async function doRegister() {
       console.log('[Q10-Register] ItemsBasic.SetNewGoods params:', JSON.stringify(params).slice(0, 500));
       qsmRegisterResult = await _qsmCall('ItemsBasic.SetNewGoods', params, '1.1');
       console.log('[Q10-Register] 결과:', qsmRegisterResult);
+
+      // 🔁 QA 보호 브랜드 / 판매 승인 필요 감지 → BrandNo 미지정으로 강제 초기화 후 1회 자동 재시도
+      //   (에러 블록 이전에 처리 → 재시도 성공 시 아래 정상 등록 흐름으로 그대로 이어짐)
+      if (!qsmRegisterResult?.ok && ('BrandNo' in params)) {
+        const _em = String(qsmRegisterResult?.msg || qsmRegisterResult?.error || '').toLowerCase();
+        const _isBrandProtected = _em.includes('qa brand') || _em.includes('brand exists')
+          || _em.includes('protected brand') || _em.includes('보호') || _em.includes('판매 승인') || _em.includes('승인 필요');
+        if (_isBrandProtected) {
+          toast('⚠️ 보호 브랜드 감지됨: 브랜드를 미지정으로 변경하여 자동 재시도합니다...', 'warn');
+          console.warn('[Q10-Brand] 🔁 보호 브랜드 감지 — BrandNo 제거 후 SetNewGoods 자동 재시도. 원본 응답:', qsmRegisterResult?.code, qsmRegisterResult?.msg);
+          delete params.BrandNo;   // 미지정(노브랜드)으로 강제 초기화
+          qsmRegisterResult = await _qsmCall('ItemsBasic.SetNewGoods', params, '1.1');
+          console.log('[Q10-Brand] 재시도 결과:', qsmRegisterResult);
+          if (qsmRegisterResult?.ok) toast('✅ 브랜드 미지정으로 등록 성공 (승인 후 QSM에서 브랜드 추가 가능)', 'ok');
+        }
+      }
 
       // ⭐ v2.5.23: SetNewGoods 직후 2초 대기 — Qoo10 서버 인덱싱 지연 방지
       //   원인: 사전 업로드된 URL을 쓰면 Drive 업로드 단계가 스킵되어 후속 호출이 너무 빨라짐

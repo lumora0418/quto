@@ -1,5 +1,16 @@
 # QLens (큐렌즈) CHANGELOG — Qooto Unified
 
+## Unreleased · `feature/ui-upgrade-v2` — 마우스 인터랙션 & 외부 UI (v1 위 브랜치)
+
+### 🎈 플로팅 미니 스캐너 위젯 (`content/scanner.js` + `background/service_worker.js`)
+- 소싱처(쿠팡/올리브영/무신사/다이소) 최상위 프레임 우측 하단에 고정(fixed) 둥근 버튼 주입 — `z-index:2147483647`, 호버 시 확대 + "스캐너 열기" 툴팁.
+- 클릭 → `chrome.runtime.sendMessage({type:'OPEN_SIDE_PANEL'})` → background가 사용자 제스처 컨텍스트에서 `chrome.sidePanel.open({windowId})`(실패 시 tabId 폴백). 중복 주입/iframe 주입 방지.
+
+### 🎁 드래그앤드롭 기획 세트 빌더 (`qlens/item_manager.html`/`item_manager.js`)
+- 테이블 상단에 점선 테두리 **[🎁 기획 세트 조립 상자]** 드롭존 추가(그라데이션 배경, dragover 시 하이라이트).
+- 상품 행 `draggable="true"` + `mainTbody` 이벤트 위임 `dragstart`(입력/버튼에서 시작 시 취소) → 드롭존 `dragover`(기본동작 방지)/`drop`.
+- 드롭 시 상품이 A·B·C 라벨 칩으로 쌓임(브랜드·상품명·제거 ×). 2개 이상 → **[✨ 이 구성으로 AI 세트 생성하기]** 활성 → 기존 `buildSetDetailPrompt`+`showAiSetPromptModal` 재사용.
+
 ## Unreleased · `feature/ui-upgrade-v1` — UI 디벨롭 (main 보존 브랜치)
 
 ### 👯 1+1 세트(동일 상품 2개) 패스트트랙 (`popup.js`/`popup.html`/`sidepanel.html`)

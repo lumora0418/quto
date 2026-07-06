@@ -3026,7 +3026,7 @@ function renderTable() {
     const componentCount = isBundle ? (_bundlesMap[it.code]?.length || it.componentCount || 0) : 0;
     const isExpanded = _expandedBundles.has(it.code);
 
-    return `<tr class="${chk?'selected-row ':''}${dirty?'dirty-row ':''}${marginRowCls} ${fromQ10Cls} ${isBundle?'bundle-row ':''}${isExpanded?'bundle-expanded ':''}" data-code="${it.code}">
+    return `<tr draggable="true" class="${chk?'selected-row ':''}${dirty?'dirty-row ':''}${marginRowCls} ${fromQ10Cls} ${isBundle?'bundle-row ':''}${isExpanded?'bundle-expanded ':''}" data-code="${it.code}">
       <td class="td-check"><input type="checkbox" class="row-chk" data-code="${it.code}" ${chk?'checked':''}></td>
       <td>
         ${it._fromQ10 ? '<span class="q10-badge">Q10 수신</span>' : ''}
@@ -3671,6 +3671,123 @@ ${parts}
 - 톤: 전문적이고 신뢰감 있되, 일본 소비자에게 친근한 존댓말.
 - 이모지는 가독성을 위해 최소한만 사용.
 - 의학적 치료·완치 등 단정 표현은 피하고 일본 화장품 표시 규정을 준수.`;
+}
+
+/* ══════════════════════════════════════════════════════
+   🎁 드래그앤드롭 기획 세트 빌더 — 상품 행을 드롭존에 끌어다 놓아 세트 구성
+   드롭존에 2개 이상 모이면 [✨ AI 세트 생성] 활성 → 기존 buildSetDetailPrompt 재사용
+══════════════════════════════════════════════════════ */
+let _setBuilderCodes = [];   // 드롭존에 담긴 상품 code 목록 (순서 유지·중복 제거)
+
+function _setBuilderItemOf(code) {
+  return allProducts.find(p => String(p.code) === String(code));
+}
+
+function renderSetBuilder() {
+  const wrap = document.getElementById('setBuilderItems');
+  const genBtn = document.getElementById('setBuilderGenerate');
+  const clearBtn = document.getElementById('setBuilderClear');
+  const hint = document.getElementById('setBuilderHint');
+  if (!wrap) return;
+  const esc = s => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+
+  // 유효 코드만 유지
+  _setBuilderCodes = _setBuilderCodes.filter(c => _setBuilderItemOf(c));
+
+  if (!_setBuilderCodes.length) {
+    wrap.innerHTML = '<span id="setBuilderEmpty" style="color:var(--text3);font-size:12px">📥 아직 담긴 상품이 없습니다 — 상품 행을 끌어다 놓으세요</span>';
+    if (clearBtn) clearBtn.style.display = 'none';
+  } else {
+    wrap.innerHTML = _setBuilderCodes.map((code, i) => {
+      const it = _setBuilderItemOf(code);
+      const name = it.sellerCode || it.name || it.code;
+      const label = String.fromCharCode(65 + i);  // A, B, C…
+      return `<span class="set-builder-chip" data-code="${esc(code)}" title="${esc(name)}"
+        style="display:inline-flex;align-items:center;gap:6px;max-width:200px;padding:6px 8px 6px 10px;border-radius:20px;background:var(--bg3);border:1px solid #ec4899;font-size:12px;color:var(--text)">
+        <b style="color:#ec4899">${label}</b>
+        ${it.brand ? `<span style="color:var(--text2);font-size:10px">${esc(it.brand)}</span>` : ''}
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:120px">${esc(name)}</span>
+        <button type="button" class="set-builder-remove" data-code="${esc(code)}" title="제거"
+          style="border:none;background:transparent;color:var(--text3);cursor:pointer;font-size:14px;line-height:1;padding:0 2px">×</button>
+      </span>`;
+    }).join('');
+    if (clearBtn) clearBtn.style.display = '';
+  }
+
+  const ready = _setBuilderCodes.length >= 2;
+  if (genBtn) {
+    genBtn.disabled = !ready;
+    genBtn.style.opacity = ready ? '1' : '.45';
+    genBtn.style.cursor = ready ? 'pointer' : 'not-allowed';
+  }
+  if (hint) hint.textContent = _setBuilderCodes.length
+    ? `${_setBuilderCodes.length}개 담김 — ${ready ? 'AI 세트 생성 준비 완료!' : '1개 더 담으면 생성 가능'}`
+    : '여기로 상품을 드래그하세요 — 2개 이상 모으면 AI 세트 생성';
+}
+
+function addToSetBuilder(code) {
+  if (!code) return;
+  if (!_setBuilderItemOf(code)) { toast('상품 정보를 찾을 수 없습니다', 'err'); return; }
+  if (_setBuilderCodes.includes(String(code))) { toast('이미 담긴 상품입니다', 'warn'); return; }
+  _setBuilderCodes.push(String(code));
+  renderSetBuilder();
+  const it = _setBuilderItemOf(code);
+  toast(`🎁 세트 상자에 담김: ${it.sellerCode || it.name || code}`, 'ok');
+}
+
+// 드래그앤드롭·버튼 이벤트 배선 (init 1회)
+function initSetBuilder() {
+  const tbody = document.getElementById('mainTbody');
+  const zone = document.getElementById('setBuilderZone');
+  if (!tbody || !zone) return;
+
+  // ── 상품 행 드래그 시작 (이벤트 위임) ──
+  tbody.addEventListener('dragstart', (e) => {
+    const tr = e.target.closest?.('tr[data-code]');
+    if (!tr) return;
+    // 입력/버튼/링크에서 시작한 드래그는 취소(셀 조작 방해 방지)
+    if (e.target.closest?.('input, select, textarea, button, a')) { e.preventDefault(); return; }
+    const code = tr.dataset.code;
+    e.dataTransfer.setData('text/plain', code);
+    e.dataTransfer.effectAllowed = 'copy';
+    tr.style.opacity = '.45';
+  });
+  tbody.addEventListener('dragend', (e) => {
+    const tr = e.target.closest?.('tr[data-code]');
+    if (tr) tr.style.opacity = '';
+  });
+
+  // ── 드롭존 ──
+  const hi = () => { zone.style.background = 'linear-gradient(135deg,rgba(236,72,153,.22),rgba(245,158,11,.22))'; zone.style.borderColor = '#f59e0b'; };
+  const lo = () => { zone.style.background = 'linear-gradient(135deg,rgba(236,72,153,.08),rgba(245,158,11,.08))'; zone.style.borderColor = '#ec4899'; };
+  zone.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; hi(); });
+  zone.addEventListener('dragenter', (e) => { e.preventDefault(); hi(); });
+  zone.addEventListener('dragleave', (e) => { if (e.target === zone) lo(); });
+  zone.addEventListener('drop', (e) => {
+    e.preventDefault(); lo();
+    const code = e.dataTransfer.getData('text/plain');
+    addToSetBuilder(code);
+  });
+
+  // ── 칩 제거 / 비우기 / 생성 ──
+  document.getElementById('setBuilderItems')?.addEventListener('click', (e) => {
+    const rm = e.target.closest('.set-builder-remove');
+    if (!rm) return;
+    _setBuilderCodes = _setBuilderCodes.filter(c => c !== rm.dataset.code);
+    renderSetBuilder();
+  });
+  document.getElementById('setBuilderClear')?.addEventListener('click', () => {
+    _setBuilderCodes = []; renderSetBuilder();
+  });
+  document.getElementById('setBuilderGenerate')?.addEventListener('click', () => {
+    const sel = _setBuilderCodes.map(_setBuilderItemOf).filter(Boolean);
+    if (sel.length < 2) return toast('기획 세트는 상품을 2개 이상 담아야 합니다', 'err');
+    const prompt = buildSetDetailPrompt(sel);          // 기존 다중선택 프롬프트 빌더 재사용
+    showAiSetPromptModal(prompt, sel);
+    log(`✨ [드래그앤드롭] AI 기획 세트 프롬프트 생성 (${sel.length}종): ${sel.map(s => s.sellerCode || s.name).join(' + ')}`, 'ok');
+  });
+
+  renderSetBuilder();
 }
 
 // 생성된 프롬프트를 중앙 모달로 띄우고 원클릭 복사 제공
@@ -5062,6 +5179,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     showAiSetPromptModal(prompt, sel);
     log(`✨ AI 기획 세트 프롬프트 생성 (${sel.length}종): ${sel.map(s => s.sellerCode || s.name).join(' + ')}`, 'ok');
   });
+
+  // 🎁 드래그앤드롭 기획 세트 빌더 배선
+  initSetBuilder();
 
   // 벌크 액션
   document.getElementById('bulkApplyPrice').addEventListener('click', () => {
