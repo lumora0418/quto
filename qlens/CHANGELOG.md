@@ -1,5 +1,28 @@
 # QLens (큐렌즈) CHANGELOG — Qooto Unified
 
+## Unreleased · `feature/ui-upgrade-v1` — UI 디벨롭 (main 보존 브랜치)
+
+### 👯 1+1 세트(동일 상품 2개) 패스트트랙 (`popup.js`/`popup.html`/`sidepanel.html`)
+- **3단 토글**: 스캔 탭 `[📦 단품 | 👯 1+1 세트 | 🎁 A+B 기획]` 라디오형. `_scanBundleType`에 `'1plus1'` 상태 추가, `_setScanType` 3-way 하이라이트.
+- **논스톱 스캔**: 1+1 모드는 카트/컨펌 없이 1회 스캔 → `_finish1plus1Fasttrack()`가 콤보 엔진 extras에 **자기 자신(A==B)** 1개 주입 → `applyComboCost/Weight`로 **구입가·무게 자동 ×2** → 즉시 상세&디자인 탭 인계. 콤보 title은 `mode==='1plus1'`이면 `"[상품명] 1+1 세트/1+1セット"`로 표기.
+- **상세 AI 분기**: `_generateAIHtml`에서 1+1이면 시너지 대신 **가성비·나눠쓰기·쟁여두기·대용량** 강조 전용 프롬프트.
+- **최종 상품명 분기**: `generateComboJaTitle`에서 1+1이면 `[1+1 超特価/大容量 후킹멘트]+[정확한 상품명]+[키워드]` 100자 공식.
+- **시트 기록**: 1+1도 `itemType:'bundle'`(Z열=기획)로 기록, 세부는 `기획_단품`=`'1+1세트'`.
+
+### 📋 Ctrl+V 클립보드 이미지 붙여넣기 (`popup.js`)
+- `document` paste 리스너 — 상세 결과창(`aiHtmlResult`)이 보일 때 클립보드 이미지를 `getAsFile()`→`FileReader`(DataURL)→기존 업로드 파이프라인(`_processAiImageFile`)으로 삽입. 텍스트 입력창 포커스 시 제외. 성공 토스트 `✅ 클립보드 이미지가 추가되었습니다`.
+
+### UI 디벨롭 1단계
+
+### ① 마진율 시각화 스택 바 (등록 탭 · `popup.html`/`sidepanel.html`/`popup.js`)
+- 마진 카드(mc4) 하단에 1줄 가로 스택 바 `#marginBarWrap` 추가 — **[매입가(회색)]+[배송·포장(파랑)]+[Qoo10 수수료(노랑)]+[순이익(초록/적자 빨강)]**.
+- `renderMarginBar(r)`가 `setCard4`(구입가기준 카드1) 렌더 시마다 구역별 너비(%)·`title` 툴팁(원화 금액) 갱신. 매출 대비 비율 정규화(적자도 안전 표시).
+
+### ④ AI 다이렉트 API 렌더링 (상세 프롬프트 모달 · `item_manager.js`)
+- `showAiSetPromptModal`에 [📋 프롬프트 복사하기] 옆 **[✨ AI로 바로 생성하기(API)]** 버튼 + 결과창(`#aiSetResultWrap`) 추가.
+- 통신 뼈대 `_callAiDirect(prompt)` — 설정 `default_ai` 키로 Claude/ChatGPT/Gemini 즉시 호출(popup.js `callAI` 엔드포인트/모델 규약 미러링). 로딩 상태·에러·글자수·결과 복사 UI 포함.
+
+
 ## Qooto Unified v5.10.0 — 2026-07-06 · 🎁 기획상품(Bundle) 연속 스캔 파이프라인
 
 > 스캔 단계에서 장바구니처럼 A·B·C를 연속으로 담아 하나의 기획 세트로 병합 → 등록/상세/상품명까지 AI 자동화.

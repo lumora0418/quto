@@ -96,6 +96,49 @@ function log(msg, type = '') {
   el.scrollTop = el.scrollHeight;
 }
 
+// ✨ [UI④] AI 다이렉트 호출 뼈대 — 설정(chrome.storage.local)에 저장된 default_ai 키로 즉시 생성.
+//   popup.js callAI와 동일한 엔드포인트/모델 규약을 미러링 (Claude / ChatGPT / Gemini).
+async function _callAiDirect(prompt, maxTokens = 4000) {
+  const cfg = await new Promise(r => chrome.storage.local.get(
+    ['default_ai', 'dpApiKey_gemini', 'dpApiKey_gemini_paid', 'dpApiKey_groq', 'dpApiKey_claude', 'dpApiKey_chatgpt'], r));
+  const chosen = cfg.default_ai || 'gemini';
+  const enc = cfg['dpApiKey_' + chosen];
+  if (!enc) throw new Error(`${chosen} API 키가 설정에 없습니다 (설정 → AI 키 입력)`);
+  const apiKey = decryptKey(enc);
+  if (!apiKey) throw new Error(`${chosen} 키 복호화 실패`);
+  const ai = chosen === 'gemini_paid' ? 'gemini' : chosen;
+
+  if (ai === 'claude') {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: JSON.stringify({ model: 'claude-haiku-4-5-20251001', max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }] }),
+    });
+    const d = await res.json();
+    if (d.error) throw new Error(`Claude ${res.status}: ${d.error.message}`);
+    return (d.content?.[0]?.text || '').trim();
+  }
+  if (ai === 'chatgpt') {
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+      body: JSON.stringify({ model: 'gpt-4o-mini', max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }] }),
+    });
+    const d = await res.json();
+    if (d.error) throw new Error(`ChatGPT ${res.status}: ${d.error.message}`);
+    return (d.choices?.[0]?.message?.content || '').trim();
+  }
+  // 기본: Gemini (무료 tier flash-lite)
+  const model = 'gemini-2.5-flash-lite';
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+  });
+  const d = await res.json();
+  if (d.error) throw new Error(`Gemini ${res.status}: ${d.error.message}`);
+  return (d.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+}
+
 /* ── QSM 인증 ── */
 let _certKey = null, _certTs = 0;
 const CERT_TTL = 4 * 60 * 60 * 1000;
@@ -3654,10 +3697,21 @@ function showAiSetPromptModal(promptText, items) {
     </div>
     <div style="padding:8px 20px 16px;display:flex;flex-direction:column;gap:10px">
       <div style="font-size:11.5px;color:var(--text3,#667);line-height:1.55">
-        💡 <b>[복사하기]</b>로 프롬프트를 복사한 뒤 <b>ChatGPT Pro / Claude Pro</b> 창에 붙여넣으면 상세페이지 초안이 나옵니다.<br>
+        💡 <b>[복사하기]</b>로 외부 AI(ChatGPT/Claude)에 붙여넣거나, <b>[AI로 바로 생성]</b>으로 설정에 저장된 API 키로 즉시 초안을 받습니다.<br>
         받은 문구는 <b>미리캔버스</b> 등에서 디자인해 큐토 상세페이지로 등록하세요.
       </div>
-      <button id="aiSetCopy" style="width:100%;padding:13px;border:none;border-radius:10px;background:linear-gradient(135deg,#ec4899,#f59e0b);color:#fff;font-size:14px;font-weight:800;cursor:pointer">📋 프롬프트 복사하기</button>
+      <div style="display:flex;gap:10px">
+        <button id="aiSetCopy" style="flex:1;padding:13px;border:1px solid var(--border,#2e2e45);border-radius:10px;background:var(--bg4,#22223a);color:var(--text,#eee);font-size:13px;font-weight:800;cursor:pointer">📋 프롬프트 복사하기</button>
+        <button id="aiSetDirectGen" style="flex:1;padding:13px;border:none;border-radius:10px;background:linear-gradient(135deg,#ec4899,#f59e0b);color:#fff;font-size:13px;font-weight:800;cursor:pointer">✨ AI로 바로 생성하기(API)</button>
+      </div>
+      <!-- ✨ [UI④] 다이렉트 생성 결과창 (버튼 클릭 시 노출) -->
+      <div id="aiSetResultWrap" style="display:none;margin-top:2px">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+          <span id="aiSetResultStatus" style="font-size:12px;font-weight:700;color:var(--text2,#88a)">⏳ 생성 중…</span>
+          <button id="aiSetResultCopy" style="margin-left:auto;display:none;padding:4px 10px;font-size:11px;border-radius:6px;border:1px solid var(--border,#2e2e45);background:var(--bg3,#1c1c2e);color:var(--text2,#88a);cursor:pointer">📋 결과 복사</button>
+        </div>
+        <textarea id="aiSetResultText" readonly placeholder="AI 응답이 여기에 표시됩니다…" style="width:100%;height:34vh;resize:vertical;background:var(--bg,#0d0d14);border:1px solid var(--blue,#3d9eff);border-radius:10px;color:var(--text,#eee);font-size:12.5px;line-height:1.6;padding:12px;box-sizing:border-box"></textarea>
+      </div>
     </div>`;
   overlay.appendChild(box);
   document.body.appendChild(overlay);
@@ -3684,6 +3738,43 @@ function showAiSetPromptModal(promptText, items) {
       ta.setAttribute('readonly', '');
       ok ? done() : toast('복사 실패 — 텍스트를 직접 선택해 복사하세요', 'err');
     }
+  });
+
+  // ✨ [UI④] AI 다이렉트 생성 — 설정 API 키로 즉시 호출 → 결과창 렌더 (로딩 UI 포함)
+  document.getElementById('aiSetDirectGen').addEventListener('click', async () => {
+    const gBtn = document.getElementById('aiSetDirectGen');
+    if (gBtn.disabled) return;
+    const wrap = document.getElementById('aiSetResultWrap');
+    const status = document.getElementById('aiSetResultStatus');
+    const out = document.getElementById('aiSetResultText');
+    const copyBtn = document.getElementById('aiSetResultCopy');
+    const origLabel = gBtn.textContent;
+    gBtn.disabled = true; gBtn.style.opacity = '.6'; gBtn.textContent = '⏳ 생성 중…';
+    wrap.style.display = 'block';
+    status.textContent = '⏳ AI 응답 대기 중…'; status.style.color = 'var(--text2,#88a)';
+    out.value = ''; copyBtn.style.display = 'none';
+    try {
+      const text = await _callAiDirect(promptText, 4000);
+      if (!text) throw new Error('AI가 빈 응답을 반환했습니다');
+      out.value = text;
+      status.textContent = `✅ 생성 완료 (${text.length.toLocaleString()}자)`;
+      status.style.color = 'var(--green,#1fd96a)';
+      copyBtn.style.display = 'inline-block';
+    } catch (e) {
+      console.error('[AI-Direct]', e);
+      status.textContent = '❌ 실패: ' + e.message;
+      status.style.color = 'var(--red,#ff3b3b)';
+    } finally {
+      gBtn.disabled = false; gBtn.style.opacity = '1'; gBtn.textContent = origLabel;
+    }
+  });
+
+  // 결과 복사
+  document.getElementById('aiSetResultCopy').addEventListener('click', async () => {
+    const out = document.getElementById('aiSetResultText');
+    if (!out.value) return;
+    try { await navigator.clipboard.writeText(out.value); toast('결과 복사됨', 'ok'); }
+    catch { out.removeAttribute('readonly'); out.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (_) {} out.setAttribute('readonly', ''); toast(ok ? '결과 복사됨' : '복사 실패', ok ? 'ok' : 'err'); }
   });
 }
 

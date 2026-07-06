@@ -806,6 +806,7 @@ function applyComboTitleKo(originalTitle) {
   if (!S.bundle?.combo?.enabled) return originalTitle || '';
   const extras = S.bundle.combo.extras || [];
   if (!extras.length) return originalTitle || '';
+  if (S.bundle.combo.mode === '1plus1') return `${originalTitle || ''} 1+1 세트`.trim();   // 동일상품 2개
   const parts = [originalTitle || '', ...extras.map(e => e.title || '')].filter(Boolean);
   return parts.join(' + ') + ' 세트';
 }
@@ -815,6 +816,7 @@ function applyComboTitleJa(originalJaTitle) {
   if (!S.bundle?.combo?.enabled) return originalJaTitle || '';
   const extras = S.bundle.combo.extras || [];
   if (!extras.length) return originalJaTitle || '';
+  if (S.bundle.combo.mode === '1plus1') return `${originalJaTitle || ''} 1+1セット`.trim();   // 동일상품 2개
   const parts = [originalJaTitle || '', ...extras.map(e => e.titleJa || e.title || '')].filter(Boolean);
   return parts.join(' + ') + ' セット';
 }
@@ -2330,8 +2332,42 @@ function calcPrices(costOverride, optionMinOverride) {
   setTimeout(() => selectMarginCard(1), 50);
 }
 
+// 📊 [UI①] 마진율 시각화 스택 바 — calcPrices 결과(r)로 구역별 너비/툴팁 갱신
+//   구성: [매입가] + [배송·포장] + [Qoo10 수수료] + [순이익(적자면 빨강)]  (전부 원화 기준, 매출 대비 비율)
+function renderMarginBar(r, isNoMargin) {
+  const wrap = document.getElementById('marginBarWrap');
+  if (!wrap || !r) return;
+  const ex = r.exchangeRate || 9.5;
+  const saleJpy   = (isNoMargin ? r.noMarginSaleJpy : r.saleJpy) || 0;
+  const saleKrw   = Math.round(saleJpy * ex);
+  const costKrw   = Math.round(r.baseCost || 0);                        // 매입가
+  const shipKrw   = Math.max(0, Math.round((r.totalKrw || 0) - (r.baseCost || 0))); // 배송·포장·기타 (총비용 - 매입)
+  const feeKrw    = Math.round((r.qFeeJpy || 0) * ex);                  // Qoo10 수수료
+  const profitKrw = Math.round((isNoMargin ? r.noProfitKrw : r.finalProfitKrw) || 0); // 순이익
+  const loss = profitKrw < 0;
+  const denom = (costKrw + shipKrw + feeKrw + Math.abs(profitKrw)) || 1;
+  const pct = v => `${Math.max(0, (v / denom) * 100).toFixed(2)}%`;
+  const seg = (id, val, label, color) => {
+    const el = document.getElementById(id); if (!el) return;
+    el.style.width = pct(val);
+    if (color) el.style.background = color;
+    el.title = `${label}: ${val.toLocaleString()}원`;
+  };
+  seg('mbarCost', costKrw, '매입가');
+  seg('mbarShip', shipKrw, '배송·포장');
+  seg('mbarFee',  feeKrw,  'Qoo10 수수료');
+  seg('mbarProfit', Math.abs(profitKrw), loss ? '적자' : '순이익', loss ? '#ff3b3b' : '#1fd96a');
+  const legend = document.getElementById('mbarLegendProfit');
+  if (legend) legend.innerHTML = `<span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${loss ? '#ff3b3b' : '#1fd96a'};vertical-align:middle"></span> ${loss ? '적자' : '순이익'}`;
+  const saleEl = document.getElementById('marginBarSale');
+  if (saleEl) saleEl.textContent = `매출 ¥${saleJpy.toLocaleString()} ≈ ${saleKrw.toLocaleString()}원`;
+  wrap.style.display = 'block';
+}
+
 // 카드 갱신 함수 (cardNum: 1~4, r: calcOne 결과, isNoMargin: 노마진 모드)
 function setCard4(cardNum, r, isNoMargin) {
+  // 📊 마진 바는 대표 카드(1=구입가기준)로 그림
+  if (cardNum === 1) { try { renderMarginBar(r, isNoMargin); } catch (e) { console.warn('[Q10-MarginBar]', e.message); } }
   const saleJpy = isNoMargin ? r.noMarginSaleJpy : r.saleJpy;
   const profitKrw = isNoMargin ? r.noProfitKrw : r.finalProfitKrw;
   const saleKrw = saleJpy * r.exchangeRate;
@@ -3068,6 +3104,8 @@ function bindAll() {
   document.getElementById('btnGenAiHtmlKo')?.addEventListener('click', () => _generateAIHtml('ko'));
   document.getElementById('btnGenAiHtmlJa')?.addEventListener('click', () => _generateAIHtml('ja'));
   document.getElementById('aiImgUpload')?.addEventListener('change', _onAiImageFile);
+  // 📋 Ctrl+V 클립보드 이미지 붙여넣기 (document 레벨 — 텍스트 입력창은 핸들러 내부에서 제외)
+  document.addEventListener('paste', _onAiHtmlPaste);
   document.getElementById('btnConfirmDetailToRegister')?.addEventListener('click', _confirmDetailToRegister);
   // (v5.3: '디자인 먼저' 점프 버튼/배너 제거 — content 탭에서 디자인+빌더 One-Page 통합)
   document.getElementById('btnAiPriceSettings')?.addEventListener('click', () => { try { switchTab('register'); toast('💰 등록 탭의 마진 계산기에서 가격을 설정하세요', ''); } catch (e) {} });
@@ -3082,6 +3120,13 @@ function bindAll() {
     if (cart.length && !confirm(`담긴 기획 상품 ${cart.length}개가 있습니다.\n단품으로 전환하면 카트를 비웁니다. 계속할까요?`)) return;
     if (cart.length) await _clearBundleCart();
     _setScanType('single');
+  });
+  document.getElementById('btnType1p1')?.addEventListener('click', async () => {
+    // 1+1로 전환 시 담긴 A+B 카트가 있으면 확인 후 비움 (모드 혼선 방지)
+    const cart = await _getBundleCart();
+    if (cart.length && !confirm(`담긴 기획 상품 ${cart.length}개가 있습니다.\n1+1 세트로 전환하면 카트를 비웁니다. 계속할까요?`)) return;
+    if (cart.length) await _clearBundleCart();
+    _setScanType('1plus1');
   });
   document.getElementById('btnTypeBundle')?.addEventListener('click', () => _setScanType('bundle'));
 
@@ -4118,7 +4163,37 @@ ${protectedHtml}`;
       const _isCombo = !!(S.bundle?.combo?.enabled && (S.bundle.combo.extras || []).length);
       const _cExtras = _isCombo ? S.bundle.combo.extras : [];
       const _cCount  = _isCombo ? _cExtras.length + 1 : 1;
-      if (_isCombo) {
+      const _is1p1 = _isCombo && S.bundle?.combo?.mode === '1plus1';
+      if (_is1p1) {
+        // 👯 1+1 — 동일 상품 2개. 시너지 대신 가성비·대용량·나눠쓰기 강조
+        const _egA = (p.title || '이 상품').slice(0, 14);
+        prompt = `너는 일본 큐텐(Qoo10 JP) 뷰티 전문 카피라이터이자 수석 웹 디자이너야.
+이 상품은 완전히 동일한 제품 2개가 묶인 '1+1 특별 기획 세트'입니다. 시너지 효과가 아니라 '압도적인 가성비, 친구와 나누기 좋은 세트, 쟁여두고 쓰기 좋은 대용량 혜택'을 강조하는 방향으로 메인 타이틀과 카피를 작성하세요.
+아래 [상품 정보]와 [사용자 추가 정보(리뷰/소구점)]를 결합하여, 모바일에서 절대 깨지지 않는 반응형 HTML 상세페이지를 작성해.
+1. 외부 CSS나 <link>는 절대 사용하지 말고 오직 인라인 스타일(style="")만 사용할 것.
+2. 전체 컨테이너는 max-width: 800px; width: 100%; margin: 0 auto;로 고정할 것.
+3. 주어진 브랜드 컬러(${hex})를 페이지 전체의 메인 테마 색으로 일관되게 적용할 것.
+4. 소구 포인트를 한국어 카피라이팅으로 작성할 것. (일본어 번역은 다음 단계에서 진행)
+5. 이미지가 들어갈 자리는 <div class="img-slot" data-label="상세 이미지 N" style="width:100%; min-height:260px; background:#f5f5f5; display:flex; align-items:center; justify-content:center; color:#999; border:1px dashed #ccc; cursor:pointer;">[클릭해서 상세 이미지 N 삽입]</div> 형태로 번호(N=1,2,3...)를 명확히 매겨 배치할 것.
+6. "장바구니에 담기", "찜하기", "구매하기" 등 실제로 작동하지 않는 가짜 쇼핑 버튼은 절대 만들지 말 것.
+7. 상세페이지 맨 하단에 <div class="seo-keywords" style="display:none;">키워드1, 키워드2, ...</div> 를 반드시 추가하고 검색 키워드 10개를 쉼표로 구분해 포함할 것.
+8. 결과물은 마크다운(\`\`\`html)을 제외하고 순수 HTML 코드만 텍스트로 반환할 것.
+9. ★ 가장 상단의 메인 타이틀(배너)은 단순 상품명 나열 대신, '1+1'과 '가성비·대용량'을 직관적으로 보여주는 매력적인 카피로 창작할 것. (예: "[${_egA}] 지금이 쟁일 타이밍! 1+1 초특가 대용량 기획 세트")
+10. '왜 1+1 세트인가(가성비·쟁여두기 혜택)', '친구·가족과 나눠 쓰기 좋은 이유', '2개를 넉넉하고 오래 쓰는 활용 팁' 섹션을 반드시 포함할 것.
+
+[상품 정보 — 동일 상품 2개(1+1)]
+- 상품명(한국어): ${p.title || ''}
+- 브랜드: ${p.brand || ''}
+- 주요 성분·특장점: ${featTxt}
+- 세트 구성: 동일 상품 × 2 (1+1)
+- 세트 합산 판매가(엔): ${S.selectedPrice?.priceJpy || ''}
+- 브랜드 메인 컬러(Hex): ${hex}
+
+[사용자 추가 정보(리뷰/소구점)]
+${reviewCtx || '(없음 — 상품 정보만으로 작성)'}
+
+위 10가지 규칙을 100% 지켜 순수 HTML만 반환하라.`;
+      } else if (_isCombo) {
         // A(메인)=풀 스펙 / B·C(구성품)=경량 스캔(상품명·브랜드)
         const compLines = [
           `- [A · 메인] 상품명: ${p.title || ''} / 브랜드: ${p.brand || ''} / 주요 성분·특장점: ${featTxt}`,
@@ -4248,6 +4323,10 @@ function _bindAiImagePlaceholders() {
 // 🖼️ Part3: 파일 선택 → 큐텐 규격(가로 800px)으로 자동 리사이징/압축 → 슬롯/placeholder를 <img>로 교체
 function _onAiImageFile(e) {
   const file = e.target?.files?.[0];
+  _processAiImageFile(file);
+}
+// 📁 파일(File 객체) → DataURL 리사이즈 → _placeAiImage  (파일선택·클립보드 붙여넣기 공용 파이프라인)
+function _processAiImageFile(file) {
   if (!file || !_aiUploadTarget) return;
   const reader = new FileReader();
   reader.onload = (ev) => {
@@ -4291,7 +4370,43 @@ function _placeAiImage(dataUrl, resized) {
   const out = document.getElementById('aiHtmlResult');
   if (out && S.product) { S.product.html = out.innerHTML; if (!S.product.htmlJa) S.product.htmlKo = out.innerHTML; }
   _aiUploadTarget = null;
-  toast(resized ? '🖼️ 이미지 삽입 완료 (800px로 자동 압축)' : '🖼️ 이미지 삽입 완료', 'ok');
+  if (_aiImgViaPaste) {
+    _aiImgViaPaste = false;
+    toast(resized ? '✅ 클립보드 이미지가 추가되었습니다 (800px로 자동 압축)' : '✅ 클립보드 이미지가 추가되었습니다', 'ok');
+  } else {
+    toast(resized ? '🖼️ 이미지 삽입 완료 (800px로 자동 압축)' : '🖼️ 이미지 삽입 완료', 'ok');
+  }
+}
+
+// 📋 [UX] Ctrl+V 클립보드 이미지 → 디자인 탭 상세 이미지 슬롯에 즉시 삽입 (파일 저장 불필요)
+let _aiImgViaPaste = false;
+function _onAiHtmlPaste(e) {
+  // 텍스트 입력 중(input/textarea/contenteditable)이면 기본 붙여넣기 유지 → 무시
+  const ae = document.activeElement;
+  if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) return;
+  const out = document.getElementById('aiHtmlResult');
+  if (!out || out.offsetParent === null) return;   // 상세 결과가 화면에 보일 때만
+  const items = e.clipboardData?.items;
+  if (!items) return;
+  for (const item of items) {
+    if (item.type && item.type.indexOf('image') === 0) {
+      const file = item.getAsFile();
+      if (!file) continue;
+      e.preventDefault();
+      // 삽입 위치: 비어있는 슬롯/placeholder 우선 → 없으면 문서 끝에 새 슬롯 추가
+      let target = out.querySelector('.img-slot, .img-placeholder');
+      if (!target) {
+        target = document.createElement('div');
+        target.className = 'img-slot';
+        target.setAttribute('data-label', '붙여넣기 이미지');
+        out.appendChild(target);
+      }
+      _aiUploadTarget = target;
+      _aiImgViaPaste = true;
+      _processAiImageFile(file);   // 기존 리사이즈·삽입 파이프라인 재사용
+      return;
+    }
+  }
 }
 
 // 🟦 v4.4: 패널 강제 가시성 해방 (orders/editor 공용) — display:none 마스킹·flex 높이붕괴·레이어 가림 탈옥
@@ -25379,22 +25494,24 @@ function _isValidWebhookUrl(url) {
    📦/🎁 스캐너 단품·기획 토글 (payload itemType → GAS Z열 기록)
    ※ AI 기획 프롬프트 생성은 상품관리 화면(item_manager)에서 담당 (여러 상품 시너지 필요)
 ══════════════════════════════════════════════════════ */
-let _scanBundleType = 'single';   // 'single'(단품) | 'bundle'(기획세트) — 기본: 단품
+let _scanBundleType = 'single';   // 'single'(단품) | '1plus1'(1+1 동일상품 2개) | 'bundle'(A+B 기획세트) — 기본: 단품
 
-// 토글 상태 반영: 버튼 하이라이트 + 카트 배지
+// 토글 상태 반영: 3단 버튼 하이라이트 + 카트 배지
 function _setScanType(t) {
-  _scanBundleType = (t === 'bundle') ? 'bundle' : 'single';
-  const on = _scanBundleType === 'bundle';
-  const single = document.getElementById('btnTypeSingle');
-  const bundle = document.getElementById('btnTypeBundle');
-  if (single && bundle) {
-    single.style.background = on ? 'var(--bg3)' : 'var(--blue)';
-    single.style.color      = on ? 'var(--text2)' : '#fff';
-    bundle.style.background  = on ? 'var(--blue)' : 'var(--bg3)';
-    bundle.style.color       = on ? '#fff' : 'var(--text2)';
+  _scanBundleType = (t === 'bundle' || t === '1plus1') ? t : 'single';
+  const map = { single: 'btnTypeSingle', '1plus1': 'btnType1p1', bundle: 'btnTypeBundle' };
+  Object.entries(map).forEach(([key, id]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const active = _scanBundleType === key;
+    el.style.background = active ? 'var(--blue)' : 'var(--bg3)';
+    el.style.color      = active ? '#fff' : 'var(--text2)';
+  });
+  // 스캔 버튼 라벨: 1+1/단품은 기본(패스트트랙·단발), 기획세트만 카트 배지가 별도 갱신
+  if (_scanBundleType !== 'bundle') {
+    const b = document.getElementById('btnScan');
+    if (b) b.textContent = (_scanBundleType === '1plus1') ? '👯 1+1 세트 스캔하기 (자동 2배)' : '🔍 상품 정보 스캔하기';
   }
-  // 단품으로 되돌리면 스캔 버튼 라벨도 기본으로
-  if (!on) { const b = document.getElementById('btnScan'); if (b) b.textContent = '🔍 상품 정보 스캔하기'; }
 }
 
 /* ── 🎁 연속 스캔 카트 (tempBundleCart · chrome.storage.local) ──────────────
@@ -25470,8 +25587,9 @@ function _updateScanCartBadge(n) {
     : '🔍 상품 정보 스캔하기';
 }
 
-// 스캔 성공 직후(기획 토글 ON) 호출: 카트에 담고 → 계속/종료 확인
+// 스캔 성공 직후 호출: 1+1은 패스트트랙(카트/컨펌 없음), 기획세트는 카트에 담고 계속/종료 확인
 async function _handleBundleScanContinuation() {
+  if (_scanBundleType === '1plus1') { await _finish1plus1Fasttrack(); return; }
   if (_scanBundleType !== 'bundle' || !S.product) return;
   const cart = await _getBundleCart();
   cart.push(_productToCartItem(S.product));
@@ -25526,6 +25644,34 @@ async function _finishBundleCart() {
   try { switchTab('design'); } catch (e) { console.warn('[Q10-Cart] switchTab(design):', e.message); }
 }
 
+// 👯 1+1 세트 패스트트랙 — 현재 스캔 1회로 A==B(동일 상품 2개) 구성 → 가격·무게 자동 ×2 → 즉시 등록 인계
+//   (콤보 엔진 재사용: extras에 자기 자신 1개 주입 → applyComboCost/Weight가 base+동일값 = 2배)
+async function _finish1plus1Fasttrack() {
+  const p = S.product;
+  if (!p) { toast('스캔된 상품이 없습니다', 'err'); return; }
+  const self = _productToCartItem(p);   // A와 완전히 동일한 데이터
+  S.bundle = S.bundle || {};
+  S.bundle.combo = {
+    enabled: true,
+    mode: '1plus1',   // ★ 1+1 전용 플래그 → 상세 AI·상품명 프롬프트 분기 트리거
+    extras: [{
+      url: self.url, site: self.site, siteIcon: self.siteIcon, title: self.title, brand: self.brand,
+      priceNum: self.priceNum, weight: self.weight, thumbnails: self.thumbnails, qty: 1, titleJa: self.titleJa,
+      featTxt: self.featTxt, keyIngredients: self.keyIngredients, beautyCategory: self.beautyCategory,
+      skinTypes: self.skinTypes, usageTiming: self.usageTiming, volume: self.volume,
+    }],
+  };
+  try { if (typeof _saveComboState === 'function') _saveComboState(); } catch (_) {}
+  try { renderScanResult(S.product); } catch (e) { console.warn('[Q10-1+1] renderScanResult:', e.message); }
+  try { if (typeof renderComboUI === 'function') renderComboUI(); } catch (_) {}
+  // 구입가 입력란 = 2배 합산 + 요약/마진 재계산 (등록 탭이 ×2 데이터로 바인딩)
+  try { if (typeof _syncComboCostInput === 'function') _syncComboCostInput(); } catch (_) {}
+  try { if (typeof calcPrices === 'function') calcPrices(); } catch (_) {}
+  try { if (typeof updateRegProductSummary === 'function') updateRegProductSummary(); } catch (_) {}
+  toast('👯 1+1 세트 — 구입가·무게 2배 적용 완료 → 상세&디자인 탭으로 이동', 'ok');
+  try { switchTab('design'); } catch (e) { console.warn('[Q10-1+1] switchTab(design):', e.message); }
+}
+
 // 🎁 기획상품 전용 — AI로 최종 일본어 상품명(100자 공식) + 유입 키워드 10개 생성 → 등록 탭 바인딩
 //   공식: [후킹멘트(일본어)] + [브랜드·구성품 A·B 상품명(일본어)] + [유입 키워드 2~3개], 100자 이내
 async function generateComboJaTitle() {
@@ -25551,7 +25697,27 @@ async function generateComboJaTitle() {
       ...extras.map((e, i) => `${String.fromCharCode(66 + i)}: ${e.title || ''}${e.brand ? ` [브랜드:${e.brand}]` : ''}${e.featTxt ? ` (${e.featTxt})` : ''}`),
     ].join('\n');
 
-    const prompt = `너는 일본 큐텐(Qoo10 JP) 뷰티 전문 카피라이터다.
+    const _is1p1 = S.bundle?.combo?.mode === '1plus1';
+    const prompt = _is1p1
+      ? `너는 일본 큐텐(Qoo10 JP) 뷰티 전문 카피라이터다.
+아래는 완전히 동일한 상품 2개가 묶인 '1+1 특별 기획 세트'다. 큐텐재팬 등록용 최종 '일본어 상품명'을 아래 공식에 맞춰 창작하라.
+
+[공식] (반드시 이 순서 · 전체 100자 이내)
+[1+1 후킹멘트(일본어)] + [정확한 브랜드·상품명(일본어)] + [외부 유입 키워드 2~3개]
+- 후킹멘트: '1+1'과 가성비·대용량을 강조하는 매력적인 일본어 문구 (예: 1+1 超特価 / 大容量 / まとめ買い / 2個セット 등).
+- 브랜드·상품명: 일본어로 정확히 (없으면 카타카나 음차).
+- 반드시 100자(글자 수) 이내.
+
+또한, 일본 소비자가 이 1+1 세트를 검색할 만한 연관 검색 키워드 10개(1+1·まとめ買い·大容量 등 포함)를 쉼표(,)로 구분해 출력하라.
+
+[상품 정보 — 동일 상품 2개(1+1)]
+브랜드: ${brandJa}
+${compTxt}
+
+[출력 형식 — 정확히 이 두 줄만, 다른 설명 금지]
+TITLE: <일본어 상품명 100자 이내>
+KEYWORDS: <키워드1, 키워드2, … 키워드10>`
+      : `너는 일본 큐텐(Qoo10 JP) 뷰티 전문 카피라이터다.
 아래는 A상품과 B(C)상품을 결합한 '시너지 기획상품(세트)'이다. 큐텐재팬 등록용 최종 '일본어 상품명'을 아래 공식에 맞춰 창작하라.
 
 [공식] (반드시 이 순서 · 전체 100자 이내)
@@ -25638,7 +25804,7 @@ async function syncToSpreadsheet(item, _silent = false) {
   const brand = item.brand || '';
   const brandCode = item.brandCode || '';   // 사용자가 별도 입력 (Qoo10 BrandNo)
   // ★ 스캐너 [📦 단품 / 🎁 기획] 토글 반영 → 시트 '기획/단품' 열 & Z(상품종류)
-  const planType = (_scanBundleType === 'bundle') ? '기획세트' : (item.planType || '단품');  // "기획세트" or "단품"
+  const planType = (_scanBundleType === 'bundle') ? '기획세트' : (_scanBundleType === '1plus1') ? '1+1세트' : (item.planType || '단품');
   const title = item.title || '';
   const sourcingSite = item.site || '';
   const sourcingUrl = item.url || '';
@@ -25698,7 +25864,7 @@ async function syncToSpreadsheet(item, _silent = false) {
     브랜드명: brand,
     브랜드코드: brandCode,
     기획_단품: planType,
-    itemType: _scanBundleType,   // ★ GAS _handleQ10ToLensItems가 Z열(상품종류)에 '기획'/'단품' 기록 ('bundle'/'single')
+    itemType: (_scanBundleType === 'single') ? 'single' : 'bundle',   // ★ GAS Z열(상품종류): 1+1·A+B 모두 '기획'으로 기록 (기획_단품 필드로 세부 구분)
     상품명: title,
     한국어상품명: title,
     일본어상품명: item.jaTitle || '',

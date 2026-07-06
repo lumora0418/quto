@@ -2526,11 +2526,12 @@
     <span class="sec-badge">약 10초</span>
   </div>
 
-  <!-- 📦/🎁 단품·기획 토글 (기본: 단품) — 시트 저장 시 itemType 플래그로 전송 -->
+  <!-- 📦/👯/🎁 단품·1+1·기획 3단 토글 (기본: 단품) — 시트 저장 시 itemType 플래그로 전송 -->
   <div id="scanTypeBar" style="display:flex;align-items:center;gap:8px;margin:2px 0 12px;flex-wrap:wrap">
     <div style="display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden">
       <button type="button" id="btnTypeSingle" style="padding:6px 13px;border:none;background:var(--blue);color:#fff;font-size:12px;font-weight:700;cursor:pointer">📦 단품</button>
-      <button type="button" id="btnTypeBundle" style="padding:6px 13px;border:none;background:var(--bg3);color:var(--text2);font-size:12px;font-weight:700;cursor:pointer">🎁 기획(세트)</button>
+      <button type="button" id="btnType1p1" style="padding:6px 13px;border:none;border-left:1px solid var(--border);background:var(--bg3);color:var(--text2);font-size:12px;font-weight:700;cursor:pointer">👯 1+1 세트</button>
+      <button type="button" id="btnTypeBundle" style="padding:6px 13px;border:none;border-left:1px solid var(--border);background:var(--bg3);color:var(--text2);font-size:12px;font-weight:700;cursor:pointer">🎁 A+B 기획</button>
     </div>
   </div>
 
@@ -3490,6 +3491,27 @@
     </div>
 
     <div class="mc4-selected-info" id="mc4SelectedInfo"></div>
+
+    <!-- 📊 [UI①] 마진율 시각화 스택 바 (구입가기준 카드 기준) -->
+    <div id="marginBarWrap" style="display:none;margin-top:12px;padding:10px 12px;background:var(--bg3);border:1px solid var(--border);border-radius:10px">
+      <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px">
+        <span style="font-size:12px;font-weight:700;color:var(--text)">📊 마진 구조</span>
+        <span style="font-size:10px;color:var(--text3)">(막대에 마우스를 올리면 금액 표시)</span>
+        <span id="marginBarSale" style="margin-left:auto;font-size:11px;color:var(--text2);font-family:var(--font-mono)"></span>
+      </div>
+      <div style="display:flex;width:100%;height:22px;border-radius:6px;overflow:hidden;background:var(--bg4)">
+        <div id="mbarCost"   style="width:0%;background:#8a8aa0;transition:width .3s" title=""></div>
+        <div id="mbarShip"   style="width:0%;background:#3d9eff;transition:width .3s" title=""></div>
+        <div id="mbarFee"    style="width:0%;background:#f5b301;transition:width .3s" title=""></div>
+        <div id="mbarProfit" style="width:0%;background:#1fd96a;transition:width .3s" title=""></div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;font-size:10px;color:var(--text3)">
+        <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#8a8aa0;vertical-align:middle"></span> 매입가</span>
+        <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#3d9eff;vertical-align:middle"></span> 배송·포장</span>
+        <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#f5b301;vertical-align:middle"></span> Qoo10 수수료</span>
+        <span id="mbarLegendProfit"><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#1fd96a;vertical-align:middle"></span> 순이익</span>
+      </div>
+    </div>
 
     <!-- ⭐ v2.5.42: 메가와리/메가포 — 셀러 보호용 가격 인상 -->
     <div class="price-adjust-panel" id="priceAdjustPanel" style="display:none;margin-top:14px;padding:12px;background:var(--bg3);border:1px solid var(--border);border-radius:10px">
