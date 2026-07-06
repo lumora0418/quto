@@ -1973,6 +1973,19 @@ function _round_jpy(jpy, unit100 = false) {
 // ════════════════════════════════════════════════════════════════
 //  📦 등록 탭 — 스캔된 상품 정보 카드 갱신 (마진 계산 시 시장가 비교용)
 // ════════════════════════════════════════════════════════════════
+// 🎁 콤보 구입가 동기화 — costPrice 입력란을 구성품 합산 총액으로 세팅 (마진 기준점)
+//   콤보에선 합산가가 곧 원가이므로 항상 총액 유지. 이미 총액이면 쓰지 않아 커서 튐/불필요 write 방지.
+//   (단품이면 아무것도 안 함 → 기존 단일가 그대로)
+function _syncComboCostInput() {
+  const el = document.getElementById('costPrice');
+  if (!el) return;
+  const combo = !!(S.bundle?.combo?.enabled && (S.bundle.combo.extras || []).length);
+  if (!combo) return;
+  const total = Math.round(applyComboCost(+(S.product?.priceNum) || 0));
+  if (!total) return;
+  if (Math.round(+el.value || 0) !== total) el.value = total;   // 클로버(예: btnCalc가 메인가로 덮어씀) 복구
+}
+
 function updateRegProductSummary() {
   const wrap = document.getElementById('regProductSummary');
   if (!wrap) return;
@@ -1983,6 +1996,13 @@ function updateRegProductSummary() {
     return;
   }
   wrap.style.display = 'block';
+
+  // 🎁 기획(콤보) 여부 — 합성 상품명·합산 구입가·합산 무게·분할 썸네일로 분기
+  const _isCombo  = !!(S.bundle?.combo?.enabled && (S.bundle.combo.extras || []).length);
+  const _cExtras  = _isCombo ? S.bundle.combo.extras : [];
+  const _cCount   = _isCombo ? _cExtras.length + 1 : 1;   // 메인(A) + 구성품 수
+  // 콤보면 구입가 입력란을 합산 총액으로 동기화 (마진 기준점)
+  _syncComboCostInput();
 
   // 썸네일 (대표 이미지 — 디자인 탭에서 만든 캔버스가 단일 source of truth)
   // ⭐ v2.5.8: 사용자 강조: "디자인탭에서 작업한 썸네일이 큐텐 대표이미지로 등록되어야 함"
@@ -2031,7 +2051,22 @@ function updateRegProductSummary() {
       if (imgSrc) imgSource = '⚠️ 원본 (디자인탭 작업 권장)';
     }
 
-    if (imgSrc) {
+    // 🎁 콤보: 사용자가 디자인탭 작업본을 아직 안 만든 경우 A·B(·C) 원본 썸네일 분할 표시
+    const _designed = imgSource.includes('디자인탭') || imgSource.includes('직접입력');
+    if (_isCombo && !_designed) {
+      const _firstHttp = arr => (arr || []).find(u => u && /^https?:\/\//.test(u)) || '';
+      const urls = [
+        imgSrc || _firstHttp(p.thumbnails),
+        ..._cExtras.map(e => _firstHttp(e.thumbnails)),
+      ].filter(Boolean).slice(0, 3);
+      if (urls.length >= 2) {
+        thumbEl.innerHTML = `<div style="display:grid;grid-template-columns:repeat(${urls.length},1fr);width:100%;height:100%;gap:1px" title="기획 세트 ${_cCount}종">`
+          + urls.map(u => `<img src="${u}" alt="" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover;display:block">`).join('')
+          + `</div>`;
+      } else if (imgSrc) {
+        thumbEl.innerHTML = `<img src="${imgSrc}" alt="" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover;display:block" title="기획 세트 ${_cCount}종">`;
+      }
+    } else if (imgSrc) {
       thumbEl.innerHTML = `<img src="${imgSrc}" alt="" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover;display:block" title="${imgSource}">`;
     } else {
       // 모든 소스 실패 — 디자인탭으로 안내
@@ -2051,23 +2086,28 @@ function updateRegProductSummary() {
     el.textContent = val || '-';
     if (cls) el.title = val || '';
   };
-  $$('rpsTitle', p.title);
-  $$('rpsJaTitle', S.jaDetail?.jaTitle || p.titleJa || '-');
+  // 🎁 콤보: 합성 상품명(A + B 세트) / 단품: 원본 상품명
+  $$('rpsTitle', _isCombo ? applyComboTitleKo(p.title) : p.title);
+  $$('rpsJaTitle', _isCombo ? applyComboTitleJa(S.jaDetail?.jaTitle || p.titleJa || '') : (S.jaDetail?.jaTitle || p.titleJa || '-'));
   $$('rpsBrand', p.brand);
   // 카테고리 — 큐텐 카테고리 우선, 없으면 원본 카테고리
   const cat = (typeof SELECTED_Q10_CATEGORY !== 'undefined' && SELECTED_Q10_CATEGORY?.path)
     || (p.category || '').split('>').slice(-3).join(' > ').trim()
     || '-';
   $$('rpsCategory', cat);
-  // 구입가 (원)
-  const priceTxt = p.priceNum ? `₩${Number(p.priceNum).toLocaleString()}` : '-';
+  // 구입가 (원) — 🎁 콤보면 구성품 전체 합산가, 단품이면 단일가
+  const _totalCost = _isCombo ? applyComboCost(p.priceNum) : (p.priceNum || 0);
+  const priceTxt = _totalCost
+    ? `₩${Number(_totalCost).toLocaleString()}${_isCombo ? ` (${_cCount}종 합산)` : ''}`
+    : '-';
   $$('rpsPrice', priceTxt);
   // 옵션 최저가 (옵션 있는 경우만)
   const optMin = (p.options || []).filter(o => !o.soldOut && o.price > 0).map(o => o.price).sort((a, b) => a - b)[0];
   $$('rpsOptMin', optMin ? `₩${optMin.toLocaleString()}` : '(옵션 없음)');
-  // 무게 (입력값 우선, 없으면 product 값, 없으면 안내)
-  const weightG = parseInt(document.getElementById('iWeight')?.value) || p.weight || 0;
-  $$('rpsWeight', weightG ? `${weightG}g` : '미설정');
+  // 무게 — 🎁 콤보면 구성품 합산 무게(배송비 기준), 단품이면 입력값/제품값
+  const _baseW = parseInt(document.getElementById('iWeight')?.value) || p.weight || 0;
+  const weightG = _isCombo ? applyComboWeight(p.weight || _baseW) : _baseW;
+  $$('rpsWeight', weightG ? `${weightG}g${_isCombo ? ` (${_cCount}종 합산)` : ''}` : '미설정');
 
   // ✏️ 최종 일본어 상품명 카드 — 스캔 후 자동 표시 + textarea 동기화
   const jaCard = document.getElementById('regJaTitleCard');
@@ -2079,6 +2119,9 @@ function updateRegProductSummary() {
     if (jaInput.value !== jaVal) jaInput.value = jaVal;
     if (jaCount) jaCount.textContent = `${jaVal.length}/100자`;
   }
+  // 🎁 기획 세트일 때만 [AI 세트명 생성] 버튼 노출
+  const _comboTitleBtn = document.getElementById('btnGenComboJaTitle');
+  if (_comboTitleBtn) _comboTitleBtn.style.display = _isCombo ? 'inline-block' : 'none';
 }
 
 // 메인 계산 함수
@@ -2090,10 +2133,8 @@ function calcPrices(costOverride, optionMinOverride) {
 
   // ─── 입력값 수집 ───
   let cost          = costOverride !== undefined ? costOverride : (+document.getElementById('costPrice')?.value || 0);
-  // 🎁 v2.5.0: A+B 콤보 활성화 시 cost에 추가 상품 가격 합산 (단, override가 명시적이면 그대로)
-  if (costOverride === undefined && S.bundle?.combo?.enabled) {
-    cost = applyComboCost(cost);
-  }
+  // 🎁 콤보: 구입가 입력란(costPrice)에 이미 합산 총액이 바인딩되므로 여기서 재합산하지 않음
+  //   (핸드오프/요약 시 _syncComboCostInput()이 costPrice = applyComboCost(메인단가)로 세팅 → 이중합산 방지)
   const packAgentFee  = +document.getElementById('packAgentFee')?.value || 0;   // 포장대행지비
   const packCost      = +document.getElementById('packCost')?.value     || 0;   // 포장비
   const exportFee     = +document.getElementById('exportFee')?.value    || 0;   // 수출신고비
@@ -3035,8 +3076,19 @@ function bindAll() {
   document.getElementById('btnScan')?.addEventListener('click', doScan);
 
   // 📦/🎁 단품·기획 토글 (AI 프롬프트는 상품관리 화면에서 담당)
-  document.getElementById('btnTypeSingle')?.addEventListener('click', () => _setScanType('single'));
+  document.getElementById('btnTypeSingle')?.addEventListener('click', async () => {
+    // 단품으로 전환 시 담긴 카트가 있으면 확인 후 비움
+    const cart = await _getBundleCart();
+    if (cart.length && !confirm(`담긴 기획 상품 ${cart.length}개가 있습니다.\n단품으로 전환하면 카트를 비웁니다. 계속할까요?`)) return;
+    if (cart.length) await _clearBundleCart();
+    _setScanType('single');
+  });
   document.getElementById('btnTypeBundle')?.addEventListener('click', () => _setScanType('bundle'));
+
+  // 🎁 연속 스캔 카트: 팝업 재오픈 시 담긴 상품이 있으면 기획 모드 복원 + 스캔 버튼 라벨 갱신
+  _getBundleCart().then(cart => {
+    if (cart.length) { _setScanType('bundle'); _updateScanCartBadge(cart.length); }
+  }).catch(() => {});
 
   // 🔪 v4.1.0: 기획세트 낱개 분할 연산 버튼 (구입가 하단)
   document.getElementById('btn-split-calc')?.addEventListener('click', handleSplitCalc);
@@ -3175,6 +3227,8 @@ function bindAll() {
     });
   }
   // ✏️ "상세 편집" 버튼 → 기존 editJaTitleInline 모달 연결
+  // 🎁 기획 세트 전용 AI 상품명+키워드 생성 버튼
+  document.getElementById('btnGenComboJaTitle')?.addEventListener('click', generateComboJaTitle);
   document.getElementById('btnRegJaTitleEdit')?.addEventListener('click', () => {
     if (typeof editJaTitleInline === 'function') editJaTitleInline();
   });
@@ -4060,6 +4114,42 @@ ${protectedHtml}`;
       const featTxt = feats.filter(Boolean).map(String).slice(0, 8).join(' / ') || (p.title || '');
       // 📝 사용자 추가 정보(리뷰/소구점) 동적 주입
       const reviewCtx = (document.getElementById('ai-review-context')?.value || '').trim();
+      // 🎁 기획(콤보) 여부 → 세트 전용 프롬프트로 분기 (단품은 기존 로직 그대로)
+      const _isCombo = !!(S.bundle?.combo?.enabled && (S.bundle.combo.extras || []).length);
+      const _cExtras = _isCombo ? S.bundle.combo.extras : [];
+      const _cCount  = _isCombo ? _cExtras.length + 1 : 1;
+      if (_isCombo) {
+        // A(메인)=풀 스펙 / B·C(구성품)=경량 스캔(상품명·브랜드)
+        const compLines = [
+          `- [A · 메인] 상품명: ${p.title || ''} / 브랜드: ${p.brand || ''} / 주요 성분·특장점: ${featTxt}`,
+          ..._cExtras.map((e, i) => `- [${String.fromCharCode(66 + i)} · 구성품] 상품명: ${e.title || ''} / 브랜드: ${e.brand || ''}${e.featTxt ? ` / 주요 성분·특장점: ${e.featTxt}` : ''}`),
+        ].join('\n');
+        const _egA = (p.title || 'A상품').slice(0, 12);
+        const _egB = (_cExtras[0]?.title || 'B상품').slice(0, 12);
+        prompt = `너는 일본 큐텐(Qoo10 JP) 뷰티 전문 카피라이터이자 수석 웹 디자이너야.
+이 페이지는 A상품과 B상품이 결합된 '시너지 기획상품(세트)'의 상세페이지입니다. 두 상품의 결합 시너지 효과와 각 상품의 역할 분담을 모두 포함하여 작성하세요.
+아래 [세트 구성]과 [사용자 추가 정보(리뷰/소구점)]를 결합하여, 세트의 장점을 극대화하는 모바일에서 절대 깨지지 않는 반응형 HTML 상세페이지를 작성해.
+1. 외부 CSS나 <link>는 절대 사용하지 말고 오직 인라인 스타일(style="")만 사용할 것.
+2. 전체 컨테이너는 max-width: 800px; width: 100%; margin: 0 auto;로 고정할 것.
+3. 주어진 브랜드 컬러(${hex})를 페이지 전체의 메인 테마 색으로 일관되게 적용할 것.
+4. 소구 포인트를 한국어 카피라이팅으로 작성할 것. (일본어 번역은 다음 단계에서 진행)
+5. 이미지가 들어갈 자리는 <div class="img-slot" data-label="상세 이미지 N" style="width:100%; min-height:260px; background:#f5f5f5; display:flex; align-items:center; justify-content:center; color:#999; border:1px dashed #ccc; cursor:pointer;">[클릭해서 상세 이미지 N 삽입]</div> 형태로 번호(N=1,2,3...)를 명확히 매겨 배치할 것.
+6. "장바구니에 담기", "찜하기", "구매하기" 등 실제로 작동하지 않는 가짜 쇼핑 버튼은 절대 만들지 말 것.
+7. 상세페이지 맨 하단에 <div class="seo-keywords" style="display:none;">키워드1, 키워드2, ...</div> 를 반드시 추가하고 검색 키워드 10개를 쉼표로 구분해 포함할 것.
+8. 결과물은 마크다운(\`\`\`html)을 제외하고 순수 HTML 코드만 텍스트로 반환할 것.
+9. ★ 가장 상단의 메인 타이틀(배너)은 절대 개별 상품명을 단순 나열하지 말고, 이 세트가 어떤 피부 고민을 해결해 주는지 한눈에 보여주는 매력적인 '컨셉 타이틀'로 창작하여 출력할 것. (예: "[${_egA}+${_egB}] 무너짐 없는 완벽 수분 장벽 시너지 기획 세트") — 단일 상품명 단독 노출 금지.
+10. 각 구성품(A/B)의 핵심 역할을 각각 소개하는 섹션과, 함께 썼을 때의 결합 시너지를 설명하는 섹션을 반드시 포함할 것.
+
+[세트 구성 — 총 ${_cCount}종]
+${compLines}
+- 세트 합산 판매가(엔): ${S.selectedPrice?.priceJpy || ''}
+- 브랜드 메인 컬러(Hex): ${hex}
+
+[사용자 추가 정보(리뷰/소구점)]
+${reviewCtx || '(없음 — 세트 구성 정보만으로 작성)'}
+
+위 10가지 규칙을 100% 지켜 순수 HTML만 반환하라.`;
+      } else {
       prompt = `너는 일본 이커머스 트렌드와 화장품 감성에 정통한 수석 웹 디자이너야.
 아래 제공된 [상품 스펙]과 [사용자 추가 정보(리뷰/소구점)]를 결합하여, 상품의 장점을 극대화하는 모바일에서 절대 깨지지 않는 반응형 HTML 상세페이지를 작성해.
 1. 외부 CSS나 <link>는 절대 사용하지 말고 오직 인라인 스타일(style="")만 사용할 것.
@@ -4083,6 +4173,7 @@ ${protectedHtml}`;
 ${reviewCtx || '(없음 — 상품 스펙만으로 작성)'}
 
 위 8가지 규칙을 100% 지켜 순수 HTML만 반환하라.`;
+      }
     }
 
     busy(true);
@@ -6627,6 +6718,10 @@ async function doScan() {
     } catch (e) { console.warn('[Q10] 스캔 저장 오류:', e.message); }
 
     showScanDonePopup(data);
+
+    // 🎁 기획(세트) 토글 ON → 연속 스캔 카트에 담고 계속/종료 확인 (팝업 닫혀도 storage 유지)
+    try { await _handleBundleScanContinuation(); }
+    catch (e) { console.warn('[Q10-Cart] 연속 스캔 처리 실패:', e.message); }
   } catch (e) {
     hideLoading();
     toast('❌ ' + e.message, 'err');
@@ -25286,7 +25381,7 @@ function _isValidWebhookUrl(url) {
 ══════════════════════════════════════════════════════ */
 let _scanBundleType = 'single';   // 'single'(단품) | 'bundle'(기획세트) — 기본: 단품
 
-// 토글 상태 반영: 버튼 하이라이트만
+// 토글 상태 반영: 버튼 하이라이트 + 카트 배지
 function _setScanType(t) {
   _scanBundleType = (t === 'bundle') ? 'bundle' : 'single';
   const on = _scanBundleType === 'bundle';
@@ -25297,6 +25392,221 @@ function _setScanType(t) {
     single.style.color      = on ? 'var(--text2)' : '#fff';
     bundle.style.background  = on ? 'var(--blue)' : 'var(--bg3)';
     bundle.style.color       = on ? '#fff' : 'var(--text2)';
+  }
+  // 단품으로 되돌리면 스캔 버튼 라벨도 기본으로
+  if (!on) { const b = document.getElementById('btnScan'); if (b) b.textContent = '🔍 상품 정보 스캔하기'; }
+}
+
+/* ── 🎁 연속 스캔 카트 (tempBundleCart · chrome.storage.local) ──────────────
+   기획 토글 ON에서 스캔할 때마다 상품을 카트에 담고(팝업 닫혀도 유지),
+   종료 시 기존 콤보 엔진(S.bundle.combo)으로 병합 → 상세&디자인 탭 인계. */
+const BUNDLE_CART_KEY = 'tempBundleCart';
+async function _getBundleCart() {
+  try { const d = await chrome.storage.local.get(BUNDLE_CART_KEY); return Array.isArray(d[BUNDLE_CART_KEY]) ? d[BUNDLE_CART_KEY] : []; }
+  catch { return []; }
+}
+async function _setBundleCart(arr) {
+  try { await chrome.storage.local.set({ [BUNDLE_CART_KEY]: arr }); }
+  catch (e) { console.warn('[Q10-Cart] 저장 실패:', e.message); }
+}
+async function _clearBundleCart() { try { await chrome.storage.local.remove(BUNDLE_CART_KEY); } catch (_) {} }
+
+// 스캔 상품의 주요 성분·특장점 등을 한 줄 요약 (AI 시너지 카피 재료) — A/B/C 공통
+function _extractProductFeatTxt(p) {
+  if (!p) return '';
+  const parts = [];
+  const push = (label, v) => {
+    if (v == null) return;
+    if (Array.isArray(v)) { if (v.length) parts.push(`${label}: ${v.slice(0, 5).join('·')}`); }
+    else if (String(v).trim()) parts.push(`${label}: ${String(v).trim()}`);
+  };
+  push('주요성분', p.keyIngredients);
+  push('카테고리', p.beautyCategory);
+  push('피부타입', p.skinTypes);
+  push('용량', p.beautyVolumes && p.beautyVolumes.length ? p.beautyVolumes : (p.volume || ''));
+  push('사용시점', p.usageTiming);
+  // koDetail 소구점(메인 상품에만 존재) — 있으면 함께
+  const ko = (S.product === p) ? (S.koDetail || {}) : {};
+  const feats = [];
+  [ko.benefits, ko.ingredients, ko.texture, ko.howToUse].forEach(n => {
+    if (!n) return;
+    if (Array.isArray(n.items)) feats.push(...n.items);
+    if (n.headline) feats.push(n.headline);
+  });
+  if (feats.length) parts.push(`특장점: ${feats.filter(Boolean).map(String).slice(0, 5).join(' / ')}`);
+  return parts.filter(Boolean).join(' / ');
+}
+
+// 스캔된 S.product → 카트 아이템(콤보 extras 호환 shape + 풀스펙 + 전체 데이터 _full 보존)
+function _productToCartItem(p) {
+  return {
+    url: p.sourceUrl || S.site?.url || '',
+    site: p.sourceSite || S.site?.name || '',
+    siteIcon: S.site?.icon || '🛍️',
+    title: p.title || '',
+    brand: p.brand || '',
+    priceNum: +p.priceNum || 0,
+    weight: +p.weight || 0,
+    thumbnails: (p.thumbnails || p.images || []).slice(0, 1),
+    qty: 1,
+    titleJa: p.jaTitle || '',
+    // ── 🎁 풀스펙 보강: B/C 상품도 성분·특장점까지 담아 AI 시너지 카피 재료로 사용 ──
+    keyIngredients: p.keyIngredients || [],
+    beautyCategory: p.beautyCategory || '',
+    skinTypes: p.skinTypes || [],
+    usageTiming: p.usageTiming || '',
+    volume: p.volume || (Array.isArray(p.beautyVolumes) ? p.beautyVolumes.join('+') : '') || '',
+    featTxt: _extractProductFeatTxt(p),
+    _full: p,
+  };
+}
+
+// 스캔 버튼 라벨을 카트 상태에 맞춰 갱신 ("🎁 [N번째] 추가 스캔하기")
+function _updateScanCartBadge(n) {
+  const btn = document.getElementById('btnScan');
+  if (!btn) return;
+  btn.textContent = (n > 0 && _scanBundleType === 'bundle')
+    ? `🎁 [${n + 1}번째] 추가 스캔하기 (담긴 ${n}개)`
+    : '🔍 상품 정보 스캔하기';
+}
+
+// 스캔 성공 직후(기획 토글 ON) 호출: 카트에 담고 → 계속/종료 확인
+async function _handleBundleScanContinuation() {
+  if (_scanBundleType !== 'bundle' || !S.product) return;
+  const cart = await _getBundleCart();
+  cart.push(_productToCartItem(S.product));
+  await _setBundleCart(cart);
+  _updateScanCartBadge(cart.length);
+  const more = confirm(
+    `🎁 기획 세트에 담았습니다 (현재 ${cart.length}개).\n\n` +
+    `추가 상품을 더 스캔하시겠습니까?\n\n` +
+    `[확인] → 다음 상품 페이지로 이동한 뒤 스캐너를 다시 열어주세요\n` +
+    `[취소] → 여기서 종료하고 담긴 ${cart.length}개를 하나의 기획 세트로 병합합니다`
+  );
+  if (more) {
+    toast(`🛒 ${cart.length}개 담김 — 다음 상품 페이지로 이동 후 스캐너를 다시 열어주세요`, 'ok');
+  } else {
+    await _finishBundleCart();
+  }
+}
+
+// 종료: 카트 병합(콤보 엔진 재사용) → 상세&디자인 탭 이동 → 카트 비우기
+async function _finishBundleCart() {
+  const cart = await _getBundleCart();
+  if (!cart.length) { toast('담긴 상품이 없습니다', 'err'); return; }
+  const main = cart[0];
+  // 메인(A) = 첫 상품의 전체 스캔데이터 복원
+  S.product = main._full || {
+    title: main.title, brand: main.brand, priceNum: main.priceNum,
+    weight: main.weight, thumbnails: main.thumbnails,
+    sourceUrl: main.url, sourceSite: main.site,
+  };
+  // 나머지(B,C…) = 기존 콤보 엔진 extras로 주입 → 병합·마진·등록 로직 그대로 재사용
+  S.bundle = S.bundle || {};
+  S.bundle.combo = {
+    enabled: cart.length > 1,
+    extras: cart.slice(1).map(c => ({
+      url: c.url, site: c.site, siteIcon: c.siteIcon, title: c.title, brand: c.brand,
+      priceNum: c.priceNum, weight: c.weight, thumbnails: c.thumbnails, qty: c.qty || 1, titleJa: c.titleJa || '',
+      // 🎁 풀스펙 유지 → 상세페이지 AI가 B/C 성분·특장점까지 반영
+      featTxt: c.featTxt || '', keyIngredients: c.keyIngredients || [], beautyCategory: c.beautyCategory || '',
+      skinTypes: c.skinTypes || [], usageTiming: c.usageTiming || '', volume: c.volume || '',
+    })),
+  };
+  try { if (typeof _saveComboState === 'function') _saveComboState(); } catch (_) {}
+  try { renderScanResult(S.product); } catch (e) { console.warn('[Q10-Cart] renderScanResult:', e.message); }
+  try { if (typeof renderComboUI === 'function') renderComboUI(); } catch (_) {}
+  // 🎁 구입가 입력란 = 구성품 합산 총액 + 요약/마진 재계산 (등록 탭이 합산 데이터로 바인딩되도록)
+  try { if (typeof _syncComboCostInput === 'function') _syncComboCostInput(); } catch (_) {}
+  try { if (typeof calcPrices === 'function') calcPrices(); } catch (_) {}
+  try { if (typeof updateRegProductSummary === 'function') updateRegProductSummary(); } catch (_) {}
+  await _clearBundleCart();
+  _updateScanCartBadge(0);
+  toast(`🎁 기획 세트 ${cart.length}종 병합 완료 → 상세&디자인 탭으로 이동`, 'ok');
+  try { switchTab('design'); } catch (e) { console.warn('[Q10-Cart] switchTab(design):', e.message); }
+}
+
+// 🎁 기획상품 전용 — AI로 최종 일본어 상품명(100자 공식) + 유입 키워드 10개 생성 → 등록 탭 바인딩
+//   공식: [후킹멘트(일본어)] + [브랜드·구성품 A·B 상품명(일본어)] + [유입 키워드 2~3개], 100자 이내
+async function generateComboJaTitle() {
+  const isCombo = !!(S.bundle?.combo?.enabled && (S.bundle.combo.extras || []).length);
+  if (!isCombo) { toast('기획(세트) 상품일 때만 사용합니다', 'err'); return; }
+  const p = S.product;
+  if (!p) { toast('먼저 상품을 스캔/병합하세요', 'err'); return; }
+  const btn = document.getElementById('btnGenComboJaTitle');
+  try {
+    const cfg = await new Promise(r => chrome.storage.local.get(
+      ['default_ai', 'dpApiKey_gemini', 'dpApiKey_gemini_paid', 'dpApiKey_groq', 'dpApiKey_claude', 'dpApiKey_chatgpt', 'dpApiKey_openrouter'], r));
+    const ai = cfg.default_ai || 'gemini';
+    const encKey = cfg['dpApiKey_' + ai];
+    if (!encKey) { toast('AI 키를 설정에서 입력하세요', 'err'); return; }
+    const apiKey = decryptKey(encKey);
+    if (!apiKey) { toast(`${ai} 키 복호화 실패`, 'err'); return; }
+
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 생성 중...'; }
+    const extras = S.bundle.combo.extras;
+    const brandJa = S.product?.brandJa || S.jaDetail?.brandJa || p.brand || '';
+    const compTxt = [
+      `A(메인): ${p.title || ''}${p.brand ? ` [브랜드:${p.brand}]` : ''}${_extractProductFeatTxt(p) ? ` (${_extractProductFeatTxt(p)})` : ''}`,
+      ...extras.map((e, i) => `${String.fromCharCode(66 + i)}: ${e.title || ''}${e.brand ? ` [브랜드:${e.brand}]` : ''}${e.featTxt ? ` (${e.featTxt})` : ''}`),
+    ].join('\n');
+
+    const prompt = `너는 일본 큐텐(Qoo10 JP) 뷰티 전문 카피라이터다.
+아래는 A상품과 B(C)상품을 결합한 '시너지 기획상품(세트)'이다. 큐텐재팬 등록용 최종 '일본어 상품명'을 아래 공식에 맞춰 창작하라.
+
+[공식] (반드시 이 순서 · 전체 100자 이내)
+[후킹멘트(일본어)] + [정확한 브랜드 및 구성품 A·B 상품명(일본어)] + [외부 유입 키워드 2~3개]
+- 후킹멘트: 구성품을 분석해 일본 소비자에게 매력적인 문구를 창작 (예: 圧倒的シナジー / 崩れない 등).
+- 브랜드·상품명: 일본어로 정확히 (없으면 카타카나 음차).
+- 반드시 100자(글자 수) 이내.
+
+또한, 일본 소비자가 이 세트를 검색할 만한 연관 검색 키워드 10개를 쉼표(,)로 구분해 출력하라.
+
+[세트 구성]
+브랜드: ${brandJa}
+${compTxt}
+
+[출력 형식 — 정확히 이 두 줄만, 다른 설명 금지]
+TITLE: <일본어 상품명 100자 이내>
+KEYWORDS: <키워드1, 키워드2, … 키워드10>`;
+
+    const result = await callAI(prompt, apiKey, ai, 600);
+    if (!result) throw new Error('AI 응답 없음');
+
+    // 파싱
+    const mT = result.match(/TITLE\s*[:：]\s*(.+)/i);
+    const mK = result.match(/KEYWORDS\s*[:：]\s*([\s\S]+)/i);
+    let title = (mT ? mT[1] : (result.split('\n').find(l => l.trim()) || '')).trim()
+      .replace(/^["'「『]+|["'」』]+$/g, '');
+    title = title.slice(0, 100);   // ★ JS 단 100자 하드 방어
+    const kwArr = (mK ? mK[1] : '').replace(/\n/g, ' ').split(/[,、]/).map(s => s.trim()).filter(Boolean).slice(0, 10);
+
+    // 바인딩 ① 최종 일본어 상품명
+    if (title) {
+      if (!S.jaDetail) S.jaDetail = {};
+      if (!S.jaDetail._originalJaTitle) S.jaDetail._originalJaTitle = S.jaDetail.jaTitle || p.titleJa || '';
+      S.jaDetail.jaTitle = title;
+      S.jaDetail._userEditedJaTitle = true;   // AI 덮어쓰기 방지
+      if (S.product) S.product.titleJa = title;
+      const regEl = document.getElementById('regJaTitleInput');
+      const regCnt = document.getElementById('regJaTitleCount');
+      if (regEl) regEl.value = title;
+      if (regCnt) { regCnt.textContent = `${title.length}/100자`; regCnt.style.color = title.length > 90 ? 'var(--orange)' : 'var(--text3)'; }
+      const card = document.getElementById('regJaTitleCard'); if (card) card.style.display = 'block';
+      const designJa = document.getElementById('designTitleJa'); if (designJa) designJa.value = title;
+    }
+    // 바인딩 ② 유입 키워드 10개 → [외부 유입 검색 키워드] textarea (프로그램 set은 maxlength 무관)
+    if (kwArr.length) {
+      const kwEl = document.getElementById('q10FinalTitleInput');
+      if (kwEl) { kwEl.value = kwArr.join(', '); kwEl.dispatchEvent(new Event('input', { bubbles: true })); }
+      if (S.product) S.product._seoKeywords = kwArr;
+    }
+    toast(`🎁 세트 상품명 생성 (${title.length}자) + 유입 키워드 ${kwArr.length}개`, 'ok');
+  } catch (e) {
+    console.error('[Q10-ComboTitle]', e);
+    toast('❌ ' + e.message, 'err');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🎁 AI 세트명 생성'; }
   }
 }
 
