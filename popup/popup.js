@@ -21439,30 +21439,53 @@ let _transformersModule = null;  // 전역 캐시 (한 번 import 후 재사용)
 let _rmbgModel = null;
 let _rmbgProcessor = null;
 
+// 🔒 완전 로컬 번들링 — 외부 CDN 통신 없이 확장 내부(libs/)에서만 로드 (MV3 CSP 안전)
+//   필요 파일 배치(사용자가 다운로드하여 위치): libs/transformers/transformers.min.js (ESM),
+//   libs/transformers/*.wasm (ONNX 런타임), libs/models/briaai/RMBG-1.4/** (config + onnx 가중치)
+const NUKI_LIB_DIR   = 'libs/transformers/';
+const NUKI_MODEL_DIR = 'libs/models/';
 async function _loadTransformersJs(onProgress) {
   if (_transformersModule) return _transformersModule;
-  onProgress?.('📦 transformers.js 라이브러리 로드 중 (최초 1회만)...');
+  const localUrl = chrome.runtime.getURL(NUKI_LIB_DIR + 'transformers.min.js');
+  console.log('[Q10-Nuki][LocalAI] Loading local transformers.js module:', localUrl);
+  onProgress?.('📦 로컬 AI 엔진 로드 중 (확장 내부)...');
   try {
-    // 동적 import — CDN에서 ESM 모듈 가져옴
-    // ★ CSP: manifest에 cdn.jsdelivr.net 허용 필요
-    _transformersModule = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2');
-    // env 설정 — 로컬 모델 캐시 활성화
-    _transformersModule.env.allowLocalModels = false;
-    _transformersModule.env.useBrowserCache = true;
+    // ★ chrome-extension:// URL = same-origin('self') → MV3 CSP(script-src 'self') 통과, 외부 통신 없음
+    _transformersModule = await import(/* @vite-ignore */ localUrl);
+    const env = _transformersModule.env;
+
+    // 완전 오프라인 구성 — 원격 모델/허브 통신 차단, 로컬 파일만 사용
+    env.allowRemoteModels = false;
+    env.allowLocalModels  = true;
+    env.localModelPath    = chrome.runtime.getURL(NUKI_MODEL_DIR);   // → libs/models/briaai/RMBG-1.4/
+    env.useBrowserCache   = false;
+
+    // ONNX 런타임 WASM도 로컬에서 서빙 + 단일 스레드(SharedArrayBuffer·COOP/COEP 불필요)
+    if (env.backends?.onnx?.wasm) {
+      env.backends.onnx.wasm.wasmPaths  = chrome.runtime.getURL(NUKI_LIB_DIR);
+      env.backends.onnx.wasm.numThreads = 1;
+    }
+
+    console.log('[Q10-Nuki][LocalAI] transformers.js ready. localModelPath=%s wasmPaths=%s',
+      env.localModelPath, env.backends?.onnx?.wasm?.wasmPaths);
     return _transformersModule;
   } catch (e) {
-    throw new Error('TRANSFORMERS_LOAD_FAILED: ' + e.message);
+    console.error('[Q10-Nuki][LocalAI] Local module load FAILED:', e);
+    throw new Error('TRANSFORMERS_LOCAL_LOAD_FAILED: ' + e.message +
+      ' — libs/transformers/transformers.min.js(ESM)가 배치돼 있는지 확인하세요');
   }
 }
 
 async function removeBgViaLocalAI(imageBlob, onProgress) {
-  // 1) 라이브러리 로드
+  console.log('[Q10-Nuki][LocalAI] Loading local model... (RMBG-1.4, offline bundle)');
+  // 1) 라이브러리 로드 (확장 내부 libs/)
   const transformers = await _loadTransformersJs(onProgress);
   const { AutoModel, AutoProcessor, RawImage } = transformers;
 
-  // 2) 모델 로드 (최초 ~45MB, 그 후 IndexedDB 캐시)
+  // 2) 모델 로드 (로컬 파일 → 최초 1회 파싱 후 메모리 캐시)
   if (!_rmbgModel || !_rmbgProcessor) {
-    onProgress?.('🤖 RMBG-1.4 모델 다운로드 중 (~45MB, 최초 1회)...');
+    console.log('[Q10-Nuki][LocalAI] Instantiating model from local path:', transformers.env.localModelPath + 'briaai/RMBG-1.4');
+    onProgress?.('🤖 로컬 RMBG-1.4 모델 로딩 중...');
 
     // WebGPU 시도 → 실패 시 WASM 폴백
     let device = 'wasm';
@@ -21473,16 +21496,19 @@ async function removeBgViaLocalAI(imageBlob, onProgress) {
       }
     } catch { /* WebGPU 미지원 → WASM */ }
 
+    console.log('[Q10-Nuki][LocalAI] Compute device:', device.toUpperCase());
     onProgress?.(`🤖 모델 로딩 (${device.toUpperCase()})...`);
     _rmbgModel = await AutoModel.from_pretrained('briaai/RMBG-1.4', {
       device,
       dtype: device === 'webgpu' ? 'fp32' : 'fp32',
       progress_callback: (p) => {
         if (p.status === 'progress' && p.progress) {
-          onProgress?.(`🤖 모델 다운로드: ${Math.round(p.progress)}%`);
+          console.log(`[Q10-Nuki][LocalAI] Loading model file ${p.file || ''}: ${Math.round(p.progress)}%`);
+          onProgress?.(`🤖 모델 로딩: ${Math.round(p.progress)}%`);
         }
       }
     });
+    console.log('[Q10-Nuki][LocalAI] Model loaded ✓ — loading processor...');
     _rmbgProcessor = await AutoProcessor.from_pretrained('briaai/RMBG-1.4', {
       config: {
         do_normalize: true,
@@ -21500,12 +21526,14 @@ async function removeBgViaLocalAI(imageBlob, onProgress) {
   }
 
   // 3) 이미지 처리
+  console.log('[Q10-Nuki][LocalAI] Processing image... (inference start)');
   onProgress?.('🤖 AI 추론 실행 중...');
   const imageUrl = URL.createObjectURL(imageBlob);
   try {
     const image = await RawImage.fromURL(imageUrl);
     const { pixel_values } = await _rmbgProcessor(image);
     const { output } = await _rmbgModel({ input: pixel_values });
+    console.log('[Q10-Nuki][LocalAI] Inference done — building alpha mask...');
 
     // 4) 마스크 → 알파 채널로 변환
     const maskRaw = await RawImage.fromTensor(output[0].mul(255).to('uint8')).resize(image.width, image.height);
