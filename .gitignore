@@ -1,2 +1,9 @@
 .DS_Store
 **/.DS_Store
+
+# 오프라인 AI 로컬 번들 바이너리 (대용량 — git 추적 제외, ZIP 배포에만 포함)
+# 배치법: libs/README.md 참고 (npm @huggingface/transformers dist + HF briaai/RMBG-1.4)
+libs/transformers/*.js
+libs/transformers/*.wasm
+libs/transformers/*.mjs
+libs/models/**/*.onnx

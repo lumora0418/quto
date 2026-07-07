@@ -21500,7 +21500,7 @@ async function removeBgViaLocalAI(imageBlob, onProgress) {
     onProgress?.(`🤖 모델 로딩 (${device.toUpperCase()})...`);
     _rmbgModel = await AutoModel.from_pretrained('briaai/RMBG-1.4', {
       device,
-      dtype: device === 'webgpu' ? 'fp32' : 'fp32',
+      dtype: 'q8',   // 로컬 번들은 model_quantized.onnx(~42MB)만 포함 → q8 고정 (webgpu/wasm 공통)
       progress_callback: (p) => {
         if (p.status === 'progress' && p.progress) {
           console.log(`[Q10-Nuki][LocalAI] Loading model file ${p.file || ''}: ${Math.round(p.progress)}%`);
