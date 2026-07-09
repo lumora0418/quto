@@ -2413,7 +2413,10 @@ function setCard4(cardNum, r, isNoMargin) {
     buyerShipFeeJpy: r.buyerShipFeeJpy || 0,
     qFeeRate:        (r.qFeeRate || 0) * 100,   // 소수→%
     exchangeRate:    r.exchangeRate || 9.5,
-    saleJpy:         saleJpy || 0
+    saleJpy:         saleJpy || 0,
+    // ⭐ v5.11: 가격산정 기준(총원가 마크업) 마진 — 검토모달 '목표마진' 병기용.
+    //   ※ 카드/큐렌즈/시트 표준(calculateExactMargin, 판매가 분모)과는 별개 지표.
+    actualMarginPct: (typeof r.actualMarginPct === 'number' ? r.actualMarginPct : 0)
   };
 
   // 계산식 박스 렌더 (접혀있어도 미리 만들어둠)
@@ -3491,7 +3494,9 @@ function selectMarginCard(cardNum) {
   S.selectedPrice = {
     cardNum: num, jpy: priceNum, jpyText: priceText, label: labels[num],
     profitText: profit, marginText: mar, exchangeRate: fxRatePer1Yen,
-    marginRate: parseFloat(String(mar).replace(/[^\d.\-]/g, '')) || null
+    marginRate: parseFloat(String(mar).replace(/[^\d.\-]/g, '')) || null,
+    // ⭐ v5.11: 가격산정 기준(총원가) 마진 — 검토모달 병기용 (표준 마진과 별개)
+    targetMarginPct: (typeof S.cardCalc?.[num]?.actualMarginPct === 'number' ? S.cardCalc[num].actualMarginPct : null)
   };
   console.log('[Q10] selectedPrice 저장:', S.selectedPrice);
   toast(`✅ ${priceText} 선택됨`, 'ok');
@@ -26361,7 +26366,11 @@ async function _showRegisterPreviewModal() {
   if (!profitText) profitText = '0원';
   if (!marginText) marginText = '0%';
 
-  console.log('[Q10-Preview] 가격 정보:', { priceJpy, profitText, marginText });
+  // ⭐ v5.11: 목표마진(가격산정 기준=총원가) 병기 — 표준 마진(판매가 분모)과 구분해 혼동 방지
+  const _tgtPct = S.selectedPrice?.targetMarginPct;
+  const targetMarginText = (typeof _tgtPct === 'number') ? `${_tgtPct.toFixed(2)}%` : '—';
+
+  console.log('[Q10-Preview] 가격 정보:', { priceJpy, profitText, marginText, targetMarginText });
 
   // ─── 헤더/푸터 — chrome.storage.local에서 로드 ───
   // ⭐ v2.5.8: 미리보기에서도 실제 등록과 동일한 소스 사용
@@ -26439,7 +26448,8 @@ async function _showRegisterPreviewModal() {
           <div style="background: var(--bg3,#1c1c2e); padding: 12px 14px; border-radius: 8px; margin-bottom: 16px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
             <div><span style="color:var(--text2,#8888aa);font-size:11px">큐텐 판매가</span><div style="font-size:20px;font-weight:800;color:#1fd96a">¥${priceJpy.toLocaleString()}</div></div>
             <div><span style="color:var(--text2,#8888aa);font-size:11px">예상 순이익</span><div style="font-size:16px;font-weight:700;color:#3d9eff">${profitText}</div></div>
-            <div><span style="color:var(--text2,#8888aa);font-size:11px">마진율</span><div style="font-size:16px;font-weight:700;color:#ff7a2f">${marginText}</div></div>
+            <div><span style="color:var(--text2,#8888aa);font-size:11px">마진율(판매가 기준)</span><div style="font-size:16px;font-weight:700;color:#ff7a2f">${marginText}</div></div>
+            <div><span style="color:var(--text2,#8888aa);font-size:11px">목표마진(총원가 기준)</span><div style="font-size:16px;font-weight:700;color:#1fd96a">${targetMarginText}</div></div>
           </div>
 
           <!-- 검색키워드 -->
