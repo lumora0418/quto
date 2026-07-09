@@ -4561,8 +4561,8 @@ let _orderSourceMap = null;   // ★ 항목3: ItemCode(숫자) → sourceUrl (�
 async function _ensureOrderSourceMap() {
   if (_orderSourceMap) return _orderSourceMap;
   try {
-    const d = await chrome.storage.local.get(['masterSheetUrl', 'sheetsWebhookUrl', 'lensSheetsWebhookUrl']);
-    const url = d.masterSheetUrl || d.sheetsWebhookUrl || d.lensSheetsWebhookUrl;
+    const d = await chrome.storage.local.get(['sheetsWebhookUrl', 'lensSheetsWebhookUrl']);
+    const url = d.sheetsWebhookUrl || d.lensSheetsWebhookUrl;
     if (!url) { console.warn('[Q10-Orders] 시트 webhook 미설정 — 소싱링크 생략'); return (_orderSourceMap = {}); }
     const res = await new Promise(resolve => {
       chrome.runtime.sendMessage({ type: 'LENS_WEBHOOK_PROXY', url, body: { action: 'LENS_LOAD' } },
@@ -30235,8 +30235,8 @@ async function kpCompConfirm() {
       productName: `[셀러분석] ${searchKeyword} (빈도:${freq})`,
       sourceUrl: '', savedAt: new Date().toLocaleString('ko-KR'),
     }));
-    const cfg = await new Promise(r => chrome.storage.local.get(['masterSheetUrl','sheetsWebhookUrl'], r));
-    const url = cfg.masterSheetUrl || cfg.sheetsWebhookUrl;   // 통합 v4: 마스터 시트 URL 우선
+    const cfg = await new Promise(r => chrome.storage.local.get(['sheetsWebhookUrl'], r));
+    const url = cfg.sheetsWebhookUrl;   // 통합 v4: Qooto 통합 시스템 URL
     if (url) chrome.runtime.sendMessage({ type: 'LENS_KEYWORD_SAVE', url, rows, productName: `[셀러분석] ${searchKeyword}` });
   }
 

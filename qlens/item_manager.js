@@ -1199,10 +1199,10 @@ async function requestDetailUpdate(code) {
 }
 
 async function loadWebhookUrl() {
-  // ★ v4.6 통합: 큐토 전역 설정의 masterSheetUrl을 1순위로 공유 → 데이터 사일로 해소.
+  // ★ v4.6 통합: 큐토 전역 설정의 sheetsWebhookUrl(Qooto 통합 시스템 URL)을 1순위로 공유 → 데이터 사일로 해소.
   //   (통합 확장은 같은 chrome.storage.local을 쓰므로 큐토 설정이 곧 큐렌즈 설정)
-  const local = await storageGet(['masterSheetUrl', 'sheetsWebhookUrl', 'lensSheetsWebhookUrl']);
-  const unified = local.masterSheetUrl || local.sheetsWebhookUrl || local.lensSheetsWebhookUrl;
+  const local = await storageGet(['sheetsWebhookUrl', 'lensSheetsWebhookUrl']);
+  const unified = local.sheetsWebhookUrl || local.lensSheetsWebhookUrl;
   if (unified) {
     _webhookUrl = unified;
     // 레거시 키 동기화(다른 구형 경로 일관성)
