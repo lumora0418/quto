@@ -25250,6 +25250,26 @@ function calculateExactMargin(sellingPriceJpy, p) {
   return { feeJpy: fee, settlementJpy: settlement, totalCostJpy, profitJpy, marginPct };
 }
 
+// 🔍 v5.11: 등록용 검색 키워드 통합 수집 — 표시·판정·payload 3곳 단일 소스.
+//   우선순위: 외부 유입 textarea(q10FinalTitleInput) → AI seo-keywords(_seoKeywords)
+//            → 일본어 상세 선택 키워드(selectedKeywords/keywords). 중복·빈값·1글자 자동 제거.
+//   (기존엔 표시·판정은 selectedKeywords만, textarea 값은 payload에도 누락됐음)
+function collectRegisterKeywords(limit = 10) {
+  const out = [];
+  const push = (v) => {
+    const s = String(v || '').trim().slice(0, 30);   // Qoo10: 키워드당 최대 30자
+    if (s && s.length >= 2 && !out.includes(s)) out.push(s);
+  };
+  // 1) 사용자가 직접 편집한 '외부 유입용 검색 키워드' textarea (최우선)
+  const ta = (document.getElementById('q10FinalTitleInput')?.value || '').trim();
+  if (ta) ta.split(/[,\n]/).forEach(push);
+  // 2) AI 상세페이지 seo-keywords
+  (S.product?._seoKeywords || []).forEach(push);
+  // 3) 일본어 상세 선택 키워드
+  (S.jaDetail?.selectedKeywords?.length ? S.jaDetail.selectedKeywords : (S.jaDetail?.keywords || [])).forEach(push);
+  return out.slice(0, limit);
+}
+
 // 평상시 정산금 (판매가 − 수수료)
 function _normalSettlement(priceJpy, rates) {
   return Math.floor(priceJpy * (1 - rates.qFeeRate / 100));
@@ -26356,10 +26376,8 @@ async function _showRegisterPreviewModal() {
   // 카테고리
   const cat = (typeof SELECTED_Q10_CATEGORY !== 'undefined' && SELECTED_Q10_CATEGORY?.path) || '(미선택!)';
 
-  // 키워드
-  const keywords = (S.jaDetail?.selectedKeywords?.length
-    ? S.jaDetail.selectedKeywords
-    : (S.jaDetail?.keywords || [])).slice(0, 10);
+  // 키워드 — v5.11: 표시·판정·payload 단일 소스 (외부유입 textarea/_seoKeywords 포함)
+  const keywords = collectRegisterKeywords(10);
 
   // 옵션 카운트
   const optCount = (p.options || []).filter(o => !o.soldOut).length;
@@ -27221,9 +27239,7 @@ async function doRegister() {
     }
     // 선택된 키워드만 (selectedKeywords) 또는 전체 keywords
     // ⚠️ Qoo10 API: 키워드 최대 10개, 각 키워드 최대 30자, 중복/빈값 자동 제거
-    const _rawKeywords = (S.jaDetail?.selectedKeywords?.length
-      ? S.jaDetail.selectedKeywords
-      : (S.jaDetail?.keywords || [])).slice(0, 15);  // 여유분 확보
+    const _rawKeywords = collectRegisterKeywords(15);  // v5.11: 외부유입 textarea/_seoKeywords 포함 단일 소스
 
     // ⭐ v2.5.5: 사이트별 자동 키워드 추가 (후킹 강화)
     const _autoKeywords = [];
