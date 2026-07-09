@@ -1633,7 +1633,7 @@ function renderOptRegisterPanel() {
   // ⭐ v2.5.44: 일본어 옵션명이 없으면 자동 번역 트리거 (1회만)
   //   사용자 보고: 옵션 일본어가 자꾸 한국어로 남음
   const _jaCheck = S.translated?.jaOptions || {};
-  const _noJaCount = opts.filter((o, i) => !_jaCheck[o.name] && !(S.optEdits[i]?.jaName)).length;
+  const _noJaCount = opts.filter((o, i) => !_jaCheck[o.name] && !(S.optEdits?.[i]?.jaName)).length;
   if (_noJaCount >= opts.length && !S._autoTranslateOptsTriggered) {
     S._autoTranslateOptsTriggered = true;  // 무한 루프 방지
     console.log('[Q10-Opt] 옵션명 일본어 없음 → 자동 번역 시작');
