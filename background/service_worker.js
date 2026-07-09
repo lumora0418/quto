@@ -10,6 +10,10 @@ chrome.runtime.onInstalled.addListener(() => {
     }
   });
 
+  // 🔄 v4 마이그레이션: 구 masterSheetUrl → 통합 sheetsWebhookUrl
+  //   (설정 페이지를 안 열어도 업데이트 즉시 정리 — 팝업 전용 사용자 커버)
+  _migrateMasterSheetUrl();
+
   // 아이콘 클릭 → 사이드패널 자동 열기
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
@@ -26,6 +30,25 @@ chrome.runtime.onStartup.addListener(() => {
   _setupFuelSurchargeAlarm();       // 알람 재등록 (Chrome 재시작 시 알람이 사라질 수 있음)
   _setupAnalyticsRetentionAlarm();  // QSM Analytics 보존기간 체크 알람
 });
+
+// 🔄 v4 마이그레이션: 구 masterSheetUrl → 통합 sheetsWebhookUrl
+//   sheetsWebhookUrl이 비어있으면 값을 옮기고, 어느 경우든 구 키를 제거한다.
+function _migrateMasterSheetUrl() {
+  chrome.storage.local.get(['masterSheetUrl', 'sheetsWebhookUrl'], m => {
+    if (chrome.runtime.lastError) return;
+    if (!m.masterSheetUrl) return;  // 옮길 게 없음
+    if (!m.sheetsWebhookUrl) {
+      chrome.storage.local.set({ sheetsWebhookUrl: m.masterSheetUrl }, () => {
+        if (chrome.runtime.lastError) return;
+        chrome.storage.local.remove('masterSheetUrl');
+        console.log('[Q10-Migrate] masterSheetUrl → sheetsWebhookUrl 이전 완료');
+      });
+    } else {
+      // 통합 URL이 이미 있으면 구 키만 정리
+      chrome.storage.local.remove('masterSheetUrl');
+    }
+  });
+}
 
 // ═══════════════════════════════════════
 //  🔗 QSM Lens 외부 연동 핸들러

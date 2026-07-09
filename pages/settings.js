@@ -53,21 +53,8 @@ function showToast(msg, ok) {
 
 document.addEventListener('DOMContentLoaded', () => {
 
-  // ── 🔄 v4 마이그레이션: 구 masterSheetUrl → 통합 sheetsWebhookUrl ──
-  chrome.storage.local.get(['masterSheetUrl', 'sheetsWebhookUrl'], m => {
-    if (chrome.runtime.lastError) return;
-    if (m.masterSheetUrl && !m.sheetsWebhookUrl) {
-      chrome.storage.local.set({ sheetsWebhookUrl: m.masterSheetUrl }, () => {
-        if (chrome.runtime.lastError) return;
-        const el = document.getElementById('sheetsWebhookUrl');
-        if (el && !el.value) el.value = m.masterSheetUrl;
-        chrome.storage.local.remove('masterSheetUrl');
-      });
-    } else if (m.masterSheetUrl) {
-      // 통합 URL이 이미 있으면 구 키만 정리
-      chrome.storage.local.remove('masterSheetUrl');
-    }
-  });
+  // 🔄 구 masterSheetUrl → 통합 sheetsWebhookUrl 마이그레이션은
+  //   service_worker.js onInstalled(_migrateMasterSheetUrl)에서 처리한다.
 
   // ── 로드 ──
   chrome.storage.local.get(allKeys, d => {
