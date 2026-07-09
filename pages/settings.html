@@ -101,22 +101,22 @@
   <div style="background:linear-gradient(135deg,rgba(61,158,255,.12),rgba(31,217,106,.08));border:1px solid rgba(61,158,255,.3);border-radius:12px;padding:18px 20px;margin-bottom:24px">
     <div style="font-size:16px;font-weight:700;color:var(--text);margin-bottom:8px">👋 Q10 Auto 처음 사용하시나요?</div>
     <div style="font-size:13px;color:var(--text2);line-height:1.8;margin-bottom:14px">
-      자동 등록을 위해 <strong>3가지 연동</strong>이 필요합니다. 각 섹션에 <strong>📖 친절 가이드</strong>가 있으니 펼쳐서 따라하세요.<br>
+      딱 <strong>2가지</strong>만 넣으면 시작할 수 있어요. 각 섹션에 <strong>📖 친절 가이드</strong>가 있으니 펼쳐서 따라하세요.<br>
       <br>
-      <strong style="color:var(--text)">⏱️ 총 예상 시간: 약 20~30분</strong>
+      <strong style="color:var(--text)">⏱️ 총 예상 시간: 약 10분</strong>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px">
       <div style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:10px 12px">
-        <div style="font-weight:700;color:var(--orange);font-size:13px;margin-bottom:4px">1️⃣ Qoo10 QSM API</div>
-        <div style="font-size:11px;color:var(--text3)">상품 자동 등록 (영업담당자 신청)</div>
+        <div style="font-weight:700;color:var(--blue);font-size:13px;margin-bottom:4px">1️⃣ Qooto 통합 시스템 URL</div>
+        <div style="font-size:11px;color:var(--text3)">시트 기록·키워드·정산 (URL 1개)</div>
       </div>
       <div style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:10px 12px">
-        <div style="font-weight:700;color:#a78bfa;font-size:13px;margin-bottom:4px">2️⃣ AI API 키 (택1+)</div>
+        <div style="font-weight:700;color:#a78bfa;font-size:13px;margin-bottom:4px">2️⃣ AI API 키 (택1)</div>
         <div style="font-size:11px;color:var(--text3)">상세페이지/번역 (Gemini 무료 권장)</div>
       </div>
       <div style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:10px 12px">
-        <div style="font-weight:700;color:var(--blue);font-size:13px;margin-bottom:4px">3️⃣ Google Drive + Sheets</div>
-        <div style="font-size:11px;color:var(--text3)">이미지 호스팅 + 등록 목록</div>
+        <div style="font-weight:700;color:var(--text3);font-size:13px;margin-bottom:4px">⚙️ (선택) QSM API</div>
+        <div style="font-size:11px;color:var(--text3)">상품 자동 등록 — 고급 설정에서</div>
       </div>
     </div>
     <div style="margin-top:12px;padding:8px 12px;background:rgba(255,255,255,.04);border-radius:6px;font-size:11px;color:var(--text3)">
@@ -124,10 +124,80 @@
     </div>
   </div>
 
+  <!-- ━━━ 카테고리: Qooto 통합 시스템 (v4 단일 URL) ━━━ -->
+  <div class="cat-group-title"><span>🔗</span> Qooto 통합 시스템</div>
+
+  <div class="sec-h">
+    <span class="sec-h-icon">🔗</span>
+    <span class="sec-h-title">Qooto 통합 시스템 URL</span>
+    <span class="sec-h-badge" style="background:rgba(61,158,255,.15);color:#3d9eff">필수 1개</span>
+  </div>
+  <div class="card">
+    <p style="font-size:12px;color:var(--text2);line-height:1.7;margin-bottom:14px;background:rgba(61,158,255,.08);border:1px solid rgba(61,158,255,.3);padding:10px 12px;border-radius:8px">
+      🔗 <strong>URL 하나만 넣으면 끝!</strong> 키워드 저장 · 소싱 목록 기록 · 정산 · 브랜드 데이터가 모두 이 하나의 주소로 연결됩니다.<br>
+      💡 요청 목적은 내부적으로 <code style="background:var(--bg4);padding:1px 5px;border-radius:3px">action</code> 값으로 자동 구분되므로 여러 URL을 관리할 필요가 없습니다.
+    </p>
+
+    <div class="field">
+      <label>🔗 Qooto 통합 시스템 URL</label>
+      <input type="text" id="sheetsWebhookUrl" placeholder="https://script.google.com/macros/s/AKfycb.../exec">
+      <p class="hint">Apps Script 웹앱 <code>/exec</code> URL 하나만 붙여넣으세요.</p>
+    </div>
+
+    <div class="field">
+      <label>자동 기록 <span class="free" style="background:rgba(31,217,106,.15);color:#1fd96a">스위치</span></label>
+      <div style="display:flex;align-items:center;gap:10px;padding:6px 0">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
+          <input type="checkbox" id="sheetsEnabled" style="width:18px;height:18px;cursor:pointer;accent-color:#1fd96a">
+          <span>상품 등록 · 마진 계산 시 시트에 자동 기록</span>
+        </label>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <button type="button" id="testSheets" style="padding:7px 14px;background:rgba(31,217,106,.15);border:1px solid rgba(31,217,106,.4);color:#1fd96a;border-radius:7px;font-size:12px;cursor:pointer;font-family:var(--font-ko);font-weight:700">🧪 연결 테스트</button>
+      <span id="sheetsTestResult" style="font-size:11px;line-height:1.5"></span>
+    </div>
+
+    <details style="background:var(--bg4);border:1px solid var(--border);border-radius:10px;padding:0;margin-top:14px;overflow:hidden">
+      <summary style="padding:12px 16px;cursor:pointer;font-weight:700;font-size:13px;color:var(--blue);background:rgba(61,158,255,.08);user-select:none;list-style:none;display:flex;align-items:center;gap:8px">
+        <span>📖 처음 사용? 5분 설정 가이드 (.gs 파일 포함)</span>
+        <span style="margin-left:auto;font-size:11px;color:var(--text3);font-weight:400">클릭하여 펼치기</span>
+      </summary>
+      <div style="padding:14px 18px;font-size:12px;line-height:1.8;color:var(--text2)">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+          <a id="btnDownloadGs" href="#"
+            style="display:inline-flex;align-items:center;gap:5px;padding:8px 16px;background:rgba(31,217,106,.12);border:1.5px solid rgba(31,217,106,.4);color:#1fd96a;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;text-decoration:none;font-family:var(--font-ko)">
+            📥 .gs 파일 다운로드
+          </a>
+          <button type="button" id="btnOpenGsGuide"
+            style="padding:8px 16px;background:rgba(61,158,255,.12);border:1.5px solid rgba(61,158,255,.4);color:#3d9eff;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer">
+            📘 설정 가이드 보기
+          </button>
+        </div>
+        ① 위 <strong>📥 .gs 파일 다운로드</strong> 클릭<br>
+        ② <a href="https://script.google.com/" target="_blank" style="color:var(--blue)">script.google.com</a> → 새 프로젝트 → 기존 코드 삭제 → 붙여넣기<br>
+        ③ <code style="background:var(--bg3);padding:1px 5px;border-radius:3px">YOUR_SHEET_ID_HERE</code>를 본인 스프레드시트 ID로 교체 <small style="color:var(--text3)">(시트 URL의 <code>/d/</code>와 <code>/edit</code> 사이)</small><br>
+        ④ 💾 저장 → 배포 → 웹 앱 → 액세스: <strong>모든 사용자</strong> → URL 복사 → 위 칸에 붙여넣기<br>
+        ⑤ 자동 기록 ON → 🧪 연결 테스트<br><br>
+        ⚠️ <strong>코드 업데이트 시</strong>: 반드시 <strong>배포 관리 → 기존 배포 편집 → 새 버전</strong>으로. "새 배포"를 누르면 URL이 바뀌어 연결이 끊깁니다.<br><br>
+        ✅ 신규 상품은 마지막 행 다음에 자동 누적 · 헤더 자동 생성 · 같은 상품코드 중복 방지 · 시트 컬럼명은 자유롭게 편집 가능(별칭 자동 매칭)
+      </div>
+    </details>
+  </div>
+
   <!-- ━━━ 카테고리: 큐텐 연동 ━━━ -->
   <div class="cat-group-title"><span>🛒</span> 큐텐 연동</div>
 
-  <!-- ══ Qoo10 QSM API ══ (최상단) -->
+  <!-- ⚙️ 고급 설정 (초보자는 건너뛰어도 됨) -->
+  <details id="advQsmSettings" style="border:1.5px solid var(--border);border-radius:12px;margin-bottom:18px;overflow:hidden;background:var(--bg2)">
+    <summary style="padding:14px 18px;cursor:pointer;font-weight:800;font-size:14px;color:var(--text);background:var(--bg3);user-select:none;list-style:none;display:flex;align-items:center;gap:10px">
+      <span>⚙️</span><span>고급 설정 — Qoo10 QSM API 직접 연동</span>
+      <span style="margin-left:auto;font-size:11px;color:var(--text3);font-weight:400">선택 · 상품 자동 등록용 · 클릭하여 펼치기</span>
+    </summary>
+    <div style="padding:16px 18px">
+
+  <!-- ══ Qoo10 QSM API ══ -->
   <div class="sec-h">
     <span class="sec-h-icon">🛒</span>
     <span class="sec-h-title">Qoo10 QSM API 연동</span>
@@ -261,24 +331,9 @@
     </p>
   </div>
 
-  <!-- ══ 📄 구글 마스터 시트 연동 (통합 v4 — 큐토+큐렌즈 단일 시트) ══ -->
-  <div class="sec-h">
-    <span class="sec-h-icon">📄</span>
-    <span class="sec-h-title">구글 마스터 시트 연동</span>
-    <span class="sec-h-badge" style="background:rgba(31,217,106,.15);color:#1fd96a">선택</span>
-  </div>
-  <div class="card">
-    <p style="font-size:12px;color:var(--text2);line-height:1.7;margin-bottom:14px;background:rgba(31,217,106,.08);border:1px solid rgba(31,217,106,.3);padding:10px 12px;border-radius:8px">
-      📄 키워드·제품 데이터를 적재할 <strong>마스터 스프레드시트</strong> 하나만 연결하세요. (통합 v4는 큐토·큐렌즈가 같은 시트를 공유)
-    </p>
-    <div class="field">
-      <label>구글 마스터 시트 URL
-        <span style="font-size:10px;color:var(--text3);font-weight:400;margin-left:6px">Apps Script 웹앱 /exec URL</span>
-      </label>
-      <input type="text" id="masterSheetUrl" placeholder="https://script.google.com/macros/s/AKfycb.../exec">
-      <p class="hint">'Keyword' 시트 등 마스터 스프레드시트에 데이터를 원격 적재할 Apps Script 웹앱 URL.</p>
     </div>
-  </div>
+  </details>
+  <!-- ⚙️ 고급 설정 끝 -->
 
   <!-- ━━━ 카테고리: AI 설정 ━━━ -->
   <div class="cat-group-title"><span>🤖</span> AI 설정</div>
@@ -676,70 +731,6 @@
     </p>
   </div>
 
-  <!-- ━━━ 카테고리: 외부 서비스 ━━━ -->
-  <div class="cat-group-title"><span>🔌</span> 외부 서비스</div>
-
-  <!-- ══ 📊 Google Sheets 자동 동기화 ══ -->
-  <div class="sec-h">
-    <span class="sec-h-icon">📊</span>
-    <span class="sec-h-title">Google Sheets 소싱 목록 자동 기록</span>
-    <span class="sec-h-badge" style="background:rgba(31,217,106,.15);color:#1fd96a">선택</span>
-  </div>
-  <div class="card">
-    <p style="font-size:12px;color:var(--text2);line-height:1.7;margin-bottom:14px;background:rgba(31,217,106,.08);border:1px solid rgba(31,217,106,.3);padding:10px 12px;border-radius:8px">
-      💡 상품 등록 또는 마진 계산 시 자동으로 Google 스프레드시트에 추가됩니다.<br>
-      📋 기록 항목: 25개 컬럼 (썸네일/브랜드명/브랜드코드/기획·단품/상품명/일본어상품명/소싱처/소싱처링크/공식판매가/소싱판매가/판매가¥/고객배송비¥/매출/상품원가/배송사/총중량/국제배송비/큐텐수수료/국내배송비/총비용/부가세환급/이익/마진율/QSM코드/등록일시)<br>
-      💡 <strong>시트 첫 행의 컬럼 이름을 자유롭게 편집/삭제/추가/순서변경 할 수 있습니다.</strong> Apps Script가 별칭으로 자동 매칭합니다.
-    </p>
-
-    <div class="field">
-      <label>활성화 <span class="free" style="background:rgba(31,217,106,.15);color:#1fd96a">스위치</span></label>
-      <div style="display:flex;align-items:center;gap:10px;padding:10px 0">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
-          <input type="checkbox" id="sheetsEnabled" style="width:18px;height:18px;cursor:pointer;accent-color:#1fd96a">
-          <span>Google Sheets 자동 동기화 켜기</span>
-        </label>
-      </div>
-    </div>
-
-    <div class="field">
-      <label>Google Apps Script 웹앱 URL</label>
-      <input type="text" id="sheetsWebhookUrl" placeholder="https://script.google.com/macros/s/AKfycb.../exec">
-      <p class="hint">
-        <strong>설정 방법 (5분 소요):</strong><br>
-        ① 아래 <strong>📥 .gs 파일 다운로드</strong> 버튼으로 스크립트 파일 저장<br>
-        ② <a href="https://script.google.com/" target="_blank">script.google.com</a> 접속 → 새 프로젝트 → 기존 코드 전체 삭제 → 다운로드한 파일 내용 붙여넣기<br>
-        ③ <code style="background:var(--bg4);padding:1px 5px;border-radius:3px">YOUR_SHEET_ID_HERE</code> 부분을 본인의 스프레드시트 ID로 교체<br>
-        &nbsp;&nbsp;&nbsp;&nbsp;<small style="color:var(--text3)">(스프레드시트 URL 의 <code>/d/</code> 와 <code>/edit</code> 사이 문자열)</small><br>
-        ④ 💾 저장 → 배포 → 새 배포 → 유형: <strong>웹 앱</strong> → 액세스: <strong>모든 사용자</strong> → URL 복사 → 위 칸에 붙여넣기<br>
-        ⑤ 활성화 체크박스 ON → 🧪 연결 테스트 클릭
-      </p>
-    </div>
-
-    <div class="field">
-      <label>Apps Script 코드 (.gs 파일 다운로드)</label>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
-        <a id="btnDownloadGs" href="#"
-          style="display:inline-flex;align-items:center;gap:5px;padding:8px 16px;background:rgba(31,217,106,.12);border:1.5px solid rgba(31,217,106,.4);color:#1fd96a;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;text-decoration:none;font-family:var(--font-ko)">
-          📥 .gs 파일 다운로드
-        </a>
-        <button type="button" id="btnOpenGsGuide"
-          style="padding:8px 16px;background:rgba(61,158,255,.12);border:1.5px solid rgba(61,158,255,.4);color:#3d9eff;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer">
-          📘 설정 가이드 보기
-        </button>
-      </div>
-      <p class="hint" style="margin-top:0;line-height:1.7">
-        ✅ <strong>차례차례 추가</strong>: 신규 상품은 시트의 마지막 행 다음에 자동 누적됩니다.<br>
-        ✅ <strong>헤더 자동 생성</strong>: 빈 시트에 첫 등록 시 컬럼 제목이 자동 삽입됩니다.<br>
-        ✅ <strong>중복 방지</strong>: 같은 <code>상품코드</code>는 다시 추가되지 않습니다 (이미 등록된 상품 알림).<br>
-        ✅ <strong>같은 시트 영구 사용</strong>: 한 번 설정하면 등록할 때마다 같은 시트에 기록됩니다.
-      </p>
-    </div>
-
-    <button type="button" id="testSheets" style="padding:7px 14px;background:rgba(31,217,106,.15);border:1px solid rgba(31,217,106,.4);color:#1fd96a;border-radius:7px;font-size:12px;cursor:pointer;font-family:var(--font-ko);font-weight:700;margin-top:8px">🧪 연결 테스트 (테스트 행 추가)</button>
-    <span id="sheetsTestResult" style="font-size:11px;line-height:1.5;margin-left:10px"></span>
-
-  </div>
 
 </div>
 

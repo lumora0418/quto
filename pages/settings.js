@@ -28,8 +28,7 @@ function decrypt(enc) {
 
 const plainKeys = ['deepl_api_key','removebg_api_key','bgRemoveMethod',
                    'qsmApiKey','qsmUserId',
-                   'sheetsWebhookUrl',
-                   'masterSheetUrl',
+                   'sheetsWebhookUrl',   // 🔗 Qooto 통합 시스템 URL (v4에서 masterSheetUrl 흡수 통합)
                    'detailHeader','detailFooter','detailBanner',
                    // 📝 헤드라인 고정값 (한국어 7개 + 일본어 7개)
                    'hl_pain_ko','hl_benefits_ko','hl_ingredients_ko','hl_texture_ko','hl_howto_ko','hl_cautions_ko','hl_reviews_ko',
@@ -53,6 +52,22 @@ function showToast(msg, ok) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+
+  // ── 🔄 v4 마이그레이션: 구 masterSheetUrl → 통합 sheetsWebhookUrl ──
+  chrome.storage.local.get(['masterSheetUrl', 'sheetsWebhookUrl'], m => {
+    if (chrome.runtime.lastError) return;
+    if (m.masterSheetUrl && !m.sheetsWebhookUrl) {
+      chrome.storage.local.set({ sheetsWebhookUrl: m.masterSheetUrl }, () => {
+        if (chrome.runtime.lastError) return;
+        const el = document.getElementById('sheetsWebhookUrl');
+        if (el && !el.value) el.value = m.masterSheetUrl;
+        chrome.storage.local.remove('masterSheetUrl');
+      });
+    } else if (m.masterSheetUrl) {
+      // 통합 URL이 이미 있으면 구 키만 정리
+      chrome.storage.local.remove('masterSheetUrl');
+    }
+  });
 
   // ── 로드 ──
   chrome.storage.local.get(allKeys, d => {
