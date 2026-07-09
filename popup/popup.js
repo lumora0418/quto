@@ -27941,21 +27941,35 @@ async function doRegister() {
           ? ` ${S.bundle.qty}枚セット` : '';
 
         // 옵션 값 변환 (한국어 → 사용자가 jaOptions 입력했으면 사용, 아니면 원본)
-        const jaOpts = S.translated?.jaOptions || {};
-        const optNames = optionsToRegister.map(o => {
+        let jaOpts = S.translated?.jaOptions || {};
+        const _buildOptNames = () => optionsToRegister.map(o => {
           const ja = jaOpts[o.name] || o.name;
           return (ja + bundleSuffix).slice(0, 50);
         });
+        let optNames = _buildOptNames();
 
-        // ⭐ v2.5.20: 옵션명 한글 잔존 검사 — 큐텐이 한글 옵션을 거부할 가능성 있음
-        //   콘솔 보고: ItemsBasic.EditGoodsOption 응답 ResultCode: undefined (응답 없음)
-        //   원인 1순위: 옵션명에 한국어가 그대로 들어가서 큐텐 서버가 거부
+        // ⭐ v5.11: 옵션명에 한글이 남아 있으면 등록 전 자동 번역 (DeepL→AI 파이프라인 재사용)
+        //   기존엔 confirm '그래도 등록 시도'만 띄웠으나, 실제 등록 실패(ResultCode: undefined)의
+        //   근본 원인이 한글 옵션명이므로 → translateAllOptionsToJa()로 먼저 자동 번역.
         const _hasKorean = (s) => /[가-힣ㄱ-ㅎㅏ-ㅣ]/.test(s);
+        if (optNames.some(_hasKorean)) {
+          console.warn('[Q10-Option] 🌐 한글 옵션명 감지 → 등록 전 자동 번역 시도');
+          prog(85, '🌐 옵션명 자동 번역 중...', '한국어 → 일본어');
+          try {
+            if (typeof translateAllOptionsToJa === 'function') await translateAllOptionsToJa();
+          } catch (e) {
+            console.warn('[Q10-Option] 옵션 자동 번역 실패 (원본으로 진행):', e.message);
+          }
+          jaOpts = S.translated?.jaOptions || {};   // 번역 결과 반영
+          optNames = _buildOptNames();
+        }
+
+        // ⭐ 폴백: 자동 번역 후에도 한글이 남으면 사용자에게 확인 (기존 확인 모달 유지)
         const _untranslatedOpts = optNames.filter(_hasKorean);
         if (_untranslatedOpts.length > 0) {
           console.warn('[Q10-Option] ⚠️ 한글이 포함된 옵션명 감지:', _untranslatedOpts);
           const proceed = confirm(
-            `⚠️ 옵션명에 한국어가 남아 있습니다!\n\n` +
+            `⚠️ 자동 번역 후에도 옵션명에 한국어가 남아 있습니다!\n\n` +
             `한글 옵션 ${_untranslatedOpts.length}개:\n` +
             _untranslatedOpts.slice(0, 5).map(n => `  • ${n}`).join('\n') +
             (_untranslatedOpts.length > 5 ? `\n  ...외 ${_untranslatedOpts.length - 5}개` : '') +
@@ -28027,10 +28041,19 @@ async function doRegister() {
         console.groupEnd();
 
         optionRegisterResult = await _qsmCall('ItemsOptions.EditGoodsInventory', optionParams, '1.0');
-        console.log('[Q10-Option] 결과:', optionRegisterResult);
+        // ⭐ v5.11: ResultCode 파싱 진단 — code/msg뿐 아니라 응답 원문(full)까지 출력
+        console.log('[Q10-Option] 결과 요약:', {
+          ok: optionRegisterResult?.ok,
+          code: optionRegisterResult?.code,
+          msg: optionRegisterResult?.msg,
+          error: optionRegisterResult?.error,
+        });
+        console.log('[Q10-Option] 응답 원문(full):', optionRegisterResult?.full ?? optionRegisterResult);
 
         if (!optionRegisterResult?.ok) {
-          const code = optionRegisterResult?.code ?? '?';
+          // ResultCode가 undefined/null이면 '알 수 없는 응답'으로 명확히 표기 (기존엔 '?'만 떴음)
+          const _c = optionRegisterResult?.code;
+          const code = (_c === undefined || _c === null) ? 'undefined(응답 비정상)' : _c;
           const msg = optionRegisterResult?.msg || optionRegisterResult?.error || '알 수 없는 오류';
           optionRegisterError = `[코드 ${code}] ${msg}`;
           console.warn('[Q10-Option] 등록 실패 (상품 등록은 성공):', optionRegisterError);
