@@ -147,6 +147,13 @@ img{max-width:100%;height:auto}
   }
 
   // 5. 버튼 액션
+  // 🛒 실제 판매 페이지 (GdNo/ItemCode 기반) — 등록 직후 미반영 가능성 안내는 버튼 title 툴팁
+  $('btnOpenSalesPage')?.addEventListener('click', () => {
+    const code = String(item.qsmGoodsCode || '').replace(/[^\d]/g, '');
+    if (!code) { showToast('⚠️ 상품코드(GdNo)가 없어 판매 페이지를 열 수 없습니다 (QSM에서 확인하세요)'); return; }
+    chrome.tabs.create({ url: `https://www.qoo10.jp/g/${code}` });
+  });
+
   $('btnOpenQSM').addEventListener('click', () => {
     chrome.tabs.create({ url: 'https://qsm.qoo10.jp/' });
   });
