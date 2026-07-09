@@ -17299,17 +17299,30 @@ function autoFillDesignFields(force = false) {
 // 사용 가능한 AI 키 목록 가져오기 (캐시 가능)
 async function _getTranslateAiList() {
   const storageData = await new Promise(r =>
-    chrome.storage.local.get(['default_ai','dpApiKey_gemini','dpApiKey_groq','dpApiKey_claude','dpApiKey_chatgpt','dpApiKey_openrouter'], r)
+    chrome.storage.local.get(['default_ai','ai_priority_2','ai_priority_3','ai_priority_4','ai_priority_5',
+      'dpApiKey_gemini','dpApiKey_gemini_paid','dpApiKey_groq','dpApiKey_claude','dpApiKey_chatgpt','dpApiKey_openrouter'], r)
   );
-  return ['gemini','gemini_paid','groq','claude','chatgpt','openrouter']
-    .map(ai => {
-      const enc = storageData[`dpApiKey_${ai}`]; if (!enc) return null;
-      let key = ''; try { key = decryptKey(enc); } catch {}
-      if (!key || key.length < 5) {
-        if (enc.length > 10 && /^[A-Za-z0-9_\-.~+/=]+$/.test(enc)) key = enc;
-      }
-      return (key && key.length > 5) ? { ai, key } : null;
-    }).filter(Boolean);
+  // ⭐ v5.11: 설정 우선순위(default_ai + ai_priority_2..5)를 그대로 따른다.
+  //   (이전: ['gemini',...] 하드코딩 순서라 1순위가 Claude여도 gemini부터 호출되던 버그.
+  //    genKoDetail(13764~) 등과 동일한 정본 우선순위 패턴으로 통일 — 번역·디자인 카피 공용.)
+  const preferAi = storageData.default_ai || 'claude';
+  const _userPriority = [
+    preferAi,
+    storageData.ai_priority_2 || '',
+    storageData.ai_priority_3 || '',
+    storageData.ai_priority_4 || '',
+    storageData.ai_priority_5 || '',
+    'claude','gemini','gemini_paid','groq','chatgpt','openrouter'   // 설정에 없는 나머지는 뒤에 보정
+  ].filter(Boolean);
+  const aiOrder = _userPriority.filter((v, i, a) => a.indexOf(v) === i);   // 중복 제거(순서 보존)
+  return aiOrder.map(ai => {
+    const enc = storageData[`dpApiKey_${ai}`]; if (!enc) return null;
+    let key = ''; try { key = decryptKey(enc); } catch {}
+    if (!key || key.length < 5) {
+      if (enc.length > 10 && /^[A-Za-z0-9_\-.~+/=]+$/.test(enc)) key = enc;
+    }
+    return (key && key.length > 5) ? { ai, key } : null;
+  }).filter(Boolean);
 }
 
 // 다중 AI fallback으로 한 번 호출
@@ -17449,9 +17462,9 @@ async function _deeplTranslate(text, targetLang = 'JA', sourceLang = null) {
   throw lastError || new Error('DeepL: 알 수 없는 오류');
 }
 
-// 🌐 DeepL 우선 → Gemini 폴백 통합 번역기
+// 🌐 DeepL 우선 → AI 폴백 통합 번역기
 //   - DeepL 키가 있으면 DeepL 시도
-//   - 실패하면 _callAiWithFallback (Gemini → Groq → ...)로 폴백
+//   - 실패하면 _callAiWithFallback (설정 우선순위 default_ai + ai_priority 순)로 폴백
 //   - 단순 번역에만 사용 (상품명, 키워드, 옵션 등)
 async function _translateSmart(text, targetLang = 'JA', sourceLang = 'KO', context = '') {
   if (!text || !String(text).trim()) return '';
