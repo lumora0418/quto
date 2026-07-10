@@ -372,6 +372,8 @@ function doPost_lens(e){
   if(action==='LENS_FIX_HEADERS')      return _resp(lensFixHeaders(ss));  // ★ 헤더만 갱신
   // ★ 계산열(L,M,P~V) 수식만 재적용. Config 보존. 범위 지정 가능(startRow/endRow).
   if(action==='LENS_REAPPLY_FORMULAS') return _resp(lensReapplyFormulas(ss, data.startRow, data.endRow));
+  // ★ 계산열 실제 셀 값 + 오류 셀 목록 (읽기 전용 · 배포 후 검증용)
+  if(action==='LENS_AUDIT_MARGIN')     return _resp(lensAuditMargin(ss));
   if(action==='LENS_GET_SHIP_RATE')    return _resp(lensGetShipRate(ss, data.carrier||'', +data.weight||0));
   if(action==='LENS_RECALC_SHIPFEE')   return _resp(lensRecalcAllShipFee(ss));
   if(action==='LENS_LOAD_MARGIN_CALC') return _resp(lensLoadMarginCalc(ss));
@@ -1427,6 +1429,39 @@ function lensDiag(ss) {
   return info;
 }
 
+
+// ── LENS_AUDIT_MARGIN (읽기 전용) ────────────────────────────────
+//  계산열의 "실제 셀 값"을 그대로 반환한다. LENS_LOAD 는 입력열만 주므로
+//  배포 후 마진율 검증(#ERROR! 스캔 · 3곳 대조)에는 이 액션이 필요하다.
+//  errors[] = 오류 문자열(#ERROR!, #REF!, #DIV/0!, #VALUE! …)이 뜬 셀 목록.
+function lensAuditMargin(ss){
+  const sheet = ss.getSheetByName('QSM_Lens_Items');
+  if(!sheet) return {ok:false, error:'QSM_Lens_Items 시트를 찾을 수 없음'};
+  const lastRow = sheet.getLastRow();
+  if(lastRow < 2) return {ok:true, rows:[], errors:[]};
+
+  const n = lastRow - 1;
+  const vals = sheet.getRange(2,1,n,29).getValues();        // A~AC
+  const disp = sheet.getRange(2,1,n,29).getDisplayValues(); // 오류 문자열 감지용
+  const col = c => c.charCodeAt(0) - 65;                    // 'A'→0
+  const ERR = /^#(ERROR!|REF!|DIV\/0!|VALUE!|NAME\?|NUM!|N\/A)/;
+
+  const rows=[], errors=[];
+  for(let i=0;i<n;i++){
+    const v=vals[i], d=disp[i];
+    ['L','M','P','Q','R','S','T','U','V'].forEach(c=>{
+      const s = d[col(c)];
+      if(typeof s==='string' && ERR.test(s)) errors.push({row:i+2, col:c, value:s});
+    });
+    rows.push({
+      row:i+2, code:String(v[0]||''),
+      G:+v[6]||0, I:+v[8]||0, K:v[10], N:+v[13]||0, O:+v[14]||0,
+      L:+v[11]||0, M:+v[12]||0, P:v[15], T:+v[19]||0, U:+v[20]||0, V:v[21],
+      AC:v[28],   // 상품별 수수료율
+    });
+  }
+  return {ok:true, lastRow, rows, errors, errorCount:errors.length};
+}
 
 // ── LENS_REAPPLY_FORMULAS ────────────────────────────────────────
 //  기존 행의 계산열(L,M,P,Q,R,S,T,U,V)에 현재 수식을 다시 써넣는다.
