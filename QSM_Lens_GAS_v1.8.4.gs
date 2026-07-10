@@ -370,6 +370,8 @@ function doPost_lens(e){
   if(action==='LENS_DIAG') return _resp(lensDiag(ss));
   if(action==='LENS_INIT_SHEETS')      return _resp(lensInitSheets(ss));
   if(action==='LENS_FIX_HEADERS')      return _resp(lensFixHeaders(ss));  // ★ 헤더만 갱신
+  // ★ 계산열(L,M,P~V) 수식만 재적용. Config 보존. 범위 지정 가능(startRow/endRow).
+  if(action==='LENS_REAPPLY_FORMULAS') return _resp(lensReapplyFormulas(ss, data.startRow, data.endRow));
   if(action==='LENS_GET_SHIP_RATE')    return _resp(lensGetShipRate(ss, data.carrier||'', +data.weight||0));
   if(action==='LENS_RECALC_SHIPFEE')   return _resp(lensRecalcAllShipFee(ss));
   if(action==='LENS_LOAD_MARGIN_CALC') return _resp(lensLoadMarginCalc(ss));
@@ -1425,6 +1427,33 @@ function lensDiag(ss) {
   return info;
 }
 
+
+// ── LENS_REAPPLY_FORMULAS ────────────────────────────────────────
+//  기존 행의 계산열(L,M,P,Q,R,S,T,U,V)에 현재 수식을 다시 써넣는다.
+//  ★ lensInitSheets 와 달리 Config 를 건드리지 않는다 (환율·수수료율 보존).
+//  ★ 입력열(A~K, N, O, W~AC)은 손대지 않는다.
+//  440행 × 6수식 = 2,640회 setFormula → 6분 제한에 걸릴 수 있으므로
+//  startRow/endRow 로 나눠 호출할 수 있게 열어둔다.
+function lensReapplyFormulas(ss, startRow, endRow){
+  const sheet = ss.getSheetByName('QSM_Lens_Items');
+  if(!sheet) return {ok:false, error:'QSM_Lens_Items 시트를 찾을 수 없음'};
+
+  const lastRow = sheet.getLastRow();
+  if(lastRow < 2) return {ok:true, rows:0, msg:'데이터 행 없음'};
+
+  const from = Math.max(2, +startRow || 2);
+  const to   = Math.min(lastRow, +endRow || lastRow);
+  if(from > to) return {ok:false, error:`범위 오류: ${from} > ${to}`};
+
+  const t0 = Date.now();
+  try{
+    _insertFormulas15b(sheet, from, to);
+    SpreadsheetApp.flush();
+  }catch(err){
+    return {ok:false, error:String(err), from, to};
+  }
+  return {ok:true, from, to, rows:to-from+1, lastRow, elapsedMs:Date.now()-t0};
+}
 
 // ── 수식 삽입 헬퍼 v1.5b ─────────────────────────────────────────
 function _insertFormulas15b(sheet,startRow,endRow){
