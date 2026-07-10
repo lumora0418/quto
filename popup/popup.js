@@ -26078,6 +26078,14 @@ async function syncToSpreadsheet(item, _silent = false) {
   } catch (e) { console.warn('[Q10-Sheet] 배송요율 계산 실패:', e.message); }
   if (!intlShippingKrw) intlShippingKrw = Math.round(totalWeightKg * 6700); // 폴백: 1kg당 약 ¥700 = ₩6700
 
+  // ⛽ 유류할증료 — 시트 payload와 동일한 무게 기준으로 계산 (S.fuelSurchargeKrw는
+  //    팝업 폼 기준 캐시라 등록 item의 무게와 다를 수 있어 재계산한다)
+  let fuelSurchargeKrw = 0;
+  try {
+    const _fsc = await calcFuelSurchargeKrw(totalWeightKg, intlShippingKrw);
+    fuelSurchargeKrw = _fsc?.amount || 0;
+  } catch (e) { console.warn('[Q10-Sheet] 유류할증 계산 실패:', e.message); }
+
   // ★ 정본 QM.evaluate — 총원가 / 수수료 / 부가세환급 / 마진율 단일 소스
   //   ⚠️ 총원가에는 큐텐 수수료를 넣지 않는다 (수수료는 매출에서 차감되는 항목).
   const _qm = QM.evaluate(priceJpy, {
@@ -26087,6 +26095,7 @@ async function syncToSpreadsheet(item, _silent = false) {
     packAgentCostKrw:  calc.packAgentCost,
     exportDeclCostKrw: calc.exportDeclCost,
     intlShipKrw:       intlShippingKrw,
+    fuelSurchargeKrw:  fuelSurchargeKrw,
     custShipJpy:       customerShippingJpy,
     feeRatePct:        qFeeRate,                    // % 정수
     exchangeRate:      exchangeRate,
@@ -26122,8 +26131,9 @@ async function syncToSpreadsheet(item, _silent = false) {
     배송사: carrier,
     총중량_kg: totalWeightKg,
     국제배송비_원: intlShippingKrw,
+    유류할증료_원: fuelSurchargeKrw,   // ★ GAS가 I열(배대지비용)에 국제배송비와 함께 기록
     큐텐수수료_원: qFeeKrw,
-    국내배송비_원: domesticShipping,
+    국내배송비_원: domesticShipping,   // ★ I열에 합산되지 않음 — 총원가 수식이 별도로 더함
     총비용_원: totalCostKrw,
     // ─── 이익 ───
     부가세환급_9: vatRefundKrw,

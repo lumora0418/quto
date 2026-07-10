@@ -256,15 +256,14 @@ function _handleQ10ToLensItems(sheet, data){
   const srcPrice = num(data['소싱판매가_원']);
   if(srcPrice > 0 || !isUpdate) _setCell(sheet, row, 7, srcPrice);  // G
 
-  // ★ 배대지비용(I열) = 국제배송비 + 포장대행지비 + 포장비 + 수출신고비 + 국내배송비
-  //   Q10 Auto의 totalKrw 계산과 동일하게 모든 원가를 합산해 마진율 일치
-  const intlShip     = num(data['국제배송비_원']);
-  const packAgentFee = num(data['포장대행지비_원']);
-  const packCost     = num(data['포장비_원']);
-  const exportFee    = num(data['수출신고비_원']);
-  const domesticShip = num(data['국내배송비_원']);
-  const totalExtraCost = intlShip + packAgentFee + packCost + exportFee + domesticShip;
-  if(totalExtraCost > 0 || !isUpdate) _setCell(sheet, row, 9, totalExtraCost);  // I(배대지비용)
+  // ★ 배대지비용(I열) = 국제배송비 + 유류할증료 만. (헤더 '배대지비용(₩)' 그대로)
+  //   ⚠️ 국내배송비·포장비·포장대행비·수출신고비를 여기 합산하면 안 된다.
+  //      정본 총원가 수식(M/T열)이 그 항목들을 별도로 더하므로 이중계상된다.
+  //      lensRecalcAllShipFee 도 I 에 요율표의 순수 국제배송비를 쓴다 — 의미를 일치시킬 것.
+  const intlShip = num(data['국제배송비_원']);
+  const fuelSur  = num(data['유류할증료_원']);
+  const shipKrw  = intlShip + fuelSur;
+  if(shipKrw > 0 || !isUpdate) _setCell(sheet, row, 9, shipKrw);  // I(배대지비용)
 
   const weight = num(data['총중량_kg']);
   if(weight > 0 || !isUpdate) _setCell(sheet, row, 8, weight);  // H
