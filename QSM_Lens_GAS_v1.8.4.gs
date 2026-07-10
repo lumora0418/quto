@@ -34,6 +34,12 @@
 const SHEET_ID  = 'PASTE_YOUR_SPREADSHEET_ID_HERE';
 const SHEET_TAB = '상품관리';
 
+// ★ 마진 정본 상수 — common/margin.js 의 QM.DEFAULTS 와 반드시 일치시킬 것.
+//   QSM_Lens_Items 시트에 전용 열이 없어 수식에 상수로 더한다.
+//   (포장비는 Config B8, 부가세환급율은 Config B9 를 참조하므로 여기 없음)
+const GAS_PACK_AGENT_KRW    = 1000;  // 포장대행비 ₩
+const GAS_DOMESTIC_SHIP_KRW = 1000;  // 국내배송비 ₩
+
 const COLUMN_MAP = [
   { dataKey: 'thumbnail',     aliases: ['썸네일','대표이미지','이미지','thumbnail','image'] },
   { dataKey: '브랜드명',       aliases: ['브랜드명','브랜드','brand'] },
@@ -583,6 +589,8 @@ function lensSave(sheet, items){
   const WF=`'QSM_Lens_Config'!$B$6`,   WS=`'QSM_Lens_Config'!$B$7`;
   const PACK=`'QSM_Lens_Config'!$B$8`, VAT=`'QSM_Lens_Config'!$B$9`;
   const DMR=`'QSM_Lens_Config'!$B$10`;
+  // ★ 시트에 전용 열이 없는 비용 — common/margin.js QM.DEFAULTS와 일치시킬 것
+  const AGENT=GAS_PACK_AGENT_KRW, DOM=GAS_DOMESTIC_SHIP_KRW;
 
   const rows=items.map((i,idx)=>{
     const r=idx+2;
@@ -593,6 +601,12 @@ function lensSave(sheet, items){
     const sKeff=`IF(OR(${sK}="",${sK}=0),${DMR},${sK})`;
     // ★ AC열 상품별 수수료율이 비면 Config B3 기본 수수료 사용 (시트 0.00%p 정합)
     const sFEE=`IF(OR(AC${r}="",AC${r}=0),${FEE},AC${r})`;
+    // ★ 정본 총원가 = 소싱가 + 배대지 + 포장비(B8) + 포장대행비 + 국내배송비  (큐텐수수료 제외)
+    const sTC=`(${sG}+${sI}+${PACK}+${AGENT}+${DOM})`;
+    // ★ 부가세환급 = 소싱가 × B9% (B9 = 100/11 = 9.0909… ← 소싱가가 부가세 포함가)
+    const sVAT=`(${sG}*${VAT}/100)`;
+    // 매출¥ = 판매가(현재QSM가 or 평상시가) + 고객배송비
+    const sGROSS=`(IF(${sN}>0,${sN},IFERROR(VALUE(${sP}),0))+${sO})`;
 
     return [
       //── 섹션1 상품 기본 (A~D) ──────────────────────────────────
@@ -611,19 +625,21 @@ function lensSave(sheet, items){
       i.marginRate ||'',   // K: 마진율(%) — 빈 값이면 Config B10
 
       //── 섹션3 비용 소계 (L~M) [수식] ──────────────────────────
-      // L: 수수료+포장 = (현재QSM가¥ or 평상시가¥ + 고객배송비¥) × 환율 × 수수료% + 포장비
-      //    ★ 수수료는 매출 전체(판매가+고객배송비) 기준 — 큐렌즈 화면과 통일
-      `=IFERROR(IF(AND(${sN}=0,${sP}=""),"",(IF(${sN}>0,${sN},IFERROR(VALUE(${sP}),0))+${sO})*${EXCH}*(${sFEE})/100+${PACK}),"")`,
-      // M: 총원가 = 소싱가 + 수수료+포장
-      `=IFERROR(IF(${sG}=0,"",${sG}+L${r}),"")`,
+      // L: 수수료+포장 = INT(매출¥ × 수수료%) × 환율 + 포장비
+      //    ★ 수수료는 매출 전체(판매가+고객배송비 O) 기준, ¥ 단위 내림 — 정본 QM.evaluate와 동일
+      `=IFERROR(IF(AND(${sN}=0,${sP}=""),"",INT((IF(${sN}>0,${sN},IFERROR(VALUE(${sP}),0))+${sO})*(${sFEE})/100)*${EXCH}+${PACK}),"")`,
+      // M: 총원가 = 소싱가 + 배대지 + 포장비 + 포장대행비 + 국내배송비  ★ 큐텐수수료 제외
+      `=IFERROR(IF(${sG}=0,"",${sTC}),"")`,
 
       //── 섹션4 QSM 현재 (N~O) ───────────────────────────────────
       i.curPrice       ||0, // N: 현재QSM가(¥)
       i.customerShipJpy||0, // O: 고객배송비(¥)
 
       //── 섹션5 추천 판매가 (P~R) [수식] ────────────────────────
-      // P: 평상시가 = (소싱가+배대지)/환율×(1+마진율)/(1-수수료) → 10¥올림
-      `=IFERROR(IF(${sG}=0,"",ROUNDUP((${sG}+${sI})/${EXCH}*(1+${sKeff}/100)/(1-(${sFEE})/100)/10)*10),"")`,
+      // P: 평상시가 — 정본 역산
+      //    매출₩ = (총원가×(1+목표마진율) − 부가세환급) / (1 − 수수료율)
+      //    판매가¥ = ROUNDUP((매출₩ − 고객배송비×환율)/환율/10)×10
+      `=IFERROR(IF(${sG}=0,"",MAX(0,ROUNDUP(((${sTC}*(1+${sKeff}/100)-${sVAT})/(1-(${sFEE})/100)-${sO}*${EXCH})/${EXCH}/10)*10)),"")`,
       // Q: 메가포가 — ★ 메가포 셀러 실질부담 9.5% 고정(쿠폰5%+포인트환원4.5%), 큐토/큐렌즈와 0.00%p 일치
       //   targetSettle=INT(평상시가×(1-수수료)) ÷ (1-수수료-0.095) → 10엔 올림. (Config 메가포%는 무시)
       `=IFERROR(IF(${sP}="","",CEILING(INT(${sP}*(1-(${sFEE})/100))/(1-(${sFEE})/100-0.095),10)),"")`,
@@ -633,13 +649,13 @@ function lensSave(sheet, items){
       //── 섹션6 수익 분석 (S~V) [수식] ──────────────────────────
       // S: 판매가원환산 = (현재QSM가 or 평상시가 + 고객배송비) × 환율
       `=IFERROR(IF(AND(${sN}=0,${sP}=""),"",(IF(${sN}>0,${sN},IFERROR(VALUE(${sP}),0))+${sO})*${EXCH}),"")`,
-      // T: 총비용 = 소싱가 + 배대지 + 수수료+포장
-      `=IFERROR(IF(${sG}=0,"",${sG}+${sI}+L${r}),"")`,
-      // U: 이익(₩) = 표준 순수공식 — 큐렌즈 calculateExactMargin과 0.00%p
-      //    이익¥ = (판매가¥ - INT(판매가¥×수수료/100)) - (소싱가+배대지+500)/환율 ; ₩표시는 ×환율
-      `=IFERROR(IF(AND(${sN}=0,${sP}=""),"",LET(pJ,IF(${sN}>0,${sN},IFERROR(VALUE(${sP}),0)),ROUND(((pJ-INT(pJ*(${sFEE})/100))-(${sG}+${sI}+500)/${EXCH})*${EXCH},0))),"")`,
-      // V: 실제마진율(%) = 이익¥ / 판매가¥ × 100 (소수 둘째 자리) — ★ 3곳 통일 표준수식
-      `=IFERROR(IF(AND(${sN}=0,${sP}=""),"",LET(pJ,IF(${sN}>0,${sN},IFERROR(VALUE(${sP}),0)),ROUND(((pJ-INT(pJ*(${sFEE})/100))-(${sG}+${sI}+500)/${EXCH})/pJ*100,2))),"")`,
+      // T: 총비용 = 총원가 (M열과 동일) — ★ 큐텐수수료는 원가가 아니라 매출 차감 항목
+      `=IFERROR(IF(${sG}=0,"",${sTC}),"")`,
+      // U: 이익(₩) = 매출₩ − 총원가 − 수수료₩ + 부가세환급   ★ 정본 (환급 후)
+      //    수수료₩ = INT(매출¥ × 수수료율/100) × 환율   (¥ 단위 내림)
+      `=IFERROR(IF(AND(${sN}=0,${sP}=""),"",ROUND(${sGROSS}*${EXCH}-${sTC}-INT(${sGROSS}*(${sFEE})/100)*${EXCH}+${sVAT},0)),"")`,
+      // V: 실제마진율(%) = 이익 / 총원가 × 100   ★ 분모는 언제나 총원가 (매출 아님)
+      `=IFERROR(IF(AND(${sN}=0,${sP}=""),"",ROUND((${sGROSS}*${EXCH}-${sTC}-INT(${sGROSS}*(${sFEE})/100)*${EXCH}+${sVAT})/${sTC}*100,2)),"")`,
 
       //── 섹션7 메타 (W~Y) ───────────────────────────────────────
       i.status ||'판매중', // W: 상태
@@ -1423,15 +1439,19 @@ function _insertFormulas15b(sheet,startRow,endRow){
     const Keff=`IF(OR(K${r}="",K${r}=0),${DMR},K${r})`;
     // ★ AC열 상품별 수수료율이 비면 Config B3 기본 수수료 사용
     const Feff=`IF(OR(AC${r}="",AC${r}=0),${FEE},AC${r})`;
-    // L: 수수료+포장 — 수수료는 매출 전체(판매가+고객배송비 O) 기준
+    // ★ 정본 (사본1 _lensSaveItems 와 글자 그대로 동일해야 함)
+    const TC=`(G${r}+I${r}+${PACK}+${GAS_PACK_AGENT_KRW}+${GAS_DOMESTIC_SHIP_KRW})`;
+    const VATx=`(G${r}*${VAT}/100)`;
+    const GROSS=`(IF(N${r}>0,N${r},IFERROR(VALUE(P${r}),0))+O${r})`;
+    // L: 수수료+포장 = INT(매출¥ × 수수료%) × 환율 + 포장비  (¥ 단위 내림)
     sheet.getRange(`L${r}`).setFormula(
-      `=IFERROR(IF(AND(N${r}=0,P${r}=""),"",(IF(N${r}>0,N${r},IFERROR(VALUE(P${r}),0))+O${r})*${EXCH}*(${Feff})/100+${PACK}),"")`);
-    // M: 총원가
+      `=IFERROR(IF(AND(N${r}=0,P${r}=""),"",INT(${GROSS}*(${Feff})/100)*${EXCH}+${PACK}),"")`);
+    // M: 총원가 = 소싱가+배대지+포장비+포장대행비+국내배송비  ★ 큐텐수수료 제외
     sheet.getRange(`M${r}`).setFormula(
-      `=IFERROR(IF(G${r}=0,"",G${r}+L${r}),"")`);
-    // P: 평상시가
+      `=IFERROR(IF(G${r}=0,"",${TC}),"")`);
+    // P: 평상시가 — 정본 역산 (총원가×(1+마진율) − 부가세환급) / (1−수수료율), 고객배송비 차감 후 10¥올림
     sheet.getRange(`P${r}`).setFormula(
-      `=IFERROR(IF(G${r}=0,"",ROUNDUP((G${r}+I${r})/${EXCH}*(1+${Keff}/100)/(1-(${Feff})/100)/10)*10),"")`);
+      `=IFERROR(IF(G${r}=0,"",MAX(0,ROUNDUP(((${TC}*(1+${Keff}/100)-${VATx})/(1-(${Feff})/100)-O${r}*${EXCH})/${EXCH}/10)*10)),"")`);
     // Q: 메가포가
     sheet.getRange(`Q${r}`).setFormula(
       `=IFERROR(IF(P${r}="","",ROUNDUP(P${r}*(1-(${Feff})/100)/(1-(${Feff})/100-${PON}/100)/10)*10),"")`);
@@ -1441,15 +1461,15 @@ function _insertFormulas15b(sheet,startRow,endRow){
     // S: 판매가원환산
     sheet.getRange(`S${r}`).setFormula(
       `=IFERROR(IF(AND(N${r}=0,P${r}=""),"",(IF(N${r}>0,N${r},IFERROR(VALUE(P${r}),0))+O${r})*${EXCH}),"")`);
-    // T: 총비용
+    // T: 총비용 = 총원가 (M열과 동일) — ★ 큐텐수수료 제외
     sheet.getRange(`T${r}`).setFormula(
-      `=IFERROR(IF(G${r}=0,"",G${r}+I${r}+L${r}),"")`);
-    // U: 이익(₩) = 표준 순수공식 — 큐렌즈 calculateExactMargin과 0.00%p
+      `=IFERROR(IF(G${r}=0,"",${TC}),"")`);
+    // U: 이익(₩) = 매출₩ − 총원가 − 수수료₩ + 부가세환급  ★ 정본 (환급 후)
     sheet.getRange(`U${r}`).setFormula(
-      `=IFERROR(IF(AND(N${r}=0,P${r}=""),"",LET(pJ,IF(N${r}>0,N${r},IFERROR(VALUE(P${r}),0)),ROUND(((pJ-INT(pJ*(${Feff})/100))-(G${r}+I${r}+500)/${EXCH})*${EXCH},0))),"")`);
-    // V: 실제마진율(%) = 이익¥/판매가¥×100 (소수 둘째자리) — ★ 3곳 통일 표준수식
+      `=IFERROR(IF(AND(N${r}=0,P${r}=""),"",ROUND(${GROSS}*${EXCH}-${TC}-INT(${GROSS}*(${Feff})/100)*${EXCH}+${VATx},0)),"")`);
+    // V: 실제마진율(%) = 이익 / 총원가 × 100  ★ 분모는 언제나 총원가 (매출 아님)
     sheet.getRange(`V${r}`).setFormula(
-      `=IFERROR(IF(AND(N${r}=0,P${r}=""),"",LET(pJ,IF(N${r}>0,N${r},IFERROR(VALUE(P${r}),0)),ROUND(((pJ-INT(pJ*(${Feff})/100))-(G${r}+I${r}+500)/${EXCH})/pJ*100,2))),"")`);
+      `=IFERROR(IF(AND(N${r}=0,P${r}=""),"",ROUND((${GROSS}*${EXCH}-${TC}-INT(${GROSS}*(${Feff})/100)*${EXCH}+${VATx})/${TC}*100,2)),"")`);
   }
 }
 
