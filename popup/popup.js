@@ -2182,70 +2182,55 @@ function calcPrices(costOverride, optionMinOverride) {
 
   // ─── 단일 베이스 비용 계산 함수 ───
   const calcOne = (baseCost) => {
-    // 1. 총비용 (원) — ★ 국내배송비 + 국제배송비 + 유류할증료 포함
-    const totalKrw = baseCost + packAgentFee + exportFee + packCost + shippingCostKrw + intlShippingKrw + fuelSurchargeKrw;
-    // 2. 총비용 (엔) — 환율: 9.43원/엔이면 X / 9.43 (즉 1엔 = 9.43원)
+    // ★ 정본: common/margin.js 의 QM 단일 소스 (큐토·큐렌즈·GAS 공유)
+    //   총원가 = 구입가+국내배송비+포장비+포장대행비+국제배송비+유류할증료+수출신고비
+    //   부가세환급 = 소싱가 × 10/110 · 수수료 = floor(판매가¥ × 표기율) · 마진율 분모 = 총원가
+    const _qmIn = {
+      sourcePriceKrw:    baseCost,
+      domesticShipKrw:   shippingCostKrw,
+      packCostKrw:       packCost,
+      packAgentCostKrw:  packAgentFee,
+      exportDeclCostKrw: exportFee,
+      intlShipKrw:       intlShippingKrw,
+      fuelSurchargeKrw:  fuelSurchargeKrw,
+      custShipJpy:       buyerShipFeeJpy,
+      exchangeRate:      exchangeRate,
+      feeRatePct:        qFeeRate * 100,   // qFeeRate는 소수(0.13) → %
+    };
+    // 1. 총원가 (원)  2. 총원가 (엔)
+    const totalKrw = QM.totalCostKrw(QM.normalize(_qmIn));
     const totalJpy = totalKrw / exchangeRate;
-    // 3. 판매가 결정 (★ 판매자 할인율 제거 후 수식 단순화)
-    //    ★ v2.4.3: 구매자 부담 배송비(buyerShipFeeJpy)는 판매자에게도 매출이지만
-    //    동시에 국제배송비 일부를 상쇄하므로 "판매가 결정" 수식에는 영향 없음.
-    //    (즉 사용자가 보는 saleJpy는 상품 단가만, 배송비는 별도 표시)
-    let saleJpy;
-    let useTargetProfit = false;
-    if (targetProfit > 0) {
-      // 목표 순이익 모드:
-      //   판매가가 받을 수 있는 매출(상품가) 결정
-      //   매출 = saleJpy + buyerShipFeeJpy
-      //   수수료 = (saleJpy + buyerShipFeeJpy) × qFeeRate
-      //   이익(엔) = saleJpy + buyerShipFeeJpy - 수수료 - 총비용(엔)
-      //         = saleJpy(1-fee) + buyerShipFeeJpy(1-fee) - 총비용
-      //   목표 이익(엔) = (목표순이익 - 부가세환급) / 환율
-      //   ⇒ saleJpy = (목표이익(엔) + 총비용(엔) - buyerShipFeeJpy(1-fee)) / (1-fee)
-      const vatRefundKrw = baseCost * 0.09;  // ★ 정본: 소싱가만 × 9% (포장대행/포장비 제외)
-      const targetProfitJpy = (targetProfit - vatRefundKrw) / exchangeRate;
-      saleJpy = (targetProfitJpy + totalJpy - buyerShipFeeJpy * (1 - effFeeRate)) / (1 - effFeeRate);
-      useTargetProfit = true;
-    } else {
-      // 마진율 모드: 매출(saleJpy + buyerShipFee) × (1-실효수수료) - 총비용 = 총비용 × 마진율
-      //   실효수수료 = 수수료 + 소비세 ⇒ saleJpy = 총비용 × (1+마진율) / (1-실효수수료) - buyerShipFeeJpy
-      saleJpy = totalJpy * (1 + marginRate) / (1 - effFeeRate) - buyerShipFeeJpy;
-      // saleJpy가 음수가 될 수 있는 (배송비가 매우 높은) 극단 케이스 방지
-      if (saleJpy < 0) saleJpy = 0;
-    }
-    saleJpy = _round_jpy(saleJpy, false);  // 10엔 단위 올림
+    // 3. 판매가 역산 — 판매가원 = (총원가×(1+목표마진율) − 부가세환급) / (1 − 표기율)
+    //    목표 순이익 모드는 목표마진율 = 목표순이익/총원가 로 환산해 같은 수식을 탄다.
+    const useTargetProfit = targetProfit > 0;
+    const _targetPct = useTargetProfit
+      ? (totalKrw > 0 ? (targetProfit / totalKrw) * 100 : 0)
+      : marginRate * 100;
 
-    // 4. 큐텐 수수료 — ★ 매출 (saleJpy + buyerShipFeeJpy) 전체에 부과
-    const grossRevenueJpy = saleJpy + buyerShipFeeJpy;
-    const qFeeJpy = grossRevenueJpy * qFeeRate;
-    const consumptionTaxJpy = qFeeJpy * ctRate;   // ★ 일본 소비세 (수수료에 대한, 판매자 부담)
-    // 5. 이익 (엔) = 매출 - 큐텐수수료 - 소비세 - 총비용
-    //    구매자가 낸 배송비도 매출이고, 판매자가 내는 국제배송비는 totalJpy 안에 이미 들어감
-    const profitJpy = grossRevenueJpy - qFeeJpy - consumptionTaxJpy - totalJpy;
-    // 6. 이익 (원)
-    const profitKrw = profitJpy * exchangeRate;
-    // 7. 부가세 환급 — 소싱가만 × 9% (시트 정본 수식: =소싱가*0.09)
-    const vatRefundKrw = baseCost * 0.09;
-    // 8. 최종 순이익
-    //    ★ 큐텐판매가(마진 모드): 부가세 환급 미포함 — 순수 마진만 표시 (이게 진짜 마진)
-    //    ★ 노마진 큐텐판매가: 부가세 환급 포함 — 사실상 부가세만큼이 이익
-    const finalProfitKrw = profitKrw;  // 큐텐판매가는 부가세 미포함 (순수 이익)
-    // 9. 마진율 (실제) = 이익 / 총비용 (원가 markup)
-    const actualMarginPct = totalJpy > 0 ? (profitJpy / totalJpy) * 100 : 0;
+    const _r  = QM.calcMargin(Object.assign({}, _qmIn, { targetMarginPct: _targetPct }));
+    const _r0 = QM.calcMargin(Object.assign({}, _qmIn, { targetMarginPct: 0 }));  // 노마진
+
+    const saleJpy         = _r.sellJpy;
+    const grossRevenueJpy = _r.grossJpy;          // 매출 = 판매가 + 고객배송비
+    const qFeeJpy         = _r.feeJpy;            // floor(매출¥ × 표기율)
+    const consumptionTaxJpy = 0;                  // (호환성) 소비세 별도 가산 없음 — §4
+    const vatRefundKrw    = _r.vatRefundKrw;      // 소싱가 × 10/110
+
+    // 4. 순이익 — 환급전(현금이익) / 환급후(정본) 병기
+    const profitKrw          = _r.profitBeforeVatKrw;   // 환급 전
+    const profitJpy          = profitKrw / exchangeRate;
+    const finalProfitKrw     = _r.profitKrw;            // 환급 후 (정본 순이익)
+    // 5. 마진율 — 분모는 언제나 총원가
+    const actualMarginPct          = _r.marginPct != null ? _r.marginPct : 0;           // 환급 후
+    const actualMarginBeforeVatPct = _r.marginBeforeVatPct != null ? _r.marginBeforeVatPct : 0;  // 환급 전
     // (호환성) 할인 후 가격 — 할인율 0이므로 saleJpy와 동일
     const discountedJpy = saleJpy;
 
-    // 노마진 모드 (마진율 0%로 다시 계산)
-    //   매출 (saleJpy + buyerShipFee) × (1-실효수수료) = 총비용
-    //   ⇒ saleJpy = 총비용/(1-실효수수료) - buyerShipFee
-    let noMarginSaleJpy = totalJpy / (1 - effFeeRate) - buyerShipFeeJpy;
-    if (noMarginSaleJpy < 0) noMarginSaleJpy = 0;
-    noMarginSaleJpy = _round_jpy(noMarginSaleJpy, false);
-    const noGrossJpy = noMarginSaleJpy + buyerShipFeeJpy;
-    const noQFee = noGrossJpy * qFeeRate;
-    const noConsumptionTax = noQFee * ctRate;
-    const noProfitJpy = noGrossJpy - noQFee - noConsumptionTax - totalJpy;
-    // 노마진 — 부가세 환급 포함 (이게 핵심: 노마진이지만 부가세 환급이 실질적 수익)
-    const noProfitKrw = noProfitJpy * exchangeRate + vatRefundKrw;
+    // 노마진 (목표마진율 0) — 환급 후 이익이 사실상 부가세환급분
+    const noMarginSaleJpy = _r0.sellJpy;
+    const noProfitKrw     = _r0.profitKrw;              // 환급 후
+    const noProfitJpy     = noProfitKrw / exchangeRate;
+    const noProfitBeforeVatKrw = _r0.profitBeforeVatKrw;
 
     return {
       // 입력
@@ -2264,8 +2249,9 @@ function calcPrices(costOverride, optionMinOverride) {
       consumptionTaxJpy, ctRate,   // ★ 일본 소비세 (별도 표시)
       grossRevenueJpy,  // 매출 (saleJpy + buyerShipFee)
       vatRefundKrw, finalProfitKrw, actualMarginPct,
+      actualMarginBeforeVatPct,    // ★ 환급 전 마진율 (병기용)
       // 노마진 결과
-      noMarginSaleJpy, noProfitJpy, noProfitKrw
+      noMarginSaleJpy, noProfitJpy, noProfitKrw, noProfitBeforeVatKrw
     };
   };
 
@@ -2378,29 +2364,36 @@ function setCard4(cardNum, r, isNoMargin) {
 
   if (pEl) pEl.textContent = `¥${saleJpy.toLocaleString()}`;
   if (krwEl) krwEl.textContent = `≈ ${Math.round(saleKrw).toLocaleString()}원`;
-  const sign = profitKrw >= 0 ? '' : '';
+  // 환급 전 현금이익 (병기용)
+  const profitBeforeVatKrw = isNoMargin ? r.noProfitBeforeVatKrw : r.profitKrw;
   if (profitEl) {
-    // ★ 큐텐판매가: 부가세 미포함 (순수 마진) / 노마진: 부가세 포함 (실질 수익)
-    const vatNote = isNoMargin
-      ? `<small style="opacity:.8">(부가세환급 포함)</small>`
-      : `<small style="opacity:.8">(부가세 미포함, 순수 마진)</small>`;
-    profitEl.innerHTML = `💰 예상 순이익: <strong style="margin:0 4px">${sign}${Math.round(profitKrw).toLocaleString()}원</strong> ${vatNote}`;
+    // ★ 순이익은 부가세환급 포함(정본). 환급 전 현금이익을 함께 표기해 체감 수익성도 보이게 한다.
+    profitEl.innerHTML = `💰 예상 순이익: <strong style="margin:0 4px">${Math.round(profitKrw).toLocaleString()}원</strong>`
+      + `<small style="opacity:.8">(환급후) · 환급전 ${Math.round(profitBeforeVatKrw).toLocaleString()}원</small>`;
   }
 
-  // ⭐ v3.2.5: 마진율 셀 (mc4m1~4) — 3곳 통일 표준 순수함수 calculateExactMargin
-  //   규칙: ¥ floor 수수료 / 부가세 제외 / 분모=판매가만 / 총원가=소싱가+국제배송+500
-  //   (이전: 부가세 포함 profitWithVat → 표준(제외)으로 정정. 문구 모순도 해소)
+  // 마진율 셀 (mc4m1~4) — ★ 정본 QM.evaluate.
+  //   총원가는 판매가 역산에 쓴 것과 동일한 전체 비용(포장대행·수출신고·유류 포함).
+  //   분모 = 총원가. 환급후를 주 표기, 환급전을 병기.
   const marginEl = document.getElementById(`mc4m${cardNum}`);
   if (marginEl) {
-    const _m = calculateExactMargin(saleJpy, {
-      sourcePriceKrw: r.baseCost,
-      intlShipKrw:    r.intlShippingKrw,
-      domesticKrw:    500,                 // 큐렌즈/GAS와 동일 고정
-      feeRatePct:     (r.qFeeRate || 0) * 100,  // r.qFeeRate는 소수(0.13) → %
-      exchangeRate:   r.exchangeRate,
+    const _m = QM.evaluate(saleJpy, {
+      sourcePriceKrw:    r.baseCost,
+      domesticShipKrw:   r.shippingCostKrw,
+      packCostKrw:       r.packCost,
+      packAgentCostKrw:  r.packAgentFee,
+      exportDeclCostKrw: r.exportFee,
+      intlShipKrw:       r.intlShippingKrw,
+      fuelSurchargeKrw:  r.fuelSurchargeKrw,
+      custShipJpy:       r.buyerShipFeeJpy,
+      feeRatePct:        (r.qFeeRate || 0) * 100,  // r.qFeeRate는 소수(0.13) → %
+      exchangeRate:      r.exchangeRate,
     });
     const marginPct = _m.marginPct != null ? _m.marginPct : 0;
-    marginEl.textContent = `${marginPct.toFixed(2)}%`;
+    const beforePct = _m.marginBeforeVatPct != null ? _m.marginBeforeVatPct : 0;
+    marginEl.innerHTML = `${marginPct.toFixed(2)}%`
+      + `<small style="opacity:.7;font-weight:500;margin-left:4px">(환급전 ${beforePct.toFixed(2)}%)</small>`;
+    marginEl.title = '마진율 = 순이익 / 총원가 (총원가 기준)';
     marginEl.style.color = marginPct >= 0 ? 'var(--green)' : 'var(--red)';
     marginEl.style.fontWeight = '700';
   }
@@ -2408,15 +2401,22 @@ function setCard4(cardNum, r, isNoMargin) {
   // ⭐ v3.2.5: 카드별 원가 데이터 저장 → 메가포/메가와리 이벤트 마진율 계산(큐렌즈 calcEventEconomics)에 사용
   S.cardCalc = S.cardCalc || {};
   S.cardCalc[cardNum] = {
-    baseCost:        r.baseCost || 0,
-    intlShipKrw:     r.intlShippingKrw || 0,
-    buyerShipFeeJpy: r.buyerShipFeeJpy || 0,
-    qFeeRate:        (r.qFeeRate || 0) * 100,   // 소수→%
-    exchangeRate:    r.exchangeRate || 9.5,
-    saleJpy:         saleJpy || 0,
-    // ⭐ v5.11: 가격산정 기준(총원가 마크업) 마진 — 검토모달 '목표마진' 병기용.
-    //   ※ 카드/큐렌즈/시트 표준(calculateExactMargin, 판매가 분모)과는 별개 지표.
-    actualMarginPct: (typeof r.actualMarginPct === 'number' ? r.actualMarginPct : 0)
+    baseCost:         r.baseCost || 0,
+    intlShipKrw:      r.intlShippingKrw || 0,
+    // ★ 정본 총원가를 재현하려면 나머지 비용 항목도 함께 보관해야 한다.
+    //   (빠뜨리면 QM이 0으로 받아 마진율이 조용히 과대 표시된다)
+    shippingCostKrw:  r.shippingCostKrw || 0,
+    packCost:         r.packCost || 0,
+    packAgentFee:     r.packAgentFee || 0,
+    exportFee:        r.exportFee || 0,
+    fuelSurchargeKrw: r.fuelSurchargeKrw || 0,
+    buyerShipFeeJpy:  r.buyerShipFeeJpy || 0,
+    qFeeRate:         (r.qFeeRate || 0) * 100,   // 소수→%
+    exchangeRate:     r.exchangeRate || 9.5,
+    saleJpy:          saleJpy || 0,
+    // 마진율 — 분모는 언제나 총원가 (환급 후). 환급 전은 actualMarginBeforeVatPct.
+    actualMarginPct:          (typeof r.actualMarginPct === 'number' ? r.actualMarginPct : 0),
+    actualMarginBeforeVatPct: (typeof r.actualMarginBeforeVatPct === 'number' ? r.actualMarginBeforeVatPct : 0)
   };
 
   // 계산식 박스 렌더 (접혀있어도 미리 만들어둠)
@@ -25253,19 +25253,10 @@ async function _loadAdjustRates() {
             / 총원가=소싱가₩+국제배송₩+국내비₩(기본500), ¥환산
             / 부가세 제외 / 분모=판매가¥만 / 마진율 소수 둘째자리
 ══════════════════════════════════════════════════════ */
+//  ★ 정본 위임 — 실제 수식은 common/margin.js (QM.exactMargin) 단일 소스.
+//    큐렌즈 item_manager.js 의 동명 함수와 반드시 동일 동작이어야 한다.
 function calculateExactMargin(sellingPriceJpy, p) {
-  const price = +sellingPriceJpy || 0;
-  if (price <= 0) return { feeJpy: 0, settlementJpy: 0, totalCostJpy: 0, profitJpy: null, marginPct: null };
-  const ex   = +p.exchangeRate || 1;
-  const fee  = Math.floor(price * ((+p.feeRatePct || 0) / 100));   // 큐텐 수수료 (¥ 내림)
-  const settlement   = price - fee;
-  const totalCostKrw = (+p.sourcePriceKrw || 0)
-                     + (+p.intlShipKrw || 0)
-                     + (p.domesticKrw != null ? +p.domesticKrw : 500);
-  const totalCostJpy = totalCostKrw / ex;
-  const profitJpy = settlement - totalCostJpy;                     // 부가세 제외
-  const marginPct = Math.round((profitJpy / price) * 10000) / 100; // 소수 둘째 자리
-  return { feeJpy: fee, settlementJpy: settlement, totalCostJpy, profitJpy, marginPct };
+  return QM.exactMargin(sellingPriceJpy, p);
 }
 
 // 🔍 v5.11: 등록용 검색 키워드 통합 수집 — 표시·판정·payload 3곳 단일 소스.
@@ -25472,7 +25463,13 @@ function _applyMegaAdjust(mode) {
         if (_cc && _cc.baseCost > 0) {
           const _ev = calcEventEconomicsJpy(_cc.baseCost, _cc.intlShipKrw, _cc.buyerShipFeeJpy, adjustedPriceJpy, mode, rates);
           const _baseM = calculateExactMargin(basePriceJpy, {
-            sourcePriceKrw: _cc.baseCost, intlShipKrw: _cc.intlShipKrw, domesticKrw: 500,
+            sourcePriceKrw: _cc.baseCost, intlShipKrw: _cc.intlShipKrw,
+            domesticShipKrw:   _cc.shippingCostKrw,
+            packCostKrw:       _cc.packCost,
+            packAgentCostKrw:  _cc.packAgentFee,
+            exportDeclCostKrw: _cc.exportFee,
+            fuelSurchargeKrw:  _cc.fuelSurchargeKrw,
+            custShipJpy:       _cc.buyerShipFeeJpy,
             feeRatePct: _cc.qFeeRate, exchangeRate: _cc.exchangeRate
           });
           if (_ev.marginPct != null) {
@@ -26081,26 +26078,25 @@ async function syncToSpreadsheet(item, _silent = false) {
   } catch (e) { console.warn('[Q10-Sheet] 배송요율 계산 실패:', e.message); }
   if (!intlShippingKrw) intlShippingKrw = Math.round(totalWeightKg * 6700); // 폴백: 1kg당 약 ¥700 = ₩6700
 
-  // 수수료 (원) = 매출 * 수수료율
-  const qFeeKrw = Math.round(salesKrw * qFeeRate / 100);
-
-  // 총비용 = 상품원가 + 국내배송 + 국제배송 + 수수료
-  const totalCostKrw = costPriceKrw + domesticShipping + intlShippingKrw + qFeeKrw;
-
-  // 부가세환급 (9% — 사용자 명시)
-  const vatRefundKrw = Math.round(discountPriceKrw * 0.09);
-
-  // 이익 (부가세 불포함) = 매출 - 총비용
-  const profitKrw = salesKrw - totalCostKrw;
-  // 마진율 — ★ v3.2.5: 3곳 통일 표준 순수함수 (¥ floor / 부가세 제외 / 분모=판매가만)
-  const _m = calculateExactMargin(priceJpy, {
-    sourcePriceKrw: discountPriceKrw,
-    intlShipKrw:    intlShippingKrw,
-    domesticKrw:    500,                            // ★ 완전 통일: 큐렌즈/GAS와 동일 고정
-    feeRatePct:     qFeeRate,                       // % 정수
-    exchangeRate:   exchangeRate,
+  // ★ 정본 QM.evaluate — 총원가 / 수수료 / 부가세환급 / 마진율 단일 소스
+  //   ⚠️ 총원가에는 큐텐 수수료를 넣지 않는다 (수수료는 매출에서 차감되는 항목).
+  const _qm = QM.evaluate(priceJpy, {
+    sourcePriceKrw:    discountPriceKrw,
+    domesticShipKrw:   domesticShipping,
+    packCostKrw:       packCost,
+    packAgentCostKrw:  calc.packAgentCost,
+    exportDeclCostKrw: calc.exportDeclCost,
+    intlShipKrw:       intlShippingKrw,
+    custShipJpy:       customerShippingJpy,
+    feeRatePct:        qFeeRate,                    // % 정수
+    exchangeRate:      exchangeRate,
   });
-  const marginRate = _m.marginPct != null ? _m.marginPct.toFixed(2) + '%' : '0%';
+  const qFeeKrw = Math.round(_qm.feeJpy * exchangeRate);      // floor(매출¥ × 표기율) → ₩
+  const totalCostKrw = Math.round(_qm.totalCostKrw);          // 정본 총원가 (수수료 제외)
+  const vatRefundKrw = Math.round(_qm.vatRefundKrw);          // 소싱가 × 10/110
+  const profitKrw = Math.round(_qm.profitKrw);                // 환급 후 순이익 (정본)
+  const profitBeforeVatKrw = Math.round(_qm.profitBeforeVatKrw);  // 환급 전 현금이익
+  const marginRate = _qm.marginPct != null ? _qm.marginPct.toFixed(2) + '%' : '0%';
 
   const payload = {
     // 🖼️ 썸네일 (1열) — Drive 호스팅 우선

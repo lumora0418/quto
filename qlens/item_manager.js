@@ -264,23 +264,36 @@ function rateFor(it, r) {
   return (it && +it.qFeeRate > 0) ? { ...r, qFeeRate: +it.qFeeRate } : r;
 }
 
+// ★ 정본 비용 기준값 — calcSettings에서 로드(loadRatesFromSettings), 없으면 QM.DEFAULTS.
+//   큐렌즈 시트에는 국내배송비·포장대행비 컬럼이 없으므로 설정값을 공통 적용한다.
+let _calcCosts = null;
+function costInputs() {
+  const c = _calcCosts || {};
+  const pick = (v, d) => (v != null && isFinite(+v) ? +v : d);
+  return {
+    domesticShipKrw:   pick(c.shippingCost,   QM.DEFAULTS.domesticShipKrw),
+    packCostKrw:       pick(c.packCost,       QM.DEFAULTS.packCostKrw),
+    packAgentCostKrw:  pick(c.packAgentCost,  QM.DEFAULTS.packAgentCostKrw),
+    exportDeclCostKrw: pick(c.exportDeclCost, QM.DEFAULTS.exportDeclCostKrw),
+  };
+}
+
 // 소싱가(₩) + 국제배송비(¥) + 마진율 → 평상시 큐텐 추천 판매가(¥)
 // ★ shipFeeJpy : 엔화 단위 (국제배송비 — QSM 셀러 부담분)
 // ★ custShipJpy: 엔화 단위 (고객배송비 — 구매자 부담분, 매출에 포함)
 function calcBasePrice(sourcePriceKrw, shipFeeJpy, marginRate, r, custShipJpy) {
   if (!sourcePriceKrw || sourcePriceKrw <= 0) return 0;
-  // 비용(¥) = (소싱가 + 포장·국내비 500)/환율 + 국제배송비
-  const costJpy = (sourcePriceKrw + 500) / r.exchangeRate + (shipFeeJpy || r.shipFeeJpy || 0);
-  const m   = (marginRate || r.marginRate) / 100;
-  const fee = r.qFeeRate / 100;
-  // ★ v1.9.29: 매출대비 마진율로 역산 (표시 마진율 calcEventEconomics와 정의 일치)
-  //   마진율 = 이익/매출, 이익 = 매출×(1-수수료) - 비용  ⇒  매출 = 비용 / (1 - 수수료 - 마진율)
-  //   판매가 = 매출 - 고객배송비  (고객배송비도 매출이므로 그만큼 상품가를 낮춤)
-  const denom = 1 - fee - m;
-  if (denom <= 0) return 0;  // 수수료율 + 마진율 ≥ 100% → 달성 불가
-  const grossJpy = costJpy / denom;                  // 목표 매출 = 판매가 + 고객배송비
-  const saleJpy  = grossJpy - (custShipJpy || 0);    // 추천 판매가
-  return Math.ceil(Math.max(0, saleJpy) / 10) * 10;  // 10엔 단위 올림
+  // ★ 정본 QM.calcMargin — 총원가 대비 마진율로 역산 (분모 = 총원가)
+  //   국제배송비는 ¥ 입력이므로 시트 I열과 동일하게 ₩로 환산해 넘긴다.
+  const res = QM.calcMargin(Object.assign({}, costInputs(), {
+    sourcePriceKrw:  sourcePriceKrw,
+    intlShipKrw:     Math.round((shipFeeJpy || r.shipFeeJpy || 0) * r.exchangeRate),
+    custShipJpy:     custShipJpy || 0,
+    exchangeRate:    r.exchangeRate,
+    feeRatePct:      r.qFeeRate,
+    targetMarginPct: (marginRate || r.marginRate),
+  }));
+  return res.sellJpy;
 }
 
 function calcMegaponPrice(basePriceJpy, r) {
@@ -311,32 +324,22 @@ function getEventPrice(item, mode, r) {
 }
 
 /* ══════════════════════════════════════════════════════
-   ★ v1.9.31: 3곳(큐렌즈·큐토·GAS) 0.00%p 통일 — 단일 표준 순수함수
+   ★ 3곳(큐렌즈·큐토·GAS) 0.00%p 통일 — 정본은 common/margin.js
    확정 규칙:
-     · 통화: ¥로 통일 (소싱가·국내비는 ₩÷환율)
-     · 수수료: fee = Math.floor(판매가¥ × 수수료율/100)  (¥ 단위 내림)
-     · 정산금: settlement = 판매가 - fee
-     · 총원가: 소싱가₩/환율 + 국제배송비¥ + 국내비₩/환율(기본 500)
-     · 부가세 환급: 제외 (보수적)
-     · 분모: 판매가¥만 (고객배송비 제외)
+     · 수수료: fee = Math.floor(판매가¥ × 표기율/100)  (¥ 단위 내림)
+       ⚠️ 소비세 배수(×1.1) 금지 — 정산서 실측상 표기율이 곧 청구율.
+     · 총원가: 구입가+국내배송비+포장비+포장대행비+국제배송비+유류할증료+수출신고비
+     · 부가세 환급: 소싱가 × 10/110 (소싱가는 부가세 포함가)
+     · 순이익: 환급 후 = 매출 − 총원가 − 수수료 + 부가세환급
+       (환급 전 현금이익은 marginBeforeVatPct / profitBeforeVatKrw 로 병기)
+     · 분모: 언제나 총원가
      · 표시: 마진율 소수 둘째 자리 반올림
-   ★ 큐토 popup.js / GAS V열 수식과 글자 그대로 동일하게 유지할 것!
+   ★ 수식을 여기서 고치지 말 것. common/margin.js 를 고치면 3곳에 함께 반영된다.
 ══════════════════════════════════════════════════════ */
+//  ★ 정본 위임 — 실제 수식은 common/margin.js (QM.exactMargin) 단일 소스.
+//    큐토 popup.js 의 동명 함수와 반드시 동일 동작이어야 한다.
 function calculateExactMargin(sellingPriceJpy, p) {
-  const price = +sellingPriceJpy || 0;
-  if (price <= 0) return { feeJpy: 0, settlementJpy: 0, totalCostJpy: 0, profitJpy: null, marginPct: null };
-  const ex   = +p.exchangeRate || 1;
-  const fee  = Math.floor(price * ((+p.feeRatePct || 0) / 100));   // 큐텐 수수료 (¥ 내림)
-  const settlement   = price - fee;
-  // 총원가(₩) = 소싱가 + 국제배송비(배대지) + 국내비+포장(기본 500) → ¥ 환산
-  //   ※ GAS V열의 (G + I + 500)/환율 과 글자 그대로 동일 구조 (I열=배대지 ₩)
-  const totalCostKrw = (+p.sourcePriceKrw || 0)
-                     + (+p.intlShipKrw || 0)
-                     + (p.domesticKrw != null ? +p.domesticKrw : 500);
-  const totalCostJpy = totalCostKrw / ex;
-  const profitJpy = settlement - totalCostJpy;                     // 부가세 제외
-  const marginPct = Math.round((profitJpy / price) * 10000) / 100; // 소수 둘째 자리
-  return { feeJpy: fee, settlementJpy: settlement, totalCostJpy, profitJpy, marginPct };
+  return QM.exactMargin(sellingPriceJpy, p);
 }
 
 // ★ v1.9.29: 행사 모드 이익(¥) + 마진율(%)을 한 번에 계산 (이익/마진율 컬럼 불일치 버그 해결)
@@ -347,15 +350,16 @@ function calcEventEconomics(sourcePriceKrw, shipFeeJpy, custShipJpy, eventPrice,
 
   // ── 평상시: 표준 공식 (¥ 통일 / 수수료 floor / 부가세 제외 / 분모=판매가만) ──
   if (mode === 'normal') {
-    const res = calculateExactMargin(eventPrice, {
+    const res = calculateExactMargin(eventPrice, Object.assign({}, costInputs(), {
       sourcePriceKrw,
       // 배대지 ₩ = 시트 I열과 동일 계산: round(국제배송비¥ × 환율)
       intlShipKrw:  Math.round((shipFeeJpy || r.shipFeeJpy || 0) * r.exchangeRate),
-      domesticKrw:  500,
+      custShipJpy:  custShipJpy || 0,
       feeRatePct:   r.qFeeRate,
       exchangeRate: r.exchangeRate,
-    });
-    return { profitJpy: res.profitJpy, marginPct: res.marginPct };
+    }));
+    return { profitJpy: res.profitJpy, marginPct: res.marginPct,
+             profitBeforeVatJpy: res.profitBeforeVatJpy, marginBeforeVatPct: res.marginBeforeVatPct };
   }
 
   // ── 메가포/메가와리 (현행: 수수료는 매출 전체 기준, 분모=매출) ──
@@ -2969,7 +2973,7 @@ function renderTable() {
     const srcJpy       = (it.sourcePrice || 0) / r.exchangeRate;
     const qsmFeeJpy    = event > 0 ? totalSaleJpy * ri.qFeeRate / 100 : 0;  // 매출 전체 기준 수수료 (상품별 율)
     const packJpy      = 500 / r.exchangeRate;
-    const vatRefJpy    = (it.sourcePrice || 0) * 0.09 / r.exchangeRate;
+    const vatRefJpy    = (it.sourcePrice || 0) / QM.VAT_DIVISOR / r.exchangeRate;  // 소싱가 × 10/110
     const totalCostJpy = srcJpy + actualShipJpy + qsmFeeJpy + packJpy;
 
     // ★ v1.9.29: 이익·마진율을 통합 함수로 동시 산출 (두 컬럼 영구 일치, 상품별 수수료율)
@@ -4960,6 +4964,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 환율 + 기본 배송비(¥) 자동 로드
   const cfg = await storageGet(['calcSettings']);
+  _calcCosts = cfg.calcSettings || {};   // ★ 정본 비용 기준값 (costInputs)
   if (cfg.calcSettings?.exchangeRate) document.getElementById('rExchangeRate').value = cfg.calcSettings.exchangeRate;
   if (cfg.calcSettings?.shipFeeJpy > 0) {
     document.getElementById('rShipFee').value = cfg.calcSettings.shipFeeJpy;

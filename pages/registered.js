@@ -56,22 +56,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   $('regProfit').textContent   = item.profit  || '-';
 
-  // ★ 마진율 — item.margin이 비어있으면 직접 계산
-  //   마진율 = 순이익 / (판매가 환산 원화) × 100
-  let marginText = (item.margin || '').trim();
-  if (!marginText || marginText === '-') {
-    // profit (순이익 원화), priceJpy, 환율 추출 시도
-    try {
-      const profitKrw = parseInt(String(item.profit || '').replace(/[^\d-]/g, ''), 10);
-      const priceJpyNum = parseInt(String(item.priceJpy || '').replace(/[^\d]/g, ''), 10);
-      const fxRate = +item.exchangeRate || +item.fxRate || 9.36;  // 기본값 (100엔=936원 기준 ÷100)
-      if (isFinite(profitKrw) && isFinite(priceJpyNum) && priceJpyNum > 0) {
-        const priceKrwEquiv = priceJpyNum * fxRate;
-        const ratio = (profitKrw / priceKrwEquiv) * 100;
-        if (isFinite(ratio)) marginText = ratio.toFixed(1) + '%';
-      }
-    } catch(_) {}
-  }
+  // ★ 마진율 — 등록 시점에 기록된 item.margin을 그대로 표시한다.
+  //   (구 폴백은 순이익/판매가 로 계산해 정본 분모(총원가)와 어긋난 값을 만들었다.
+  //    총원가를 모르는 화면에서 마진율을 재구성하지 않는다 — 값이 없으면 '-'.)
+  const marginText = (item.margin || '').trim();
   $('regMargin').textContent = marginText || '-';
 
   $('regCardLabel').textContent = item.cardLabel || '-';

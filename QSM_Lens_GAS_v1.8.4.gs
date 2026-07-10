@@ -55,7 +55,8 @@ const COLUMN_MAP = [
   { dataKey: '큐텐수수료_원',  aliases: ['큐텐수수료(원)','큐텐수수료_원','Qoo10수수료','수수료_원','수수료'] },
   { dataKey: '국내배송비_원',  aliases: ['국내배송비(원)','국내배송비_원','국내배송비'] },
   { dataKey: '총비용_원',      aliases: ['총비용(원)','총비용_원','총비용'] },
-  { dataKey: '부가세환급_9',   aliases: ['부가세환급(9%)','부가세환급_9','부가세환급','VAT환급','부가세'] },
+  // ★ 구 시트는 '부가세환급(9%)' 헤더를 유지 — 별칭으로 계속 매칭된다 (수식은 10/110).
+  { dataKey: '부가세환급_9',   aliases: ['부가세환급(10/110)','부가세환급(9%)','부가세환급_9','부가세환급','VAT환급','부가세'] },
   { dataKey: '이익_원',        aliases: ['이익(원)','이익_원','이익','순이익'] },
   { dataKey: '마진율_pct',     aliases: ['마진율(%)','마진율_pct','마진율','margin'] },
   { dataKey: 'qsmGoodsCode',   aliases: ['QSM코드','QSM 코드','GdNo','goodscode','큐텐상품코드'] },
@@ -66,7 +67,7 @@ const DEFAULT_HEADERS = [
   '소싱처','소싱처 링크','공식판매가(원)','소싱판매가(원)',
   '판매가(엔)','고객배송비(엔)','매출(원)','상품원가(원)',
   '배송사','총중량(kg)','국제배송비(원)','큐텐수수료(원)','국내배송비(원)','총비용(원)',
-  '부가세환급(9%)','이익(원)','마진율(%)','QSM코드','등록일시',
+  '부가세환급(10/110)','이익(원)','마진율(%)','QSM코드','등록일시',
 ];
 
 function _getSheet() {
@@ -114,11 +115,24 @@ function _applyFormulas(sheet,row,mapping,data){
   const cSrc=get('소싱판매가_원'),cIntl=get('국제배송비_원'),cFee=get('큐텐수수료_원');
   const cDom=get('국내배송비_원'),cTotal=get('총비용_원'),cVat=get('부가세환급_9');
   const cProfit=get('이익_원'),cMargin=get('마진율_pct');
+  // ★ 정본 (common/margin.js 와 동일 정의)
+  //   총원가 = 소싱가 + 국제배송비 + 국내배송비 + 포장비 + 포장대행비   ※ 큐텐수수료 제외
+  //   부가세환급 = 소싱가 × 10/110   (소싱가는 부가세 포함가)
+  //   이익 = 매출 − 총원가 − 큐텐수수료 + 부가세환급
+  //   마진율 = 이익 / 총원가 × 100   ※ 분모는 언제나 총원가 (매출 아님)
   if(cRev&&cP) sheet.getRange(cRev).setFormula(cS?`=(${cP}+${cS})*${exch}`:`=${cP}*${exch}`);
-  if(cTotal&&cSrc){const p=[cSrc,cIntl,cFee,cDom].filter(Boolean);sheet.getRange(cTotal).setFormula(`=${p.join('+')}+500`);}
-  if(cVat&&cSrc) sheet.getRange(cVat).setFormula(`=${cSrc}*0.09`);
-  if(cProfit&&cRev&&cTotal) sheet.getRange(cProfit).setFormula(`=${cRev}-${cTotal}${cVat?'+'+cVat:''}`);
-  if(cMargin&&cProfit&&cRev){sheet.getRange(cMargin).setFormula(`=IFERROR(${cProfit}/${cRev}*100,0)`);try{sheet.getRange(cMargin).setNumberFormat('0.00"%"');}catch(_){}}
+  if(cTotal&&cSrc){
+    // ⚠️ 시트에 포장비·포장대행비·수출신고비 전용 열이 없어 상수로 더한다.
+    //    호출부가 값을 넘기지 않으면 QM.DEFAULTS(500/1000/0)를 쓴다.
+    //    수출신고비가 0이 아닌데 넘기지 않으면 확장 마진율과 어긋난다.
+    const _n=(v,d)=>{const x=Number(v);return isFinite(x)?x:d;};
+    const fixedKrw=_n(data.packCost,500)+_n(data.packAgentCost,1000)+_n(data.exportDeclCost,0);
+    const p=[cSrc,cIntl,cDom].filter(Boolean);
+    sheet.getRange(cTotal).setFormula(`=${p.join('+')}+${fixedKrw}`);
+  }
+  if(cVat&&cSrc) sheet.getRange(cVat).setFormula(`=${cSrc}*10/110`);
+  if(cProfit&&cRev&&cTotal) sheet.getRange(cProfit).setFormula(`=${cRev}-${cTotal}${cFee?'-'+cFee:''}${cVat?'+'+cVat:''}`);
+  if(cMargin&&cProfit&&cTotal){sheet.getRange(cMargin).setFormula(`=IFERROR(${cProfit}/${cTotal}*100,0)`);try{sheet.getRange(cMargin).setNumberFormat('0.00"%"');}catch(_){}}
 }
 function _handleUpdatePrice(sheet,data){
   try{
@@ -133,7 +147,10 @@ function _handleUpdatePrice(sheet,data){
     if(targetRow<0) return _json({ok:false,error:'코드 없음: '+qsmCode});
     const priceMap=mapping.find(m=>m.dataKey==='판매가_엔');
     if(priceMap) sheet.getRange(targetRow,priceMap.col).setValue(Number(data.newPriceJpy)||0);
-    _applyFormulas(sheet,targetRow,mapping,{exchangeRate:data.exchangeRate});
+    _applyFormulas(sheet,targetRow,mapping,{
+      exchangeRate:data.exchangeRate,
+      packCost:data.packCost, packAgentCost:data.packAgentCost, exportDeclCost:data.exportDeclCost
+    });
     return _json({ok:true,row:targetRow,qsmCode,newPriceJpy:data.newPriceJpy});
   }catch(err){return _json({ok:false,error:err.toString()});}
 }
@@ -695,7 +712,7 @@ function lensLoadMarginCalc(ss){
   let config=null;
   for(let i=1;i<Math.min(rawVals.length,5);i++){
     const row=rawVals[i]; const exch=parseFloat(row[37]),fee=parseFloat(row[38]),mgn=parseFloat(row[39]);
-    if(!isNaN(exch)&&exch>5){config={exchangeRate:exch,qFeeRate:!isNaN(fee)?fee:0.13,targetMargin:!isNaN(mgn)?mgn:0.10,vatRate:0.09};break;}
+    if(!isNaN(exch)&&exch>5){config={exchangeRate:exch,qFeeRate:!isNaN(fee)?fee:0.13,targetMargin:!isNaN(mgn)?mgn:0.10,vatRate:10/110};break;}
   }
   const rows=rawVals.map(row=>row.map(cell=>{
     if(cell===null||cell===undefined||cell==='') return '';
@@ -720,7 +737,7 @@ function lensInitSheets(ss){
       ['메가와리 행사수수료 (%)', 13],   // B6
       ['메가와리 셀러부담 (%)',   10],   // B7
       ['국내 포장비 (₩, 고정)',   500],  // B8
-      ['부가세 환급율 (%)',         9],   // B9
+      ['부가세 환급율 (%)',   100/11],   // B9 ★ 소싱가 × 10/110 = 9.0909…% (소싱가는 부가세 포함가)
       ['기본 마진율 (%, I열 비울 시)', 10],  // B10 ★ 평상시 기본 마진율 10%
     ]);
     cfg.getRange('A1:B1').merge().setBackground('#1a73e8').setFontColor('#fff').setFontWeight('bold').setHorizontalAlignment('center').setFontSize(13);
@@ -734,8 +751,11 @@ function lensInitSheets(ss){
       '  B5:메가와리할인%  B6:행사수수료%  B7:셀러부담%\n'+
       '  B8:포장비₩  B9:부가세환급율%  B10:기본마진율%\n\n'+
       '수수료+포장비 = (판매가¥ + 고객배송비¥) × 환율 × 수수료% + 포장비\n'+
-      '이익 = 판매가원환산 - 총비용  (부가세환급 제외 — 큐렌즈 화면 마진율과 일치)\n'+
-      '※ 부가세환급(소싱가×9%)은 실제 돌려받지만 보수적 마진 표시를 위해 마진율에서 제외'
+      '총원가 = 소싱가 + 국제배송비 + 국내배송비 + 포장비 + 포장대행비  (큐텐수수료 제외)\n'+
+      '이익   = 매출 - 총원가 - 큐텐수수료 + 부가세환급\n'+
+      '마진율 = 이익 / 총원가 × 100   ※ 분모는 언제나 총원가 (매출 아님)\n'+
+      '※ 부가세환급 = 소싱가 × 10/110 (소싱가가 부가세 포함가이므로 10%가 아님)\n'+
+      '※ 큐텐 수수료에 일본 소비세 배수(×1.1)를 곱하지 말 것 — 표기율이 곧 청구율(정산서 실측)'
     ).setFontStyle('italic').setFontColor('#64748b').setFontSize(10).setWrap(true);
     cfg.getRange('A12:B12').merge(); cfg.setRowHeight(12,95);
 

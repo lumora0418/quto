@@ -563,12 +563,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 마진 설정 객체 (팝업에서 읽음)
     const n = id => parseFloat(document.getElementById(id)?.value ?? '0') || 0;
+    // ★ 기본값은 common/margin.js 의 QM.DEFAULTS 와 일치시킬 것 (3곳 0.00%p 통일)
     obj.calcSettings = {
-      shippingCost: n('calc_shipping') || 3000,
-      packCost:     n('calc_pack')     || 500,
-      marginRate:   n('calc_margin')   || 30,
-      qFeeRate:     n('calc_fee')      || 10,
-      exchangeRate: n('calc_rate')     || 9.5,
+      shippingCost:   n('calc_shipping') || 1000,   // 국내배송비
+      packCost:       n('calc_pack')     || 500,    // 포장비
+      packAgentCost:  n('calc_pack_agent') || 1000, // 포장대행비
+      exportDeclCost: n('calc_export_decl') || 0,   // 수출신고비
+      marginRate:     n('calc_margin')   || 30,
+      qFeeRate:       n('calc_fee')      || 13,     // TODO(B): 표준 표기율 미확정
+      exchangeRate:   n('calc_rate')     || 9.5,
     };
 
     console.log('[Settings] Saving:', Object.keys(obj));
@@ -1484,12 +1487,16 @@ chrome.storage.local.get(['fuelSurchargeLatest', 'fuelSurchargeLatestUnit', 'fue
 // ════════════════════════════════════════════════
 document.getElementById('setCalcSaveBtn')?.addEventListener('click', () => {
   const getNum = id => parseFloat(document.getElementById(id)?.value);
+  // ★ 기본값은 common/margin.js 의 QM.DEFAULTS 와 일치시킬 것 (3곳 0.00%p 통일)
   const calc = {
-    exchangeRate:    getNum('setDefaultExchange') || 9.55,
-    shippingCost:    getNum('setDomesticShipping') || 0,
-    packCost:        getNum('setPackCost') || 0,
-    qFeeRate:        getNum('setQFeeRate') || 14,
-    consumptionTaxRate: getNum('setConsumptionTaxRate') || 0,   // ★ 일본 소비세율 (수수료 기준)
+    exchangeRate:    getNum('setDefaultExchange') || 9.5,
+    shippingCost:    getNum('setDomesticShipping') || 1000,   // 국내배송비
+    packCost:        getNum('setPackCost') || 500,            // 포장비
+    packAgentCost:   getNum('setPackAgentCost') || 1000,      // 포장대행비
+    exportDeclCost:  getNum('setExportDeclCost') || 0,        // 수출신고비
+    qFeeRate:        getNum('setQFeeRate') || 13,             // TODO(B): 표준 표기율 미확정
+    // ⚠️ 소비세는 큐텐 표기 수수료율에 이미 포함됨(정산서 실측). 0 이외 값 금지.
+    consumptionTaxRate: 0,
     defaultCarrier:  document.getElementById('setDefaultCarrier')?.value || 'KSE',
     megaponRate:           getNum('setMegaponRate') || 10,          // 메가포 포인트 적립률
     megawariRate:          getNum('setMegawariRate') || 20,         // 메가와리 고객 할인율
