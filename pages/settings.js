@@ -525,7 +525,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // ── 저장 ──
-  document.getElementById('saveBtn').addEventListener('click', () => {
+  document.getElementById('saveBtn').addEventListener('click', async () => {
     const btn = document.getElementById('saveBtn');
     btn.disabled = true;
     btn.textContent = '저장 중...';
@@ -561,18 +561,30 @@ document.addEventListener('DOMContentLoaded', () => {
       if (el) obj[k] = !!el.checked;
     });
 
-    // 마진 설정 객체 (팝업에서 읽음)
-    const n = id => parseFloat(document.getElementById(id)?.value ?? '0') || 0;
-    // ★ 기본값은 common/margin.js 의 QM.DEFAULTS 와 일치시킬 것 (3곳 0.00%p 통일)
-    obj.calcSettings = {
-      shippingCost:   n('calc_shipping') || 1000,   // 국내배송비
-      packCost:       n('calc_pack')     || 500,    // 포장비
-      packAgentCost:  n('calc_pack_agent') || 1000, // 포장대행비
-      exportDeclCost: n('calc_export_decl') || 0,   // 수출신고비
-      marginRate:     n('calc_margin')   || 30,
-      qFeeRate:       n('calc_fee')      || 13,     // TODO(B): 표준 표기율 미확정
-      exchangeRate:   n('calc_rate')     || 9.5,
+    // ⚠️ calcSettings 는 '마진 계산 설정' 섹션(setCalcSaveBtn)이 소유한다.
+    //   settings.html 에 calc_* 입력이 존재하지 않으므로, 예전처럼 여기서 무조건 쓰면
+    //   저장 버튼을 누를 때마다 사용자가 저장한 환율·수수료율이 기본값으로 초기화된다.
+    //   → 존재하는 입력만 골라 기존 값 위에 병합한다.
+    const calcIds = {
+      shippingCost:   'calc_shipping',    packCost:     'calc_pack',
+      packAgentCost:  'calc_pack_agent',  exportDeclCost:'calc_export_decl',
+      marginRate:     'calc_margin',      qFeeRate:     'calc_fee',
+      exchangeRate:   'calc_rate',
     };
+    const calcPartial = {};
+    for (const [key, id] of Object.entries(calcIds)) {
+      const el = document.getElementById(id);
+      const v = el ? parseFloat(el.value) : NaN;
+      if (isFinite(v)) calcPartial[key] = v;
+    }
+    if (Object.keys(calcPartial).length) {
+      const prev = await new Promise(r =>
+        chrome.storage.local.get(['calcSettings'], d => {
+          if (chrome.runtime.lastError) { console.warn('[Settings]', chrome.runtime.lastError.message); return r({}); }
+          r(d.calcSettings || {});
+        }));
+      obj.calcSettings = { ...prev, ...calcPartial };
+    }
 
     console.log('[Settings] Saving:', Object.keys(obj));
 
@@ -1494,7 +1506,9 @@ document.getElementById('setCalcSaveBtn')?.addEventListener('click', () => {
     packCost:        getNum('setPackCost') || 500,            // 포장비
     packAgentCost:   getNum('setPackAgentCost') || 1000,      // 포장대행비
     exportDeclCost:  getNum('setExportDeclCost') || 0,        // 수출신고비
-    qFeeRate:        getNum('setQFeeRate') || 13,             // TODO(B): 표준 표기율 미확정
+    // ★ 확정: 기본 13%. 정산서 실측 중앙값은 12.5%지만 보수적 안전마진 목적으로 13% 유지.
+    //   상품별 수수료율(AC열 / it.qFeeRate)이 있으면 항상 그 값이 우선한다.
+    qFeeRate:        getNum('setQFeeRate') || 13,
     // ⚠️ 소비세는 큐텐 표기 수수료율에 이미 포함됨(정산서 실측). 0 이외 값 금지.
     consumptionTaxRate: 0,
     defaultCarrier:  document.getElementById('setDefaultCarrier')?.value || 'KSE',
@@ -1517,6 +1531,8 @@ chrome.storage.local.get(['calcSettings'], d => {
   setVal('setDefaultExchange', s.exchangeRate);
   setVal('setDomesticShipping', s.shippingCost);
   setVal('setPackCost', s.packCost);
+  setVal('setPackAgentCost', s.packAgentCost);
+  setVal('setExportDeclCost', s.exportDeclCost);
   setVal('setQFeeRate', s.qFeeRate);
   setVal('setConsumptionTaxRate', s.consumptionTaxRate);
   if (s.defaultCarrier) document.getElementById('setDefaultCarrier').value = s.defaultCarrier;

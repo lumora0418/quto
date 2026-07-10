@@ -859,14 +859,23 @@
           <input type="number" id="setPackCost" placeholder="500" style="background:var(--bg4);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:13px">
         </label>
         <label style="display:flex;flex-direction:column;font-size:11px;color:var(--text2);gap:4px">
+          포장대행비 (₩)
+          <input type="number" id="setPackAgentCost" placeholder="1000" style="background:var(--bg4);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:13px">
+        </label>
+        <label style="display:flex;flex-direction:column;font-size:11px;color:var(--text2);gap:4px">
+          수출신고비 (₩)
+          <input type="number" id="setExportDeclCost" placeholder="0" style="background:var(--bg4);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:13px">
+          <small style="color:var(--text3);font-size:9px">건별 부과 시 입력 (예: 165). 총원가에 합산됩니다</small>
+        </label>
+        <label style="display:flex;flex-direction:column;font-size:11px;color:var(--text2);gap:4px">
           Qoo10 수수료 (%)
-          <input type="number" step="0.1" id="setQFeeRate" placeholder="14" style="background:var(--bg4);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:13px">
-          <small style="color:var(--text3);font-size:9px">카테고리10% + 해외2% + 외부광고1% 등 합산 (기본 14%)</small>
+          <input type="number" step="0.1" id="setQFeeRate" placeholder="13" style="background:var(--bg4);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:13px">
+          <small style="color:var(--text3);font-size:9px">기본 13% — 정산서 실측 중앙값은 12.5%이나 보수적 안전마진 목적으로 13% 사용. 상품별 수수료율이 있으면 그 값이 우선</small>
         </label>
         <label style="display:flex;flex-direction:column;font-size:11px;color:var(--text2);gap:4px">
           일본 소비세 (%, 수수료 기준)
-          <input type="number" step="0.1" id="setConsumptionTaxRate" placeholder="0" style="background:var(--bg4);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:13px">
-          <small style="color:var(--text3);font-size:9px">정산서에 消費税(C) 있으면 10, 없으면 0 — 수수료의 N%가 별도 차감</small>
+          <input type="number" step="0.1" id="setConsumptionTaxRate" placeholder="0" value="0" readonly style="background:var(--bg3);color:var(--text3);border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:13px;cursor:not-allowed">
+          <small style="color:var(--text3);font-size:9px">⚠️ 0 고정. 큐텐 표기 수수료율에 소비세가 이미 포함됨(정산서 실측 64건: 수수료 = 결제금 × 표기율). ×1.1 가산 금지</small>
         </label>
         <label style="display:flex;flex-direction:column;font-size:11px;color:var(--text2);gap:4px">
           기본 배송사
