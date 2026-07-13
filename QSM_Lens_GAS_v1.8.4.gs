@@ -375,6 +375,7 @@ function doPost_lens(e){
   if(action==='LENS_AUDIT_MARGIN')     return _resp(lensAuditMargin(ss));
   if(action==='LENS_GET_SHIP_RATE')    return _resp(lensGetShipRate(ss, data.carrier||'', +data.weight||0));
   if(action==='LENS_RECALC_SHIPFEE')   return _resp(lensRecalcAllShipFee(ss, data.startRow, data.endRow));
+  if(action==='LENS_MIGRATE_WEIGHT')   return _resp(lensMigrateWeight(ss, data.fromKg, data.toKg, data.dryRun));
   if(action==='LENS_LOAD_MARGIN_CALC') return _resp(lensLoadMarginCalc(ss));
   // LENS_LOAD_SOURCING 제거 (v1.8.4) — 소싱 시트 기능 폐지, Items 시트에 직접 입력
   if(action==='LENS_KEYWORD_SAVE')     return _resp(lensKeywordSave(ss, data.rows||[], data.productName||''));
@@ -1430,6 +1431,56 @@ function _matchShipRate(table, carrier, weightKg) {
   return { ok: false, reason: 'OVER_MAX', carrier: want,
            maxKg: list[list.length - 1].kgLimit,
            error: `${want} 요율표 상한(${list[list.length - 1].kgLimit}kg) 초과 — ${w}kg` };
+}
+
+// ── LENS_MIGRATE_WEIGHT: 옛 기본무게가 박힌 행만 새 기본값으로 갱신 ──────
+//   왜 필요한가: QM.DEFAULTS.weightKg는 "무게가 **없을 때**"의 기본값이라,
+//   시트에 이미 0.5가 기록된 행은 기본값을 바꿔도 영원히 안 바뀐다.
+//   기존 행을 옮기려면 이렇게 명시적으로 갱신해야 한다.
+//
+//   ★ fromKg와 **정확히 일치하는** 행만 건드린다. 0.8 · 1.5 · 2.5 같이 사람이
+//     손으로 넣은 값은 절대 덮지 않는다. (시트엔 "입력값인지 기본값인지"를
+//     구분할 정보가 없어서, 특정 값만 고르는 게 유일한 안전장치다.)
+//   ★ dryRun:true 면 세기만 하고 쓰지 않는다. 먼저 미리보기부터 할 것.
+//   ★ 무게(H)만 바꾼다. 배대지(I)는 이후 LENS_RECALC_SHIPFEE로 갱신해야 반영된다.
+function lensMigrateWeight(ss, fromKg, toKg, dryRun) {
+  const sheet = ss.getSheetByName('QSM_Lens_Items');
+  if (!sheet) return { ok: false, error: 'QSM_Lens_Items 시트 없음' };
+
+  const from = parseFloat(fromKg), to = parseFloat(toKg);
+  if (!(from > 0) || !(to > 0)) return { ok: false, error: 'fromKg / toKg 가 유효하지 않음' };
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return { ok: true, matched: 0, updated: 0, dryRun: !!dryRun, others: {} };
+
+  const vals = sheet.getRange(2, 8, lastRow - 1, 1).getValues();   // H 무게
+  const out = [];
+  const others = {};        // 건드리지 않은 무게값 분포 (보존 확인용)
+  let matched = 0;
+
+  const EPS = 1e-9;
+  for (let i = 0; i < vals.length; i++) {
+    const w = +vals[i][0] || 0;
+    if (Math.abs(w - from) < EPS) {
+      matched++;
+      out.push([dryRun ? w : to]);
+    } else {
+      if (w > 0) others[w] = (others[w] || 0) + 1;
+      out.push([vals[i][0]]);   // 원본 그대로 (빈칸 포함)
+    }
+  }
+
+  if (!dryRun && matched > 0) sheet.getRange(2, 8, out.length, 1).setValues(out);
+
+  return {
+    ok: true, dryRun: !!dryRun,
+    fromKg: from, toKg: to,
+    matched,                       // 대상 행수
+    updated: dryRun ? 0 : matched, // 실제 갱신 행수
+    others,                        // 보존된 다른 무게값들
+    note: dryRun ? '미리보기 — 시트를 바꾸지 않았습니다'
+                 : '무게(H)만 갱신됨. 배대지(I) 반영은 배대지 재계산을 실행하세요.',
+  };
 }
 
 // 단건 조회 (LENS_GET_SHIP_RATE). 배치 재계산은 _loadShipRateTable을 직접 재사용할 것.

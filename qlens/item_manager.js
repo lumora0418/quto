@@ -1606,6 +1606,61 @@ async function openSpreadsheet() {
   toast('연결된 스프레드시트를 찾지 못했습니다. 설정에서 webhook 연결 후 [🔧 시트 자동 세팅]을 한 번 실행하세요.', 'err');
 }
 
+/* ★ 무게 일괄 갱신 — 옛 기본무게(0.5kg)가 박힌 행만 새 기본값(1kg)으로.
+     QM.DEFAULTS.weightKg는 "무게가 없을 때"의 기본값이라, 시트에 0.5가 이미
+     기록된 행은 기본값을 바꿔도 영원히 안 바뀐다. 그래서 이 갱신이 따로 필요하다.
+     ★ 0.5와 정확히 일치하는 행만 건드린다 — 0.8·1.5·2.5처럼 손으로 넣은 값은 보존.
+     ★ 반드시 드라이런으로 대상을 먼저 보여주고, 사용자가 확인해야 실제로 쓴다. */
+const LEGACY_DEFAULT_KG = 0.5;
+
+async function migrateLegacyWeight() {
+  if (!_webhookUrl) { toast('시트가 연결되지 않았습니다', 'err'); return; }
+  const toKg = QM.DEFAULTS.weightKg;
+
+  showOv('무게 대상 확인 중...', '드라이런 (시트 변경 없음)', 30);
+  let pre;
+  try {
+    pre = await postToWebhook('LENS_MIGRATE_WEIGHT',
+      { fromKg: LEGACY_DEFAULT_KG, toKg, dryRun: true }, 60000);
+    hideOv();
+    if (!pre || !pre.ok) throw new Error((pre && pre.error) || '조회 실패');
+  } catch (e) {
+    hideOv(); toast('❌ 무게 조회 실패: ' + e.message, 'err'); return;
+  }
+
+  if (!pre.matched) {
+    toast(`갱신할 행이 없습니다 (무게 ${LEGACY_DEFAULT_KG}kg인 행 0건)`, 'ok');
+    return;
+  }
+
+  const keep = Object.entries(pre.others || {})
+    .map(([w, n]) => `${w}kg ${n}행`).join(' · ') || '없음';
+
+  if (!confirm(
+    `무게 ${LEGACY_DEFAULT_KG}kg → ${toKg}kg 일괄 갱신\n\n` +
+    `▸ 갱신 대상: ${pre.matched}행 (무게가 정확히 ${LEGACY_DEFAULT_KG}kg인 행)\n` +
+    `▸ 보존됨: ${keep}\n\n` +
+    `⚠️ ${LEGACY_DEFAULT_KG}kg이 "옛 기본값"이 아니라 실제로 입력한 무게라면 원가가 과대계상됩니다.\n` +
+    `배대지 청구서의 실제 과금무게와 맞는지 확인하셨나요?\n\n` +
+    `계속하면 무게(H열)만 바뀝니다. 배대지비용은 이후 [🧮 배대지 재계산]을 눌러야 반영됩니다.\n\n계속할까요?`
+  )) { toast('취소됨 — 시트를 바꾸지 않았습니다', 'ok'); return; }
+
+  showOv('무게 갱신 중...', `${pre.matched}행`, 60);
+  try {
+    const res = await postToWebhook('LENS_MIGRATE_WEIGHT',
+      { fromKg: LEGACY_DEFAULT_KG, toKg, dryRun: false }, 60000);
+    hideOv();
+    if (!res || !res.ok) throw new Error((res && res.error) || '갱신 실패');
+    toast(`✅ 무게 갱신 완료: ${res.updated}행 (${LEGACY_DEFAULT_KG} → ${toKg}kg)`, 'ok');
+    log(`무게 일괄 갱신: ${res.updated}행 ${LEGACY_DEFAULT_KG}→${toKg}kg / 보존 ${keep}`, 'ok');
+    log('  └ 배대지비용은 아직 옛 무게 기준입니다 — [🧮 배대지 재계산]을 실행하세요.', 'warn');
+    await loadFromSheet(); applyFilter();
+  } catch (e) {
+    hideOv(); toast('❌ 무게 갱신 실패: ' + e.message, 'err');
+    log('무게 갱신 실패: ' + e.message, 'err');
+  }
+}
+
 /* ★ v1.9.31: 배대지 일괄 재계산 — 시트 I열을 무게×ShipRates 요율로 통일
    큐토 등록 시 박힌 복합비용을 무게 기준으로 덮어써 큐렌즈·시트 마진율을 일치시킴 */
 //  ★ 배치 분할 호출. 시트 행번호 기준으로 RECALC_BATCH행씩 끊어 순차 호출한다.
@@ -5046,6 +5101,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btnOpenSheet')?.addEventListener('click', openSpreadsheet);
   document.getElementById('btnShipGroups')?.addEventListener('click', showDeliveryGroups);
   document.getElementById('btnRecalcShip')?.addEventListener('click', recalcAllShipFee);
+  document.getElementById('btnMigrateWeight')?.addEventListener('click', migrateLegacyWeight);
   // ★ v1.9.29: 정산 CSV로 상품별 수수료율 자동 매핑
   document.getElementById('btnSyncFeeRate')?.addEventListener('click', () => document.getElementById('feeRateFileInput')?.click());
   document.getElementById('feeRateFileInput')?.addEventListener('change', e => {
