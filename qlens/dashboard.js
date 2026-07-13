@@ -85,7 +85,6 @@ async function loadSourcingMap(force = false) {
       const items = (res && res.ok && Array.isArray(res.items)) ? res.items
                   : (res && Array.isArray(res.result)) ? res.result : [];
 
-      const infoList = [];   // 소싱시트 병합용 (info + 매칭키)
       for (const it of items) {
         const info = {
           sourcePrice: +it.sourcePrice || 0,
@@ -113,54 +112,18 @@ async function loadSourcingMap(force = false) {
         }
         if (jaName) { map.infoByName[jaName] = info; if (it.sourceUrl) map.byName[jaName] = it.sourceUrl; }
         if (koName) { map.infoByName[koName] = info; if (it.sourceUrl) map.byName[koName] = it.sourceUrl; }
-        infoList.push({ info, code: String(it.code || '').trim(), koName: it.sellerCode || it.seller || '' });
       }
       console.log('[QLens] 소싱맵 로드:', Object.keys(map.byCode).length, '코드(URL),',
                   Object.keys(map.infoByCode).length, '코드(정보)');
 
-      // ── QSM_Lens_Sourcing 시트 병합 — 소싱가/배송비는 여기에 입력돼 있음 ──
-      //    Items 시트엔 소싱가가 비어 있어, Sourcing 시트를 URL→한국어명→코드로 매칭해 채운다
-      try {
-        const sr = await sendBg({ type: 'LENS_WEBHOOK_PROXY', url, body: { action: 'LENS_LOAD_SOURCING' } });
-        const srcRows = (sr && Array.isArray(sr.items)) ? sr.items : [];
-        if (srcRows.length) {
-          const byUrl = {}, byKo = {}, byCodeS = {};
-          srcRows.forEach(s => {
-            if (s.sourceUrl) { const u = _normUrl(s.sourceUrl); if (u) byUrl[u] = s; }
-            [s.sourceUrl2, s.sourceUrl3].forEach(u2 => { const u = _normUrl(u2); if (u) byUrl[u] = s; });
-            const kn = _normName(s.name); if (kn) byKo[kn] = s;
-            if (s.code) byCodeS[String(s.code).trim()] = s;
-          });
-          let merged = 0;
-          for (const { info, code, koName } of infoList) {
-            if (info.sourcePrice > 0) continue;     // 이미 값 있으면 유지
-            let s = null;
-            const u = _normUrl(info.sourceUrl);
-            if (u && byUrl[u]) s = byUrl[u];
-            if (!s) { const kn = _normName(koName); if (kn && byKo[kn]) s = byKo[kn]; }
-            if (!s && code && byCodeS[code]) s = byCodeS[code];
-            if (!s) continue;
-            if (s.sourcePrice > 0) info.sourcePrice = s.sourcePrice;
-            if (s.shipFee > 0)    info.shipFee = s.shipFee >= 1000 ? Math.round(s.shipFee / 9.5) : s.shipFee;
-            if (s.weight > 0)     info.weight = s.weight;
-            if (s.marginRate > 0) info.marginRate = s.marginRate;
-            if (s.sourceUrl && !info.sourceUrl) info.sourceUrl = s.sourceUrl;
-            merged++;
-          }
-          // 소싱시트 행을 한국어명/코드로 직접 색인(상품이 Items에 없을 때 폴백)
-          srcRows.forEach(s => {
-            if (!(s.sourcePrice > 0)) return;
-            const sInfo = { sourcePrice: s.sourcePrice, weight: +s.weight || 0,
-              shipFee: s.shipFee >= 1000 ? Math.round(s.shipFee/9.5) : (+s.shipFee||0),
-              marginRate: +s.marginRate || 0, name: s.name || '', sellerCode: s.name || '',
-              brand: '', sourceUrl: s.sourceUrl || '' };
-            const kn = _normName(s.name);
-            if (kn && !map.infoByName[kn]) map.infoByName[kn] = sInfo;
-            if (s.code) { const c = String(s.code).trim(); if (!map.infoByCode[c]) map.infoByCode[c] = sInfo; }
-          });
-          console.log('[QLens] 소싱시트 병합:', merged, '/', infoList.length, '개 상품에 소싱가 적용 (소싱행', srcRows.length, ')');
-        }
-      } catch (e) { console.warn('[QLens] 소싱시트 병합 실패:', e.message); }
+      // ── QSM_Lens_Sourcing 시트 병합: 제거됨 ──
+      //    소싱 시트 기능은 GAS v1.8.4에서 폐지됐다(LENS_LOAD_SOURCING 액션 삭제).
+      //    소싱가·무게·배대지는 이제 Items 시트에 직접 입력하고, 위 루프가 그대로 읽는다.
+      //    남아 있던 병합 블록은 없는 액션을 호출해 항상 빈 결과를 받는 죽은 코드였고,
+      //    그 안에 폐기된 통화 추측 휴리스틱이 살아 있었다:
+      //        shipFee >= 1000 ? shipFee / 9.5 : shipFee   ← "1000 넘으면 원화"
+      //    공식 요율표엔 1,090¥ · 4,820¥ 같은 정상 엔화 요금이 많아 멀쩡한 엔화가 뭉개진다.
+      //    ★ 단위가 확정된 자리에서는 크기로 통화를 추측하지 않는다 (05c8537과 동일 원칙).
     } catch (e) {
       console.warn('[QLens] 소싱맵 로드 실패:', e.message);
     }
