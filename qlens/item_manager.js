@@ -258,6 +258,43 @@ function getRates() {
   };
 }
 
+/* ★ 요율 입력칸 → chrome.storage(calcSettings) 저장 (디바운스)
+   예전엔 요율 입력칸에 'input' 리스너가 renderTable()만 걸려 있고 **저장 코드가 없었다.**
+   그래서 큐렌즈에서 환율 9.7을 쳐도 그 세션에서만 계산에 쓰이고 어디에도 안 남았고,
+   재시작하면 calcSettings에 남아 있던 옛 값(큐토가 찍은 스팟 9.72)으로 되돌아갔다.
+   환율뿐 아니라 마진율·수수료율 등 8개 입력칸이 전부 같은 상태였다.
+
+   ★ calcSettings는 큐토(popup)와 **공유하는 키**다. 통째로 덮어쓰면 큐토가 저장한
+     국내배송비·포장비 등이 날아간다 → 반드시 기존 값에 merge. */
+let _saveRatesTimer = null;
+function saveRatesToStorage() {
+  clearTimeout(_saveRatesTimer);
+  _saveRatesTimer = setTimeout(async () => {
+    const r = getRates();
+    const cur = (await storageGet(['calcSettings'])).calcSettings || {};
+    const next = Object.assign({}, cur, {
+      exchangeRate:       r.exchangeRate,
+      shipFeeJpy:         r.shipFeeJpy,
+      marginRate:         r.marginRate,
+      qFeeRate:           r.qFeeRate,
+      megaponRate:        r.megaponRate,
+      megawariRate:       r.megawariRate,
+      megawariEventFee:   r.megawariEventFee,
+      megawariSellerRate: r.megawariSellerRate,
+    });
+    await storageSet({ calcSettings: next });
+    _calcCosts = next;                       // costInputs()가 읽는 캐시도 갱신
+
+    // ★ 매출환율이 정본과 어긋나면 시트(Config!B2)와 갈라져 마진이 안 맞는다.
+    const canon = QM.DEFAULTS.exchangeRate;
+    if (Math.abs(r.exchangeRate - canon) > 1e-9) {
+      log(`⚠️ 환율 ${r.exchangeRate} 저장됨 — 정본은 ${canon}입니다. 시트(Config!B2)도 같은 값으로 맞추지 않으면 큐렌즈 마진과 시트 마진이 갈라집니다.`, 'err');
+    } else {
+      log(`요율 저장됨 (환율 ${r.exchangeRate} · 마진 ${r.marginRate}% · 수수료 ${r.qFeeRate}%)`, 'ok');
+    }
+  }, 600);
+}
+
 // ★ 배대지비용 ₩ → ¥ 환산. 시트 I열·CSV "국제배송비_원"은 **항상 원화로 확정**이다.
 //   예전엔 "값이 1000 이상이면 원화" 라고 **크기로 통화를 추측**했는데, 공식 요율표엔
 //   KSE 2.5kg=1,090¥ · 20kg=4,820¥ 처럼 1000 넘는 정상 엔화 요금이 많아서 멀쩡한 엔화가
@@ -5494,9 +5531,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (page < tp) { page++; renderTable(); }
   });
 
-  // 요율 변경 즉시 갱신
+  // 요율 변경 → 즉시 재계산 + **저장** (예전엔 renderTable만 하고 저장을 안 했다)
   ['rExchangeRate','rShipFee','rMarginRate','rQFeeRate','rMegaponRate','rMegawariRate','rMegawariEventFee','rMegawariSellerRate'].forEach(id =>
-    document.getElementById(id)?.addEventListener('input', () => { if (allProducts.length) renderTable(); }));
+    document.getElementById(id)?.addEventListener('input', () => {
+      if (allProducts.length) renderTable();
+      saveRatesToStorage();
+    }));
 
   // 모달 닫기 (배경 클릭)
   document.getElementById('appsScriptModal').addEventListener('click', e => {
