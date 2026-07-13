@@ -750,10 +750,10 @@ function lensInitSheets(ss){
     if(!cfg) cfg=ss.insertSheet('QSM_Lens_Config'); else cfg.clear();
     cfg.getRange('A1:B10').setValues([
       ['⚙️ QLens 설정 v1.5b', ''],
-      ['환율 (1¥ = ?₩)',          9.5],  // B2 = **매출** 환율 (판매가·수수료 ¥→₩)
-                                          //  ★ QM.DEFAULTS.exchangeRate 와 동일해야 함.
-                                          //  배대지(원가) 환율은 별개 — ShipRates!F1(9.7).
-                                          //  올리면 원화 매출이 커져 마진이 부풀므로 보수적으로 낮게.
+      ['환율 (1¥ = ?₩)',          9.7],  // B2 = **매출** 환율 (판매가·수수료 ¥→₩)
+                                          //  ★ 환율 정본 9.7. ShipRates!F1(원가환율)과 **같은 값**.
+                                          //  둘은 목적이 다른 셀이지만 현재 값은 동일하게 맞춘다.
+                                          //  ⚠️ B2는 배대지 산출에 관여하지 않는다 — 배대지는 F1이 결정.
       ['큐텐 수수료 (%)',          13],   // B3 ★ 확정 13% (실측 중앙값 12.5%, 보수적 안전마진). AC열 상품별 율 우선
       ['메가포 포인트율 (%)',      10],   // B4
       ['메가와리 할인율 (%)',      20],   // B5
@@ -1024,7 +1024,10 @@ function _createShipRatesSheet(ss) {
 
   // 안내 박스
   sheet.getRange('A2:H2').merge().setValue(
-    '⚠️ 매달 1일: B1(항공 유류할증/kg, ₩) · D1(선편 유류할증/kg, ₩) · F1(환율) 만 수정하면 G열(최종₩) 전체 자동 재계산됩니다. 배대지 회사 공지를 원화 그대로 입력하세요.'
+    '⚠️ 매달 1일 — B1(항공 유류할증 ₩/kg)을 배대지 회사 공지값으로 갱신하세요. 원화 그대로 입력. ' +
+    'B1·F1만 고치면 G열(최종₩)이 전체 자동 재계산됩니다. ' +
+    '※ D1(선편)은 레거시 — 선편은 항공유를 쓰지 않아 유류할증이 붙지 않습니다(실제 청구서에도 없음). 코드가 0으로 강제하니 값은 무시됩니다. ' +
+    '※ F1 = 원가환율(정본 9.7). Config!B2(매출환율)와 같은 값으로 유지하세요.'
   ).setBackground('#d1ecf1').setFontColor('#0c5460').setFontSize(10)
    .setFontStyle('italic').setHorizontalAlignment('left').setWrap(true);
   sheet.setRowHeight(2, 28);
