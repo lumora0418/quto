@@ -5172,8 +5172,28 @@ document.addEventListener('DOMContentLoaded', async () => {
   // ★ 환율 — 저장값이 없으면 정본 QM.DEFAULTS.exchangeRate(9.7).
   //   HTML에 value="9.5"가 박혀 있던 탓에 시트는 9.7로 계산하는데 화면만 9.5로 남아
   //   마진율이 실제보다 비관적으로 표시됐다. HTML의 숫자를 없애고 정본을 여기서 주입한다.
-  document.getElementById('rExchangeRate').value =
-    cfg.calcSettings?.exchangeRate || QM.DEFAULTS.exchangeRate;
+  //
+  // ★ 스팟 환율 오염 정리 — 큐토가 실시간 시세를 계산용 입력칸에 찍던 시절, 그 값이
+  //   calcSettings에 저장돼 여기까지 전파됐다(시트 9.7 ↔ 화면 9.72 → 마진 갈라짐).
+  //   저장된 환율이 **캐시된 스팟 시세와 같으면** 사용자가 넣은 값이 아니라 자동 스탬프의
+  //   흔적이다 → 정본으로 되돌린다. 손으로 넣은 값은 스팟과 일치할 리 없으므로 보존된다.
+  {
+    const spotData = await storageGet(['q10_exchange_rate']);
+    const spot   = +spotData.q10_exchange_rate || 0;
+    const stored = +cfg.calcSettings?.exchangeRate || 0;
+    const canon  = QM.DEFAULTS.exchangeRate;
+    let useRate  = stored || canon;
+
+    if (stored > 0 && Math.abs(stored - canon) > 1e-9 && spot > 0
+        && stored.toFixed(2) === spot.toFixed(2)) {
+      useRate = canon;
+      const next = Object.assign({}, cfg.calcSettings, { exchangeRate: canon });
+      await storageSet({ calcSettings: next });
+      _calcCosts = next;
+      log(`스팟 환율 오염 감지 — 저장값 ${stored}가 시세와 동일. 정본 ${canon}으로 복구함.`, 'ok');
+    }
+    document.getElementById('rExchangeRate').value = useRate;
+  }
   // rShipFee = 국제배송비 기본값(¥).
   //  ★ 예전엔 shipFeeJpy가 없으면 calcSettings.shippingCost를 ÷9.5 해서 넣었는데,
   //    shippingCost는 **국내배송비**(settings.js: setDomesticShipping, 기본 1,000₩)다.

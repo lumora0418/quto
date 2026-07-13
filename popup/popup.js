@@ -599,6 +599,12 @@ function initCalc() {
       if (_ex) _ex.value = (s.exchangeRate !== undefined && s.exchangeRate !== '')
         ? s.exchangeRate : QM.DEFAULTS.exchangeRate;
     }
+    // ★ 스팟 환율 오염 정리 (1회성)
+    //   fetchExchangeRate()가 실시간 시세를 #exchangeRate에 찍던 시절, 그 값이 그대로
+    //   calcSettings에 저장돼 큐렌즈까지 전파됐다(시트 9.7 ↔ 화면 9.72 → 마진 갈라짐).
+    //   저장된 환율이 **캐시된 스팟 시세와 같으면** 사용자가 넣은 값이 아니라 자동 스탬프의
+    //   흔적이다 → 정본으로 되돌린다. 손으로 넣은 값은 스팟과 일치할 리 없으므로 보존된다.
+    _cleanupSpotRatePollution(s);
     if (s.qFeeRate     !== undefined) document.getElementById('qFeeRate').value     = s.qFeeRate;
     if (s.consumptionTaxRate !== undefined) { const _ct = document.getElementById('consumptionTaxRate'); if (_ct) _ct.value = s.consumptionTaxRate; }
     if (s.payFeeRate   !== undefined) document.getElementById('payFeeRate').value   = s.payFeeRate;
@@ -662,6 +668,33 @@ function initCalc() {
 let _lastCalcInputs = null;  // 계산식 박스 재렌더용
 
 // 환율 자동 조회
+/* ★ 스팟 환율 오염 정리 — calcSettings.exchangeRate가 자동 스탬프의 흔적이면 정본으로 복구.
+   판별 근거: 저장된 환율이 캐시된 스팟 시세(q10_exchange_rate)와 소수 2자리까지 같으면
+   그건 fetchExchangeRate()가 찍은 값이지 사용자가 넣은 값이 아니다.
+   손으로 넣은 값(예: 9.5)은 스팟과 우연히 일치할 리 없으므로 건드리지 않는다. */
+async function _cleanupSpotRatePollution(s) {
+  const stored = +(s && s.exchangeRate);
+  if (!(stored > 0)) return;
+  if (Math.abs(stored - QM.DEFAULTS.exchangeRate) < 1e-9) return;   // 이미 정본
+
+  const d = await chrome.storage.local.get(['q10_exchange_rate']);
+  const spot = +d.q10_exchange_rate;
+  if (!(spot > 0)) return;
+  if (stored.toFixed(2) !== spot.toFixed(2)) return;   // 사용자가 손으로 넣은 값 → 보존
+
+  const canon = QM.DEFAULTS.exchangeRate;
+  console.warn(`[Q10-FX] 스팟 환율 오염 감지 — calcSettings.exchangeRate ${stored} = 시세 ${spot.toFixed(2)}. 정본 ${canon}으로 복구합니다.`);
+
+  const next = Object.assign({}, s, { exchangeRate: canon });
+  chrome.storage.local.set({ calcSettings: next }, () => {
+    if (chrome.runtime.lastError) return console.warn('[Q10-FX] 복구 실패:', chrome.runtime.lastError.message);
+    const _ex = document.getElementById('exchangeRate');
+    if (_ex) _ex.value = canon;
+    if (typeof calcPrices === 'function') calcPrices();
+    toast(`환율을 정본 ${canon}으로 복구했습니다 (시세 ${spot.toFixed(2)}가 계산값에 섞여 있었습니다)`, 'ok');
+  });
+}
+
 async function fetchExchangeRate() {
   const refreshIcon = document.getElementById('mcRateRefresh');
   if (refreshIcon) refreshIcon.style.transform = 'rotate(360deg)';
@@ -674,23 +707,28 @@ async function fetchExchangeRate() {
     });
     if (res.ok && res.krwPerJpy) {
       const krwPer100 = Math.round(res.krwPerJpy * 100);
-      // 환율을 hidden input에 저장 (popup 다른 부분 호환)
-      const eRateInput = document.getElementById('exchangeRate');
-      if (eRateInput) eRateInput.value = res.krwPerJpy.toFixed(2);
-      // 보라색 배너 갱신
+      // ★ 시세는 **참고 표시 전용**. 계산용 입력칸(#exchangeRate)에 쓰지 않는다.
+      //   예전엔 여기서 스팟 환율을 그대로 찍었고, 그 값이 calcSettings에 저장돼
+      //   큐렌즈까지 전파됐다(시트 9.7 ↔ 화면 9.72). 마진이 갈라지는 6번째 환율 소스였다.
+      //
+      //   왜 스팟을 쓰면 안 되나:
+      //     · 정본 9.7 = **실현 환율** — 엔화 매출이 원화 통장에 꽂힐 때의 환율
+      //       (환전 스프레드·송금 수수료가 이미 빠진 값). 실측 무편향 기준 9.66.
+      //     · 스팟 = 은행 고시 중간값 — 셀러가 실제로 받는 금액이 아니다(스프레드 차감 前).
+      //       이걸 쓰면 매출이 과대 계상 → 마진 낙관 → 가격을 너무 낮게 책정한다.
+      //     · 매일 바뀌므로 마진율이 날마다 흔들려 가격 재책정 기준이 못 된다.
       const valEl = document.getElementById('mcRateValue');
       const subEl = document.getElementById('mcRateSub');
       if (valEl) valEl.textContent = `100엔 = ${krwPer100.toLocaleString()}원`;
-      if (subEl) subEl.textContent = `${res.date || '오늘'} 09:00 기준 (${res.source || '실시간'})`;
-      // 캐시
+      if (subEl) subEl.textContent =
+        `${res.date || '오늘'} 시세 (참고) · 마진 계산은 정본 ${QM.DEFAULTS.exchangeRate} 고정`;
+      // 캐시 (표시용)
       chrome.storage.local.set({
         q10_exchange_rate: res.krwPerJpy,
         q10_exchange_date: res.date,
         q10_exchange_time: Date.now()
       });
-      const cards = document.getElementById('marginCards4');
-      if (cards && cards.style.display !== 'none') calcPrices();
-      toast(`✅ 환율 갱신: 100¥ = ${krwPer100.toLocaleString()}원`, 'ok');
+      toast(`✅ 시세 갱신: 100¥ = ${krwPer100.toLocaleString()}원 (참고용 · 계산은 ${QM.DEFAULTS.exchangeRate})`, 'ok');
     } else {
       toast(`❌ 환율 조회 실패: ${res.error || '알 수 없음'}`, 'err');
     }
@@ -710,9 +748,9 @@ async function loadExchangeRateUi() {
   if (d.q10_exchange_rate && d.q10_exchange_time && (Date.now() - d.q10_exchange_time < 24 * 60 * 60 * 1000)) {
     const krwPer100 = Math.round(d.q10_exchange_rate * 100);
     if (valEl) valEl.textContent = `100엔 = ${krwPer100.toLocaleString()}원`;
-    if (subEl) subEl.textContent = `${d.q10_exchange_date || '오늘'} 09:00 기준`;
-    const eRateInput = document.getElementById('exchangeRate');
-    if (eRateInput) eRateInput.value = d.q10_exchange_rate.toFixed(2);
+    // ★ 표시 전용. #exchangeRate(계산용)에 쓰지 않는다 — fetchExchangeRate 주석 참조.
+    if (subEl) subEl.textContent =
+      `${d.q10_exchange_date || '오늘'} 시세 (참고) · 마진 계산은 정본 ${QM.DEFAULTS.exchangeRate} 고정`;
   } else {
     // 자동으로 첫 조회
     fetchExchangeRate();
