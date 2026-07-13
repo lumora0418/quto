@@ -980,18 +980,18 @@ function _createGuideSheet(ss){
 // 구조:
 //  [1행] ── 유류할증료 Config ────────────────────────────────────
 //    A1: "🛢 유류할증료(항공, ¥/kg)" | B1: 216 (매달 1일 업데이트)
-//    C1: "🛢 유류할증료(선편, ¥/kg)" | D1: 100
 //    E1: "💱 원가환율(₩/¥)"           | F1: 9.7  (= QM.DEFAULTS.costRate)
 //    G1: "📅 마지막 업데이트"         | H1: 날짜
 //  [2행] ── 컬럼 헤더 ────────────────────────────────────────────
 //    A: 배송사 | B: KG상한 | C: 기본요금(¥) | D: 유류할증(¥) | E: 합계(¥) | F: 환율 | G: 최종(₩) | H: 메모
 //  [3행~] ── 실제 요율 데이터 ────────────────────────────────────
-//    D열(유류할증): =B열(무게) × $B$1 (항공) 또는 × $D$1 (선편)
+//    D열(유류할증): =IF(선편, 0, ROUND(B열(KG상한) × $B$1, 0))   ← 선편은 0 (D1 없음)
 //    E열(합계¥): =C+D
 //    G열(최종₩): =E × F
 //
 // 사용:
-//  매달 1일 → B1(항공 유류할증료/kg) + D1(선편) 값만 변경 → 전체 자동 재계산
+//  매달 1일 → B1(항공 유류할증 ₩/kg)만 변경 → 전체 자동 재계산
+//           → 이어서 확장에서 [🔄 유류할증 갱신] (확장 캐시 refresh)
 // ═══════════════════════════════════════════════════════════════════
 function _createShipRatesSheet(ss) {
   let sheet = ss.getSheetByName('QSM_Lens_ShipRates');
@@ -1004,9 +1004,10 @@ function _createShipRatesSheet(ss) {
   sheet.getRange('A1').setValue('🛢 유류할증료 항공(₩/kg)');
   sheet.getRange('B1').setValue(2060).setFontWeight('bold').setFontSize(13)
     .setBackground('#fff3cd').setFontColor('#856404').setNumberFormat('"₩"#,##0');
-  sheet.getRange('C1').setValue('🛢 유류할증료 선편(₩/kg)');
-  sheet.getRange('D1').setValue(1000).setFontWeight('bold').setFontSize(13)
-    .setBackground('#fff3cd').setFontColor('#856404').setNumberFormat('"₩"#,##0');
+  // ★ C1/D1(선편 유류할증 단가)은 만들지 않는다.
+  //   선편은 항공유를 쓰지 않아 유류할증 대상이 아니고(청구서 35건에 항목 자체가 없음),
+  //   코드도 D열 수식도 0을 강제한다. 읽는 데가 없는 값을 B1 옆에 똑같이 생긴 모양으로
+  //   두면 살아 있는 설정으로 오해된다 — 값을 고치고 왜 안 바뀌냐고 헤매는 자리다.
   // ★ F1 = **원가** 환율 (배대지 요율 ¥→₩). QM.DEFAULTS.costRate 와 동일해야 함.
   //   매출 환율(Config!B2)과 **다른 값**이다 — 올리면 원가가 커져 보수적이 된다.
   sheet.getRange('E1').setValue('💱 원가환율(₩/¥)');
@@ -1019,7 +1020,6 @@ function _createShipRatesSheet(ss) {
   // Config 행 서식
   sheet.getRange('A1:H1').setFontSize(11).setVerticalAlignment('middle');
   sheet.getRange('A1').setBackground('#343a40').setFontColor('#fff');
-  sheet.getRange('C1').setBackground('#343a40').setFontColor('#fff');
   sheet.getRange('E1').setBackground('#343a40').setFontColor('#fff');
   sheet.getRange('G1').setBackground('#343a40').setFontColor('#fff');
   sheet.setRowHeight(1, 44);
@@ -1028,7 +1028,7 @@ function _createShipRatesSheet(ss) {
   sheet.getRange('A2:H2').merge().setValue(
     '⚠️ 매달 1일 — B1(항공 유류할증 ₩/kg)을 배대지 회사 공지값으로 갱신하세요. 원화 그대로 입력. ' +
     'B1·F1만 고치면 G열(최종₩)이 전체 자동 재계산됩니다. ' +
-    '※ D1(선편)은 레거시 — 선편은 항공유를 쓰지 않아 유류할증이 붙지 않습니다(실제 청구서에도 없음). 코드가 0으로 강제하니 값은 무시됩니다. ' +
+    '※ 선편(KSE 선편/KSE LIGHT 선편)은 유류할증 0입니다 — 항공유를 쓰지 않고 실제 청구서에도 항목이 없습니다. 선편 단가 칸은 없앴습니다. ' +
     '※ F1 = 원가환율(정본 9.7). Config!B2(매출환율)와 같은 값으로 유지하세요.'
   ).setBackground('#d1ecf1').setFontColor('#0c5460').setFontSize(10)
    .setFontStyle('italic').setHorizontalAlignment('left').setWrap(true);
@@ -1048,9 +1048,11 @@ function _createShipRatesSheet(ss) {
   // ── 4행~: 실제 요율 데이터 ─────────────────────────────────────
   // 요금(C)은 ¥, 유류할증(D)은 ₩ — 단위가 달라 그냥 더하면 안 된다.
   // 실제 수식은 아래 루프 참조 (여기 요약을 코드와 어긋나게 두지 말 것):
-  //   D 유류할증₩   = ROUND(KG상한 × IF(선편, $D$1, $B$1), 0)
+  //   D 유류할증₩   = IF(선편, 0, ROUND(KG상한 × $B$1, 0))   ← 선편은 0 (항공유 안 씀)
   //   E 기본요금₩   = ROUND(기본요금¥ × $F$1, 0)      ← 여기서 ¥→₩ 환산
   //   G 최종₩       = E + D                           ← 둘 다 ₩이 된 뒤 합산
+  // ★ 선편 단가 셀($D$1)은 없앴다 — 읽는 코드가 없는데 B1과 똑같이 생겨서
+  //   살아 있는 설정으로 오해되던 자리다.
 
   const rawData = [
     // [배송사, KG상한, 기본요금JPY, 메모]
@@ -1237,7 +1239,8 @@ function _createShipRatesSheet(ss) {
   //   그래도 수식은 코드와 **같은 결과**를 내야 한다 — 안 그러면 시트를 보는 사람과
   //   계산 결과가 어긋나서 "왜 다르지?"로 헤매게 된다.
   //   선편은 유류할증 0 (항공유를 쓰지 않음. 실제 청구서에도 항목 없음).
-  //   $D$1(선편 단가)은 레거시라 값은 남기되 수식에서 참조하지 않는다.
+  //   선편 단가 셀($D$1)은 없앴다 — 어떤 코드도 수식도 읽지 않는데 B1과 똑같이 생겨서
+  //   살아 있는 설정으로 오해되던 자리다. 선편 0은 아래 수식이 직접 강제한다.
   for (let i = 0; i < rowCount; i++) {
     const r = dataStart + i;
     sheet.getRange(r, 4).setFormula(`=IF(REGEXMATCH(A${r},"선편"),0,ROUND(B${r}*$B$1,0))`);  // D: 유류할증₩ (선편 0)
@@ -1388,9 +1391,9 @@ function _normCarrier(raw) {
 //   유류할증 = 선편이면 **0**, 항공이면 ROUND(KG상한 × 항공단가₩/kg)
 //
 //   왜 G열을 안 읽는가:
-//     - G열 수식은 선편에도 유류할증(D1)을 붙인다. 선편은 항공유를 쓰지 않아 유류할증
-//       대상이 아니고 실제 청구서 35건에도 항목 자체가 없었다. D1은 레거시라 값은
-//       보존하되(사용자 지시) 코드가 0으로 강제해야 한다.
+//     - (구버전) G열 수식이 선편에도 유류할증을 붙였다. 선편은 항공유를 쓰지 않아
+//       유류할증 대상이 아니고 실제 청구서 35건에도 항목 자체가 없었다.
+//       지금은 D열 수식과 코드가 둘 다 선편 0을 강제하고, 선편 단가 셀(D1)은 없앴다.
 //     - 시트 수식에 의존하면 JS(common/ship_rates.js)와 계산식이 갈라진다. 큐토·큐렌즈·
 //       GAS가 같은 식을 써야 0.00%p로 맞는다.
 //   시트에서 읽는 것: A(배송사) · B(KG상한) · C(요금¥) · B1(항공 유류할증₩/kg) · F1(원가환율).
@@ -1562,7 +1565,13 @@ function lensGetShipConfig(ss) {
 //   배대지비용 자체는 _loadShipRateTable이 코드로 산출하므로 이 액션 없이도 계산은 맞다.
 //   하지만 시트 D열(유류할증)이 선편에도 값을 보여주면, 시트를 보는 사람과 실제 계산이
 //   어긋나 "왜 다르지?"로 헤매게 된다. 표시와 계산을 맞추는 것이 목적.
-//   요율 데이터(A·B·C)와 1행 설정(B1·D1·F1)은 건드리지 않는다.
+//   요율 데이터(A·B·C)와 1행 설정(B1·F1)은 건드리지 않는다.
+//
+//   ★ C1/D1(선편 유류할증 단가)은 **지운다.** 읽는 코드가 하나도 없는데,
+//     굵은 글씨·노란 배경·₩ 서식이라 바로 옆의 진짜 설정값 B1과 똑같이 생겼다.
+//     "선편 유류할증을 1,000원으로 잡고 있구나"라고 오해하거나, 값을 고치고선
+//     왜 안 바뀌냐고 헤매게 되는 자리다. 살아 있는 척하는 죽은 값은 지운다.
+//     (선편 유류할증 0은 D열 수식이 강제한다 — D1이 아니라 하드코딩된 0이다)
 function lensFixShipRatesFormulas(ss) {
   const sheet = ss.getSheetByName('QSM_Lens_ShipRates');
   if (!sheet) return { ok: false, error: 'ShipRates 시트 없음' };
@@ -1585,6 +1594,11 @@ function lensFixShipRatesFormulas(ss) {
   sheet.getRange(4, 7, n, 1).setFormulas(gF);
 
   sheet.getRange('E1').setValue('💱 원가환율(₩/¥)');
+
+  // ★ 레거시 C1/D1(선편 유류할증 단가) 제거 — 읽는 코드가 없는데 살아 있는 것처럼 보인다.
+  const hadLegacyD1 = sheet.getRange('D1').getValue() !== '';
+  sheet.getRange('C1:D1').clear();   // 값·서식 모두 제거
+
   SpreadsheetApp.flush();
 
   // 반영 후 실제 값 확인 (선편이 정말 0인지)
@@ -1595,8 +1609,10 @@ function lensFixShipRatesFormulas(ss) {
   }
   return {
     ok: true, rows: n, seaRowsWithSurcharge: seaWithFsc,
+    legacyD1Removed: hadLegacyD1,
     note: seaWithFsc === 0
-      ? '선편 유류할증 0 반영됨. 이어서 배대지 재계산을 실행하세요.'
+      ? '선편 유류할증 0 반영됨.' + (hadLegacyD1 ? ' 레거시 C1/D1(선편 단가) 제거됨.' : '')
+        + ' 이어서 배대지 재계산을 실행하세요.'
       : `⚠️ 선편 ${seaWithFsc}행에 아직 유류할증이 남아 있습니다`,
   };
 }
