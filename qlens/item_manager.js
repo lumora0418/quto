@@ -1678,6 +1678,19 @@ async function recalcAllShipFee() {
   showOv('배대지 재계산 중...', 'ShipRates 요율 적용', 5);
   const t0 = Date.now();
 
+  // ★ 먼저 ShipRates 표시 수식을 코드와 맞춘다 (선편 유류할증 0 등).
+  //   배대지 값 자체는 GAS가 코드로 산출하므로 이게 없어도 계산은 맞다. 다만 시트를
+  //   보는 사람과 계산이 어긋나면 "왜 다르지?"로 헤매게 되므로 표시도 같이 맞춘다.
+  try {
+    const fx = await postToWebhook('LENS_FIX_SHIPRATES', {}, 60000);
+    if (fx && fx.ok) {
+      log(`ShipRates 표시 수식 동기화: ${fx.rows}행 · 선편 유류할증 잔존 ${fx.seaRowsWithSurcharge}행`,
+          fx.seaRowsWithSurcharge ? 'warn' : 'ok');
+    }
+  } catch (e) {
+    log('ShipRates 수식 동기화 건너뜀 (계산에는 영향 없음): ' + e.message, 'warn');
+  }
+
   // 배치 누적 집계
   const acc = { updated: 0, skipped: 0,
                 reasons: { NO_WEIGHT: 0, NO_CARRIER: 0, NO_RATE: 0 }, samples: [] };

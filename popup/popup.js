@@ -2615,10 +2615,14 @@ async function updateCarrierFeeHint() {
   // ★ 유류할증료(FSC) — **선편은 0.** 선편은 항공유를 쓰지 않아 유류할증 대상이 아니고,
   //   실제 청구서 35건에도 유류할증 항목 자체가 없었다(협의단가 net).
   //   시트 ShipRates!D1(선편 1,000₩/kg)은 레거시라 값은 두되 코드에서 0으로 강제한다.
+  //   ★ 유류할증은 **실무게가 아니라 요율표 KG상한(구간)** 기준이다. 배대지 청구가
+  //     구간 단위로 매겨지기 때문. GAS도 ROUND(KG상한 × 항공단가)로 계산한다 —
+  //     여기서 실무게를 쓰면 0.8kg 상품이 GAS와 다른 값이 나와 마진이 갈라진다.
   const carrierName = _CARRIER_NAME_BY_ID[sel.value] || '';
+  const fscKg = rate.ok ? rate.kgLimit : weightKg;
   const fsc = QS.isSea(carrierName)
     ? { amount: 0, unit: '', month: '', formula: '선편 — 유류할증 없음' }
-    : await calcFuelSurchargeKrw(weightKg, baseFee);
+    : await calcFuelSurchargeKrw(fscKg, baseFee);
 
   // ★ 캐시에 저장 → calcPrices가 사용
   S.intlShippingKrw = baseFee || 0;
@@ -2656,9 +2660,14 @@ async function updateCarrierFeeHint() {
   if (typeof calcPrices === 'function') calcPrices();
 }
 
-// ⛽ 유류할증료 계산 (3가지 단위 지원)
-//   - krwPerKg: 원/kg × 무게(kg)
-//   - jpyPerKg: ¥/kg × 무게(kg) × 환율
+// ⛽ 유류할증료 계산
+//   ★ 인자 weightKg = **요율표 KG상한(구간)**. 실무게가 아니다 (호출부 참조).
+//     배대지 청구가 구간 단위라 GAS도 ROUND(KG상한 × 단가)로 계산한다.
+//   ★ 선편은 호출조차 하지 않는다 (호출부에서 0으로 단락). 항공만.
+//   ⚠️ 단가(fuelSurchargeLatest)는 설정에 저장된 값이고, 시트는 ShipRates!B1을 쓴다.
+//     **둘이 같아야 큐토·큐렌즈 마진이 일치한다.** 매월 1일 양쪽 다 갱신할 것.
+//   - krwPerKg: 원/kg × KG상한   (기본 · 배대지 회사가 원화로 공지)
+//   - jpyPerKg: ¥/kg × KG상한 × 환율
 //   - percent:  기본배송비 × %
 async function calcFuelSurchargeKrw(weightKg, baseFeeKrw) {
   try {
@@ -2676,11 +2685,11 @@ async function calcFuelSurchargeKrw(weightKg, baseFeeKrw) {
 
     if (unit === 'krwPerKg') {
       amount = Math.round(value * weightKg);
-      formula = `${value}원/kg × ${weightKg.toFixed(2)}kg`;
+      formula = `${value}원/kg × ${weightKg}kg 구간`;
     } else if (unit === 'jpyPerKg') {
       const yen = value * weightKg;
       amount = Math.round(yen * exch);
-      formula = `${value}¥/kg × ${weightKg.toFixed(2)}kg × ${exch}원/¥`;
+      formula = `${value}¥/kg × ${weightKg}kg 구간 × ${exch}원/¥`;
     } else if (unit === 'percent') {
       amount = Math.round(baseFeeKrw * (value / 100));
       formula = `${baseFeeKrw.toLocaleString()}원 × ${value}%`;

@@ -376,6 +376,7 @@ function doPost_lens(e){
   if(action==='LENS_GET_SHIP_RATE')    return _resp(lensGetShipRate(ss, data.carrier||'', +data.weight||0));
   if(action==='LENS_RECALC_SHIPFEE')   return _resp(lensRecalcAllShipFee(ss, data.startRow, data.endRow));
   if(action==='LENS_MIGRATE_WEIGHT')   return _resp(lensMigrateWeight(ss, data.fromKg, data.toKg, data.dryRun));
+  if(action==='LENS_FIX_SHIPRATES')    return _resp(lensFixShipRatesFormulas(ss));
   if(action==='LENS_LOAD_MARGIN_CALC') return _resp(lensLoadMarginCalc(ss));
   // LENS_LOAD_SOURCING 제거 (v1.8.4) — 소싱 시트 기능 폐지, Items 시트에 직접 입력
   if(action==='LENS_KEYWORD_SAVE')     return _resp(lensKeywordSave(ss, data.rows||[], data.productName||''));
@@ -1231,13 +1232,17 @@ function _createShipRatesSheet(ss) {
   // D열: 유류할증(₩) = KG상한 × 유류할증료_per_kg(₩) (선편 여부 분기)
   // E열: 기본요금(₩) = 기본요금¥ × 환율
   // G열: 최종(₩) = 기본요금₩ + 유류할증₩
+  // ★ D·E·G열은 **표시용**이다. 실제 배대지비용은 _loadShipRateTable이 코드로 산출한다.
+  //   그래도 수식은 코드와 **같은 결과**를 내야 한다 — 안 그러면 시트를 보는 사람과
+  //   계산 결과가 어긋나서 "왜 다르지?"로 헤매게 된다.
+  //   선편은 유류할증 0 (항공유를 쓰지 않음. 실제 청구서에도 항목 없음).
+  //   $D$1(선편 단가)은 레거시라 값은 남기되 수식에서 참조하지 않는다.
   for (let i = 0; i < rowCount; i++) {
     const r = dataStart + i;
-    const surcharge_ref = `IF(REGEXMATCH(A${r},"선편"),$D$1,$B$1)`;
-    sheet.getRange(r, 4).setFormula(`=ROUND(B${r}*${surcharge_ref},0)`);    // D: 유류할증₩
-    sheet.getRange(r, 5).setFormula(`=ROUND(C${r}*$F$1,0)`);                // E: 기본요금₩환산
-    sheet.getRange(r, 6).setFormula(`=$F$1`);                               // F: 환율
-    sheet.getRange(r, 7).setFormula(`=E${r}+D${r}`);                        // G: 최종₩
+    sheet.getRange(r, 4).setFormula(`=IF(REGEXMATCH(A${r},"선편"),0,ROUND(B${r}*$B$1,0))`);  // D: 유류할증₩ (선편 0)
+    sheet.getRange(r, 5).setFormula(`=ROUND(C${r}*$F$1,0)`);                                  // E: 기본요금₩ (요금¥ × 원가환율)
+    sheet.getRange(r, 6).setFormula(`=$F$1`);                                                 // F: 원가환율
+    sheet.getRange(r, 7).setFormula(`=E${r}+D${r}`);                                          // G: 최종₩ (= 코드 산출값과 동일)
   }
 
   // 배송사별 색상 구분
@@ -1375,12 +1380,35 @@ function _normCarrier(raw) {
 //   getSheetByName+getLastRow+getValues가 440번 반복돼 Sheets API 호출이 1,300회를
 //   넘었고, 그게 30초 타임아웃의 원인이었다. **행이 많아서가 아니라 N+1 때문.**
 //   이제 재계산 전체가 시트 읽기 2회(Items 1 + ShipRates 1) + 쓰기 1회로 끝난다.
+//
+// ★★ 배대지비용은 **코드가 산출한다.** 시트의 D·E·G열(수식 결과)을 읽지 않는다.
+//
+//   finalKrw = ROUND(요금¥ × 원가환율) + 유류할증
+//   유류할증 = 선편이면 **0**, 항공이면 ROUND(KG상한 × 항공단가₩/kg)
+//
+//   왜 G열을 안 읽는가:
+//     - G열 수식은 선편에도 유류할증(D1)을 붙인다. 선편은 항공유를 쓰지 않아 유류할증
+//       대상이 아니고 실제 청구서 35건에도 항목 자체가 없었다. D1은 레거시라 값은
+//       보존하되(사용자 지시) 코드가 0으로 강제해야 한다.
+//     - 시트 수식에 의존하면 JS(common/ship_rates.js)와 계산식이 갈라진다. 큐토·큐렌즈·
+//       GAS가 같은 식을 써야 0.00%p로 맞는다.
+//   시트에서 읽는 것: A(배송사) · B(KG상한) · C(요금¥) · B1(항공 유류할증₩/kg) · F1(원가환율).
+//   D·E·G열은 이제 **사람이 보는 표시용**이다 (수식은 코드와 같은 결과를 내도록 맞춰 둠).
+//
 function _loadShipRateTable(ss) {
   const sheet = ss.getSheetByName('QSM_Lens_ShipRates');
   if (!sheet) return { ok: false, error: 'ShipRates 시트 없음' };
 
   const lastRow = sheet.getLastRow();
   if (lastRow < 4) return { ok: false, error: '요율 데이터 없음' };
+
+  // 1행 설정: B1 = 항공 유류할증(₩/kg, 매월 1일 갱신) / F1 = 원가환율
+  const cfg      = sheet.getRange(1, 1, 1, 6).getValues()[0];
+  const fscAirKrwPerKg = +cfg[1] || 0;    // B1
+  const costRate       = +cfg[5] || 0;    // F1
+  if (!(costRate > 0)) {
+    return { ok: false, error: 'ShipRates!F1(원가환율)이 비어 있음 — 9.7을 입력하세요' };
+  }
 
   const rows = sheet.getRange(4, 1, lastRow - 3, 7).getValues();
   const byCarrier = {};   // 정본배송사명 → 구간 배열 (무게 오름차순)
@@ -1389,16 +1417,21 @@ function _loadShipRateTable(ss) {
     const canon    = _normCarrier(row[0]);
     if (!canon) continue;                       // 요율표에 없는 배송사 표기는 무시
     const kgLimit  = +row[1] || 0;
-    const finalKrw = +row[6] || 0;
-    if (!(kgLimit > 0) || !(finalKrw > 0)) continue;
+    const baseJpy  = +row[2] || 0;              // C: 요금(¥) — 유일한 요율 원본
+    if (!(kgLimit > 0) || !(baseJpy > 0)) continue;
+
+    // ★ 선편은 유류할증 0. 항공만 가산.
+    const isSea    = /선편/.test(canon);
+    const fscKrw   = isSea ? 0 : Math.round(kgLimit * fscAirKrwPerKg);
+    const finalKrw = Math.round(baseJpy * costRate) + fscKrw;
 
     (byCarrier[canon] = byCarrier[canon] || []).push({
       kgLimit,
-      baseJpy:      +row[2] || 0,
-      surchargeKrw: +row[3] || 0,
-      totalKrw:     +row[4] || 0,
-      rate:         +row[5] || 9.7,     // F1 미설정 시 원가환율 기본값
-      finalKrw,
+      baseJpy,                    // 요금(¥)
+      surchargeKrw: fscKrw,       // 유류할증(₩) — 선편은 0
+      rate: costRate,             // 원가환율 (F1)
+      isSea,
+      finalKrw,                   // 코드 산출값 (시트 G열이 아님)
     });
   }
   Object.keys(byCarrier).forEach(k => byCarrier[k].sort((a, b) => a.kgLimit - b.kgLimit));
@@ -1426,8 +1459,11 @@ function _matchShipRate(table, carrier, weightKg) {
     if (r.kgLimit >= w) {
       return {
         ok: true, carrier: want, kgLimit: r.kgLimit,
-        baseJpy: r.baseJpy, surchargeJpy: r.surchargeKrw, totalJpy: r.totalKrw,
-        rate: r.rate, finalKrw: r.finalKrw,
+        baseJpy: r.baseJpy,            // 요금(¥)
+        surchargeKrw: r.surchargeKrw,  // 유류할증(₩) — 선편은 0
+        rate: r.rate,                  // 원가환율
+        isSea: r.isSea,
+        finalKrw: r.finalKrw,          // = ROUND(요금¥ × 원가환율) + 유류할증
       };
     }
   }
@@ -1483,6 +1519,49 @@ function lensMigrateWeight(ss, fromKg, toKg, dryRun) {
     others,                        // 보존된 다른 무게값들
     note: dryRun ? '미리보기 — 시트를 바꾸지 않았습니다'
                  : '무게(H)만 갱신됨. 배대지(I) 반영은 배대지 재계산을 실행하세요.',
+  };
+}
+
+// ── LENS_FIX_SHIPRATES: 기존 ShipRates 시트의 표시 수식을 코드와 일치시킨다 ──
+//   배대지비용 자체는 _loadShipRateTable이 코드로 산출하므로 이 액션 없이도 계산은 맞다.
+//   하지만 시트 D열(유류할증)이 선편에도 값을 보여주면, 시트를 보는 사람과 실제 계산이
+//   어긋나 "왜 다르지?"로 헤매게 된다. 표시와 계산을 맞추는 것이 목적.
+//   요율 데이터(A·B·C)와 1행 설정(B1·D1·F1)은 건드리지 않는다.
+function lensFixShipRatesFormulas(ss) {
+  const sheet = ss.getSheetByName('QSM_Lens_ShipRates');
+  if (!sheet) return { ok: false, error: 'ShipRates 시트 없음' };
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 4) return { ok: false, error: '요율 데이터 없음' };
+
+  const n = lastRow - 3;
+  const dF = [], eF = [], fF = [], gF = [];
+  for (let i = 0; i < n; i++) {
+    const r = 4 + i;
+    dF.push([`=IF(REGEXMATCH(A${r},"선편"),0,ROUND(B${r}*$B$1,0))`]);  // 선편 유류할증 0
+    eF.push([`=ROUND(C${r}*$F$1,0)`]);
+    fF.push([`=$F$1`]);
+    gF.push([`=E${r}+D${r}`]);
+  }
+  sheet.getRange(4, 4, n, 1).setFormulas(dF);
+  sheet.getRange(4, 5, n, 1).setFormulas(eF);
+  sheet.getRange(4, 6, n, 1).setFormulas(fF);
+  sheet.getRange(4, 7, n, 1).setFormulas(gF);
+
+  sheet.getRange('E1').setValue('💱 원가환율(₩/¥)');
+  SpreadsheetApp.flush();
+
+  // 반영 후 실제 값 확인 (선편이 정말 0인지)
+  const chk = sheet.getRange(4, 1, n, 7).getValues();
+  let seaWithFsc = 0;
+  for (const row of chk) {
+    if (/선편/.test(String(row[0] || '')) && (+row[3] || 0) > 0) seaWithFsc++;
+  }
+  return {
+    ok: true, rows: n, seaRowsWithSurcharge: seaWithFsc,
+    note: seaWithFsc === 0
+      ? '선편 유류할증 0 반영됨. 이어서 배대지 재계산을 실행하세요.'
+      : `⚠️ 선편 ${seaWithFsc}행에 아직 유류할증이 남아 있습니다`,
   };
 }
 
