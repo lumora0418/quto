@@ -1365,6 +1365,30 @@ async function updateSheetStatus() {
 // timeoutMs: 기본 30초. 무거운 액션(대량 재계산 등)은 호출부에서 늘린다.
 //   GAS 웹앱 실행 한도는 6분이라 여기서 올려도 서버가 먼저 죽지 않는다.
 //   다만 오래 걸린다는 건 대개 시트 접근이 N+1이라는 뜻 — 타임아웃부터 늘리지 말 것.
+/* ⛽ 시트에서 배대지 설정 갱신 (유류할증 단가 B1 + 원가환율 F1)
+   매월 1일 시트 B1을 고친 뒤 `🔄 유류할증 갱신`을 누르면 캐시를 새로 받는다.
+   단가의 SSOT는 시트 하나 — 확장은 들고 있지 않고 읽어서 캐시만 한다. */
+async function refreshShipConfig(silent = false) {
+  const r = await QC.refresh((action) => postToWebhook(action));
+  if (!r.ok) {
+    log(`배대지 설정 갱신 실패: ${r.error}`, 'err');
+    if (!silent) toast(`❌ 배대지 설정을 불러오지 못했습니다 — ${r.error}`);
+    return r;
+  }
+
+  const c = r.config;
+  log(`배대지 설정 갱신: 유류할증 ${c.fscAirKrwPerKg}원/kg · 원가환율 ${c.costRate}`, 'ok');
+  if (!silent) toast(`✅ 유류할증 ${c.fscAirKrwPerKg.toLocaleString()}원/kg · 원가환율 ${c.costRate} 적용됨`);
+
+  // ★ 시트 F1이 코드 정본과 어긋나면 큐토·큐렌즈·시트 마진이 갈라진다.
+  const mis = QC.costRateMismatch();
+  if (mis) {
+    log(`⚠️ 원가환율 불일치 — 시트 F1=${mis.sheet} / 코드 정본=${mis.code}. 시트를 ${mis.code}으로 맞추세요.`, 'err');
+    if (!silent) toast(`⚠️ 원가환율 불일치: 시트 ${mis.sheet} ≠ 정본 ${mis.code}`);
+  }
+  return r;
+}
+
 async function postToWebhook(action, payload = {}, timeoutMs = 30000) {
   if (!_webhookUrl) throw new Error('Google Sheets webhook 미설정');
 
@@ -5296,6 +5320,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const applied = QS.setOverride(rateData.lensShipRatesV2);
     if (applied.length) log(`저장된 계약단가 로드됨: ${applied.join(', ')}`, 'ok');
   }
+
+  // ⛽ 배대지 설정(유류할증 단가 B1 + 원가환율 F1) 캐시 복원 — SSOT는 시트다.
+  //   앱 시작 시 1회. 계산할 때마다 조회하면 대량 경로에서 GAS 왕복이 N번 터진다.
+  await QC.loadFromStorage();
+  if (!QC.ready() && _webhookUrl) await refreshShipConfig(true);
+
+  document.getElementById('btnRefreshShipConfig')?.addEventListener('click', () => refreshShipConfig(false));
 
   // 마진계산기 모달 버튼
   document.getElementById('btnMarginCalcCancel')?.addEventListener('click', () => {

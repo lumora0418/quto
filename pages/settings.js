@@ -1449,60 +1449,63 @@ chrome.storage.local.get(['lensShipRatesV2'], d => {
 });
 
 // ════════════════════════════════════════════════
-//  ⛽ 유류할증료 — 매월 1일 입력 (단위 선택 가능)
+//  ⛽ 유류할증료 — 시트가 정본 (읽기 전용 + 갱신)
 // ════════════════════════════════════════════════
-const _currentMonthKey = () => new Date().toISOString().slice(0, 7);  // "2026-05"
+//  ★ SSOT = 시트 QSM_Lens_ShipRates!B1 (항공 유류할증 ₩/kg).
+//    예전엔 이 화면이 chrome.storage(fuelSurchargeLatest)에 단가를 따로 저장했다.
+//    시트 B1도 사용자가 손으로 갱신해야 해서 **입력처가 둘**이었고, 한쪽만 고치면
+//    큐토가 보여주는 마진과 시트가 기록하는 마진이 조용히 갈라졌다.
+//    → 입력은 시트 한 곳. 확장은 읽어서 캐시만 한다 (common/ship_config.js · QC).
+//
+//  ★ 단위 선택(¥/kg · %)도 제거했다. 시트 B1은 ₩/kg 하나로 정의돼 있고,
+//    GAS(_loadShipRateTable)도 ROUND(KG상한 × B1)로만 계산한다. 확장에만 있던
+//    단위 개념은 시트에 대응물이 없어 애초에 시트와 맞출 수 없는 값이었다.
 
-// 단위별 라벨
-const FSC_UNIT_LABEL = {
-  krwPerKg: '원/kg',
-  jpyPerKg: '¥/kg',
-  percent: '%'
-};
+function _renderFuelSurchargeStatus() {
+  const el = document.getElementById('fuelSurchargeStatus');
+  if (!el) return;
 
-document.getElementById('fuelSurchargeSaveBtn')?.addEventListener('click', () => {
-  const monthEl = document.getElementById('fuelSurchargeMonth');
-  const yenEl = document.getElementById('fuelSurchargeYen');
-  const unitEl = document.getElementById('fuelSurchargeUnit');
-  const month = (monthEl.value || _currentMonthKey()).trim();
-  const value = parseFloat(yenEl.value);
-  const unit = unitEl?.value || 'krwPerKg';
+  if (!QC.ready()) {
+    el.innerHTML = '<span style="color:var(--red);font-weight:700">⚠️ 불러오지 못함</span> '
+                 + '<span style="color:var(--text3)">— [🔄 시트에서 갱신]을 눌러 주세요. '
+                 + '임의의 기본값으로 계산하지 않습니다.</span>';
+    return;
+  }
+  const c = QC.get();
+  const when = c.fetchedAt ? new Date(c.fetchedAt).toLocaleString('ko-KR') : '';
+  const mis = QC.costRateMismatch();
+  el.innerHTML =
+    `현재 적용: <strong style="color:var(--orange)">${c.fscAirKrwPerKg.toLocaleString()}원/kg</strong> (항공)`
+    + ` · 원가환율 <strong>${c.costRate}</strong>`
+    + `<br><span style="color:var(--text3);font-size:11px">시트에서 읽음: ${when}</span>`
+    + (mis ? `<br><span style="color:var(--red);font-weight:700">⚠️ 원가환율 불일치 — 시트 F1=${mis.sheet} / 정본=${mis.code}. 시트를 ${mis.code}으로 맞추세요.</span>` : '');
+}
 
-  if (!/^\d{4}-\d{2}$/.test(month)) { showToast('❌ 월 형식 오류 (YYYY-MM)'); return; }
-  if (!value || value < 0) { showToast('❌ 할증료 금액 입력'); return; }
+async function _refreshFuelSurcharge() {
+  const d = await new Promise(r => chrome.storage.local.get(['sheetsWebhookUrl'], r));
+  const url = d.sheetsWebhookUrl;
+  if (!url) { showToast('❌ 시트 웹훅 URL을 먼저 설정하세요'); return; }
 
-  chrome.storage.local.get(['fuelSurcharges'], d => {
-    const surcharges = d.fuelSurcharges || {};
-    surcharges[month] = { value, unit };  // ★ 단위 같이 저장
-    const unitLabel = FSC_UNIT_LABEL[unit] || unit;
-    chrome.storage.local.set({
-      fuelSurcharges: surcharges,
-      fuelSurchargeLatest: value,
-      fuelSurchargeLatestUnit: unit,
-      fuelSurchargeLatestMonth: month
-    }, () => {
-      showToast(`✅ ${month} 유류할증료 ${value}${unitLabel} 저장됨`);
-      document.getElementById('fuelSurchargeStatus').innerHTML =
-        `현재 적용: <strong>${month}</strong> → <strong style="color:var(--orange)">${value}${unitLabel}</strong>`;
+  const post = (action) => new Promise((resolve, reject) => {
+    chrome.runtime.sendMessage({ type: 'LENS_WEBHOOK_PROXY', url, body: { action } }, (res) => {
+      if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
+      resolve(res);
     });
   });
-});
 
-// 초기 로드 — 가장 최근 할증료 표시
-chrome.storage.local.get(['fuelSurchargeLatest', 'fuelSurchargeLatestUnit', 'fuelSurchargeLatestMonth'], d => {
-  const monthEl = document.getElementById('fuelSurchargeMonth');
-  const yenEl = document.getElementById('fuelSurchargeYen');
-  const unitEl = document.getElementById('fuelSurchargeUnit');
-  const status = document.getElementById('fuelSurchargeStatus');
-  if (monthEl && !monthEl.value) monthEl.value = _currentMonthKey();
-  if (d.fuelSurchargeLatest && yenEl && !yenEl.value) {
-    yenEl.value = d.fuelSurchargeLatest;
-    if (unitEl && d.fuelSurchargeLatestUnit) unitEl.value = d.fuelSurchargeLatestUnit;
-    const unitLabel = FSC_UNIT_LABEL[d.fuelSurchargeLatestUnit || 'krwPerKg'];
-    if (status) status.innerHTML =
-      `현재 적용: <strong>${d.fuelSurchargeLatestMonth}</strong> → <strong style="color:var(--orange)">${Number(d.fuelSurchargeLatest)}${unitLabel}</strong>`;
+  const r = await QC.refresh(post);
+  if (!r.ok) {
+    showToast('❌ ' + r.error);
+  } else {
+    showToast(`✅ 유류할증 ${r.config.fscAirKrwPerKg.toLocaleString()}원/kg · 원가환율 ${r.config.costRate}`);
   }
-});
+  _renderFuelSurchargeStatus();
+}
+
+document.getElementById('fuelSurchargeRefreshBtn')?.addEventListener('click', _refreshFuelSurcharge);
+
+// 초기 로드 — 캐시된 값 표시 (없으면 경고)
+QC.loadFromStorage().then(_renderFuelSurchargeStatus);
 
 // ════════════════════════════════════════════════
 //  📊 마진 계산 기본 설정 저장

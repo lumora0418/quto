@@ -1,0 +1,157 @@
+/* ══════════════════════════════════════════════════════════════════════
+   common/ship_config.js — 배대지 설정 정본 (QC)
+
+   ★ SSOT = 시트 **QSM_Lens_ShipRates!B1** (항공 유류할증 ₩/kg) + **!F1** (원가환율)
+     확장은 이 값을 **읽어서 캐시만** 한다. 확장이 따로 들고 있지 않는다.
+
+   왜 이렇게 하나:
+     예전엔 유류할증 단가가 두 군데 있었다.
+       · 확장: chrome.storage.fuelSurchargeLatest (설정 화면에서 손으로 입력)
+       · 시트: ShipRates!B1 (사용자가 매월 1일 손으로 갱신)
+     둘 다 손으로 고쳐야 했고, 한쪽만 고치면 큐토가 보여주는 마진과 시트가 기록하는
+     마진이 조용히 갈라졌다. 어느 쪽이 맞는지 알 방법도 없었다.
+     → 시트를 정본으로 못 박고, 확장은 조회만 한다.
+
+   왜 매번 조회하지 않고 캐시하나:
+     유류할증은 상품마다 계산된다. 계산할 때마다 GAS를 왕복하면 대량 경로(시트 동기화,
+     일괄 등록)에서 요청이 N번 터진다 — 배대지 재계산에서 잡았던 N+1 함정(1,300회 → 3회)과
+     똑같은 구조다. 그래서 **앱 시작 시 1회 조회 → chrome.storage 캐시**로 간다.
+
+   ⚠️ 캐시가 없으면 **계산을 보류하고 경고한다. 조용히 0이나 기본값을 쓰지 않는다.**
+     0을 쓰면 유류할증이 통째로 빠져 마진이 과대 표시되고(→ 가격을 너무 낮게 책정),
+     하드코딩 기본값을 두면 이중출처가 부활한다. 둘 다 안 된다.
+     (`무게 × 6700` 날조 폴백이 정확히 이 자리에서 나왔다)
+
+   갱신: 매월 1일 사용자가 시트 B1을 고친 뒤, 확장에서 `🔄 유류할증 갱신`을 누른다.
+        자동 만료가 아니라 **명시적 갱신** — 언제 무엇이 바뀌었는지 추적할 수 있다.
+   ══════════════════════════════════════════════════════════════════════ */
+(function (root) {
+  'use strict';
+
+  var QC = root.QC = root.QC || {};
+
+  QC.STORAGE_KEY = 'shipConfigCache';
+
+  // { ok:true, fscAirKrwPerKg, costRate, fetchedAt } | null
+  var _cache = null;
+
+  QC.get   = function () { return _cache; };
+  QC.ready = function () { return !!(_cache && _cache.ok); };
+
+  /** 캐시 없음 사유 — 사용자에게 그대로 보여줄 문구 */
+  QC.missingText = function () {
+    return '유류할증 단가를 불러오지 못했습니다. 시트의 ShipRates!B1을 확인하고 '
+         + '[🔄 유류할증 갱신]을 눌러 주세요. (임의의 기본값으로 계산하지 않습니다)';
+  };
+
+  /** chrome.storage에 저장된 캐시 복원. 앱 시작 시 1회. */
+  QC.loadFromStorage = function () {
+    return new Promise(function (resolve) {
+      if (typeof chrome === 'undefined' || !chrome.storage) return resolve(null);
+      chrome.storage.local.get([QC.STORAGE_KEY], function (d) {
+        if (chrome.runtime.lastError) {
+          console.warn('[QC] 캐시 복원 실패:', chrome.runtime.lastError.message);
+          return resolve(null);
+        }
+        var c = d && d[QC.STORAGE_KEY];
+        _cache = (c && c.ok) ? c : null;
+        resolve(_cache);
+      });
+    });
+  };
+
+  /**
+   * 시트에서 설정을 다시 읽어 캐시한다.
+   * @param postFn  (action) => Promise<res>  — 페이지마다 웹훅 전송 방식이 달라 주입받는다.
+   * @returns {ok, error?} 갱신 결과
+   */
+  QC.refresh = async function (postFn) {
+    if (typeof postFn !== 'function') return { ok: false, error: 'postFn 없음' };
+    var res;
+    try {
+      res = await postFn('LENS_GET_SHIPCONFIG');
+    } catch (e) {
+      return { ok: false, error: '시트 조회 실패: ' + (e && e.message ? e.message : e) };
+    }
+    if (!res || !res.ok) {
+      return { ok: false, error: (res && res.error) || '시트가 설정을 돌려주지 않았습니다' };
+    }
+
+    _cache = {
+      ok: true,
+      fscAirKrwPerKg: +res.fscAirKrwPerKg || 0,   // 명시적 0은 정상값 (유류할증 없는 달)
+      costRate:       +res.costRate || 0,
+      fetchedAt:      res.fetchedAt || new Date().toISOString(),
+    };
+
+    if (typeof chrome !== 'undefined' && chrome.storage) {
+      var o = {}; o[QC.STORAGE_KEY] = _cache;
+      chrome.storage.local.set(o, function () {
+        if (chrome.runtime.lastError) console.warn('[QC] 캐시 저장 실패:', chrome.runtime.lastError.message);
+      });
+    }
+    console.log('[QC] 배대지 설정 갱신:', _cache);
+    return { ok: true, config: _cache };
+  };
+
+  /**
+   * 유류할증료(₩) — 정본 계산.
+   *   · 선편(KSE 선편 / KSE LIGHT 선편) = 0. 항공유를 안 쓰고, 청구서 35건에 항목 자체가 없었다.
+   *   · 항공 = ROUND(**KG상한** × 단가). 실무게가 아니다 — 배대지 청구가 구간 단위로 매겨진다.
+   *     GAS(_loadShipRateTable)도 같은 식이다. 실무게를 쓰면 0.8kg 상품에서 값이 갈라진다.
+   *
+   * @param carrierName  배송사 (정규화 전 표기 허용)
+   * @param weightKg     실무게 — 요율표 구간(KG상한)을 찾는 데만 쓴다
+   * @returns {ok, amount, reason?, kgLimit?, unitKrw?}
+   *          ok:false 면 **계산 보류** — 호출처가 경고를 띄우고 0을 쓰지 말 것.
+   */
+  QC.fuelSurchargeKrw = function (carrierName, weightKg) {
+    var QS = root.QS;
+    if (!QS) return { ok: false, amount: 0, reason: 'QS(요율표) 미로드' };
+
+    var carrier = QS.normCarrier(carrierName || '');
+    if (QS.isSea(carrier)) {
+      return { ok: true, amount: 0, sea: true, reason: '선편 — 유류할증 없음' };
+    }
+    if (!QC.ready()) {
+      return { ok: false, amount: 0, reason: QC.missingText() };
+    }
+
+    var r = QS.rateJpy(carrier, weightKg);
+    if (!r.ok) {
+      // 요율 구간을 못 찾으면 과금 무게(KG상한)를 알 수 없다 → 지어내지 않는다.
+      return { ok: false, amount: 0, reason: QS.reasonText(r) };
+    }
+
+    var unit = _cache.fscAirKrwPerKg;
+    return {
+      ok: true,
+      amount: Math.round(r.kgLimit * unit),
+      kgLimit: r.kgLimit,
+      unitKrw: unit,
+      formula: unit + '원/kg × ' + r.kgLimit + 'kg 구간',
+    };
+  };
+
+  /** 배대지 원가환율 — 시트 F1이 정본. 캐시가 없으면 QM.DEFAULTS.costRate로 폴백. */
+  //  ⚠️ 여기만 폴백을 허용하는 이유: 원가환율은 코드 상수(QM.DEFAULTS.costRate = 9.7)와
+  //     시트 F1이 **같은 값이어야 한다**고 이미 정본으로 못 박혀 있다. 유류할증 단가는
+  //     매월 바뀌므로 코드가 알 수 없지만, 환율은 코드가 정본값을 안다.
+  QC.costRate = function () {
+    if (QC.ready() && _cache.costRate > 0) return _cache.costRate;
+    return (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.costRate : 9.7;
+  };
+
+  /** 시트 F1과 코드 상수가 어긋났는지 — 어긋나면 마진이 갈라진다. */
+  QC.costRateMismatch = function () {
+    if (!QC.ready()) return null;
+    var code = (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.costRate : null;
+    if (!code || !(_cache.costRate > 0)) return null;
+    return Math.abs(_cache.costRate - code) > 1e-9
+      ? { sheet: _cache.costRate, code: code }
+      : null;
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = QC;
+
+})(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -144,19 +144,19 @@ chrome.alarms.onAlarm.addListener(alarm => {
     const now = new Date();
     if (now.getDate() > 5) return;
     const month = now.toISOString().slice(0, 7);
-    chrome.storage.local.get(['fuelSurcharges'], d => {
-      const surcharges = d.fuelSurcharges || {};
-      if (surcharges[month]) return;
-      try {
-        chrome.notifications.create('q10_fuel_alert_' + month, {
-          type: 'basic',
-          iconUrl: chrome.runtime.getURL('assets/icons/q10-128.png'),
-          title: '⛽ 유류할증료 입력 알림',
-          message: `${month} 월 유류할증료를 확인하고 입력해주세요. 마진 계산에 자동 반영됩니다.`,
-          priority: 2, requireInteraction: true
-        }, () => { if (chrome.runtime.lastError) console.warn('[Q10-Notif] 알림 실패:', chrome.runtime.lastError.message); });
-      } catch (e) { console.warn('[Q10-Notif] 알림 오류:', e.message); }
-    });
+    // ★ 유류할증 단가의 정본은 **시트 ShipRates!B1** 하나다 (확장은 읽어서 캐시만 함).
+    //   예전엔 확장이 chrome.storage.fuelSurcharges에 월별 단가를 따로 저장하고
+    //   "이번 달 값이 있으면 알림 생략"했는데, 그 저장소 자체가 이중출처였다.
+    //   이제 확장은 단가를 소유하지 않으므로 "입력 여부"를 알 수 없다 → 매월 그냥 알린다.
+    try {
+      chrome.notifications.create('q10_fuel_alert_' + month, {
+        type: 'basic',
+        iconUrl: chrome.runtime.getURL('assets/icons/q10-128.png'),
+        title: '⛽ 유류할증료 갱신',
+        message: `${month} 유류할증 단가를 시트 ShipRates!B1에 입력한 뒤, 확장에서 [🔄 유류할증 갱신]을 눌러 주세요.`,
+        priority: 2, requireInteraction: true
+      }, () => { if (chrome.runtime.lastError) console.warn('[Q10-Notif] 알림 실패:', chrome.runtime.lastError.message); });
+    } catch (e) { console.warn('[Q10-Notif] 알림 오류:', e.message); }
   }
 
   // ── 📊 QSM Analytics 보존기간 체크 알람 ──

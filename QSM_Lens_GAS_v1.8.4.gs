@@ -377,6 +377,7 @@ function doPost_lens(e){
   if(action==='LENS_RECALC_SHIPFEE')   return _resp(lensRecalcAllShipFee(ss, data.startRow, data.endRow));
   if(action==='LENS_MIGRATE_WEIGHT')   return _resp(lensMigrateWeight(ss, data.fromKg, data.toKg, data.dryRun));
   if(action==='LENS_FIX_SHIPRATES')    return _resp(lensFixShipRatesFormulas(ss));
+  if(action==='LENS_GET_SHIPCONFIG')   return _resp(lensGetShipConfig(ss));
   if(action==='LENS_LOAD_MARGIN_CALC') return _resp(lensLoadMarginCalc(ss));
   // LENS_LOAD_SOURCING 제거 (v1.8.4) — 소싱 시트 기능 폐지, Items 시트에 직접 입력
   if(action==='LENS_KEYWORD_SAVE')     return _resp(lensKeywordSave(ss, data.rows||[], data.productName||''));
@@ -1519,6 +1520,41 @@ function lensMigrateWeight(ss, fromKg, toKg, dryRun) {
     others,                        // 보존된 다른 무게값들
     note: dryRun ? '미리보기 — 시트를 바꾸지 않았습니다'
                  : '무게(H)만 갱신됨. 배대지(I) 반영은 배대지 재계산을 실행하세요.',
+  };
+}
+
+// ── LENS_GET_SHIPCONFIG: 유류할증 단가(B1) + 원가환율(F1) 조회 ──────────────
+//   ★ 유류할증 단가의 SSOT는 **시트 ShipRates!B1** 하나다.
+//     예전엔 확장이 chrome.storage(fuelSurchargeLatest)에, GAS가 B1에 각각 값을 들고 있어
+//     둘이 어긋나면 큐토와 시트의 마진이 조용히 갈라졌다. 이제 확장은 B1을 읽어 캐시만 한다.
+//
+//   ★ 확장은 시작 시 1회만 부른다(캐시). 유류할증 계산마다 부르면 배치 경로에서
+//     GAS 왕복이 N번 터진다 — 배대지 재계산에서 잡았던 N+1 함정과 같은 구조다.
+//
+//   ★ B1이 **빈 칸**인 것과 **명시적 0**인 것을 구분해 돌려준다.
+//     빈 칸이면 "아직 입력 안 함"이므로 확장이 계산을 보류하고 경고해야 한다.
+//     조용히 0을 쓰면 유류할증이 통째로 누락돼 마진이 과대 표시된다.
+function lensGetShipConfig(ss) {
+  const sheet = ss.getSheetByName('QSM_Lens_ShipRates');
+  if (!sheet) return { ok: false, error: 'ShipRates 시트 없음 — 시트 초기화를 먼저 실행하세요' };
+
+  const cfg = sheet.getRange(1, 1, 1, 6).getValues()[0];
+  const rawFsc  = cfg[1];   // B1 = 항공 유류할증(₩/kg, 매월 1일 수동 갱신)
+  const costRate = +cfg[5] || 0;   // F1 = 원가환율
+
+  if (!(costRate > 0)) {
+    return { ok: false, error: 'ShipRates!F1(원가환율)이 비어 있음 — 9.7을 입력하세요' };
+  }
+  const fscBlank = (rawFsc === '' || rawFsc === null || rawFsc === undefined);
+  if (fscBlank) {
+    return { ok: false, error: 'ShipRates!B1(항공 유류할증 ₩/kg)이 비어 있음 — 배대지 업체 공지값을 입력하세요' };
+  }
+
+  return {
+    ok: true,
+    fscAirKrwPerKg: +rawFsc || 0,   // 명시적 0은 정상값 (유류할증 없는 달)
+    costRate: costRate,
+    fetchedAt: new Date().toISOString(),
   };
 }
 

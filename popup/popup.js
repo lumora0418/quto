@@ -2591,7 +2591,50 @@ async function loadCarriers() {
     sel.value = d.q10_carrier_selected;
   }
 
+  // ⛽ 배대지 설정(유류할증 단가·원가환율) 캐시 복원 — SSOT는 시트 ShipRates!B1/F1.
+  //   앱 시작 시 1회만 읽는다. 계산할 때마다 부르면 대량 경로에서 GAS 왕복이 N번 터진다.
+  await QC.loadFromStorage();
+  if (!QC.ready()) await refreshShipConfig(true);   // 캐시가 없을 때만 시트 조회
+
   await updateCarrierFeeHint();
+}
+
+/* ⛽ 시트에서 배대지 설정 갱신 (유류할증 단가 B1 + 원가환율 F1)
+   매월 1일 사용자가 시트 B1을 고친 뒤 이걸 눌러 캐시를 새로 받는다.
+   자동 만료가 아니라 **명시적 갱신** — 언제 무엇이 바뀌었는지 추적할 수 있다. */
+async function refreshShipConfig(silent = false) {
+  const d = await chrome.storage.local.get(['sheetsWebhookUrl', 'lensSheetsWebhookUrl']);
+  const url = d.sheetsWebhookUrl || d.lensSheetsWebhookUrl;
+  if (!url) {
+    if (!silent) showErrorModal('시트 웹훅 URL이 설정되지 않았습니다. 설정에서 먼저 연결하세요.');
+    return { ok: false, error: '웹훅 URL 없음' };
+  }
+
+  const post = (action) => new Promise((resolve, reject) => {
+    chrome.runtime.sendMessage({ type: 'LENS_WEBHOOK_PROXY', url, body: { action } }, (res) => {
+      if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
+      resolve(res);
+    });
+  });
+
+  const r = await QC.refresh(post);
+  if (!r.ok) {
+    console.warn('[Q10-FSC] 배대지 설정 갱신 실패:', r.error);
+    if (!silent) showErrorModal('배대지 설정을 불러오지 못했습니다.\n\n' + r.error);
+    return r;
+  }
+
+  // ★ 시트 F1(원가환율)이 코드 정본(QM.DEFAULTS.costRate)과 어긋나면 마진이 갈라진다.
+  const mis = QC.costRateMismatch();
+  if (mis) {
+    console.warn(`[Q10-FSC] ⚠️ 원가환율 불일치 — 시트 F1=${mis.sheet} / 코드 정본=${mis.code}`);
+    if (!silent) showErrorModal(
+      `⚠️ 원가환율이 어긋나 있습니다.\n\n` +
+      `시트 ShipRates!F1 = ${mis.sheet}\n코드 정본 = ${mis.code}\n\n` +
+      `둘이 달라지면 큐토가 보여주는 마진과 시트가 기록하는 마진이 갈라집니다. ` +
+      `시트 F1을 ${mis.code}으로 맞춰 주세요.`);
+  }
+  return r;
 }
 
 // 배송사 + 무게 → 자동 산정 → 마진 계산식에 직접 반영 (★ v2.3.3~)
@@ -2621,7 +2664,7 @@ async function updateCarrierFeeHint() {
 
   // ★ 유류할증료(FSC) — 선편 0 / KG상한 기준은 calcFuelSurchargeKrw 안에서 처리한다.
   const carrierName = _CARRIER_NAME_BY_ID[sel.value] || '';
-  const fsc = await calcFuelSurchargeKrw(carrierName, weightKg, baseFee);
+  const fsc = await calcFuelSurchargeKrw(carrierName, weightKg);
 
   // ★ 캐시에 저장 → calcPrices가 사용
   S.intlShippingKrw = baseFee || 0;
@@ -2630,11 +2673,17 @@ async function updateCarrierFeeHint() {
 
   if (baseFee > 0) {
     const totalShipping = baseFee + (fsc.amount || 0);
-    const fscLine = fsc.amount > 0
-      ? `<br><span style="color:var(--orange);font-weight:700">⛽ 유류할증료 ${fsc.month || ''}:</span>
+    // ★ 유류할증 단가를 못 읽었으면(ok:false) 0원이라고 하지 않는다 — 마진 과대의 원인.
+    //   "못 불러왔다"고 명시하고 갱신 경로를 안내한다.
+    const fscLine = !fsc.ok
+      ? `<br><span style="color:var(--red);font-weight:700">⚠️ 유류할증료 확인 불가</span>
+         <small style="color:var(--text3)">— ${fsc.reason}</small>
+         <br><small style="color:var(--text3)">→ <a href="#" id="goSettingsFuel" style="color:#a78bfa;text-decoration:underline">설정에서 [🔄 유류할증 갱신]</a></small>`
+      : fsc.sea
+      ? `<br><small style="color:var(--text3)">⛽ 유류할증료: 선편 — 해당 없음</small>`
+      : `<br><span style="color:var(--orange);font-weight:700">⛽ 유류할증료:</span>
          <strong style="color:var(--orange)">${fsc.amount.toLocaleString()}원</strong>
-         <small style="color:var(--text3)">(${fsc.formula})</small>`
-      : `<br><small style="color:var(--text3)">⛽ 유류할증료: 미입력 — <a href="#" id="goSettingsFuel" style="color:#a78bfa;text-decoration:underline">설정에서 등록</a></small>`;
+         <small style="color:var(--text3)">(${fsc.formula})</small>`;
     text.innerHTML = `
       <span style="color:var(--green);font-weight:700">📦 국제배송비 자동 산정:</span>
       <strong style="color:#a78bfa;font-size:13px">${baseFee.toLocaleString()}원</strong>
@@ -2659,62 +2708,28 @@ async function updateCarrierFeeHint() {
   if (typeof calcPrices === 'function') calcPrices();
 }
 
-// ⛽ 유류할증료 계산
-//   ★ 인자 weightKg = **요율표 KG상한(구간)**. 실무게가 아니다 (호출부 참조).
-//     배대지 청구가 구간 단위라 GAS도 ROUND(KG상한 × 단가)로 계산한다.
-//   ★ 선편은 호출조차 하지 않는다 (호출부에서 0으로 단락). 항공만.
-//   ⚠️ 단가(fuelSurchargeLatest)는 설정에 저장된 값이고, 시트는 ShipRates!B1을 쓴다.
-//     **둘이 같아야 큐토·큐렌즈 마진이 일치한다.** 매월 1일 양쪽 다 갱신할 것.
-//   - krwPerKg: 원/kg × KG상한   (기본 · 배대지 회사가 원화로 공지)
-//   - jpyPerKg: ¥/kg × KG상한 × 환율
-//   - percent:  기본배송비 × %
-// ★ 유류할증료(FSC) — 배송사·무게를 받아 **함수 안에서** 선편 분기와 KG상한을 처리한다.
-//   예전엔 호출처가 알아서 `QS.isSea() ? 0 : calcFuelSurchargeKrw(rate.kgLimit, ...)` 하도록
-//   맡겨뒀는데, 두 호출처 중 하나(syncToSpreadsheet)가 그 처리를 안 해서
-//     · 선편 상품에도 유류할증이 붙고
-//     · 실무게로 계산해 GAS(KG상한 기준)와 값이 갈라진 채
-//   시트에 기록됐다. 규칙을 호출처에 맡기면 언제든 다시 갈라진다 → 함수 안으로 넣는다.
-//   · 선편(KSE 선편 / KSE LIGHT 선편) = 0. 항공유를 안 쓰고, 청구서 35건에 항목 자체가 없었다.
-//   · 항공은 **실무게가 아니라 요율표 KG상한** 기준 (GAS: ROUND(KG상한 × 항공단가)).
-async function calcFuelSurchargeKrw(carrierName, weightKg, baseFeeKrw) {
-  try {
-    const carrier = QS.normCarrier(carrierName || '');
-    if (QS.isSea(carrier)) {
-      return { amount: 0, unit: '', month: '', formula: '선편 — 유류할증 없음', value: 0 };
-    }
-
-    const d = await chrome.storage.local.get([
-      'fuelSurchargeLatest', 'fuelSurchargeLatestUnit', 'fuelSurchargeLatestMonth'
-    ]);
-    const value = +d.fuelSurchargeLatest || 0;
-    const unit = d.fuelSurchargeLatestUnit || 'krwPerKg';
-    const month = d.fuelSurchargeLatestMonth || '';
-    if (!value) return { amount: 0, unit, month, formula: '미입력' };
-
-    // ★ 과금 기준 무게 = 요율표 KG상한(구간). 매칭 실패 시에만 실무게로 폴백.
-    const _r = QS.rateJpy(carrier, weightKg);
-    const fscKg = _r.ok ? _r.kgLimit : weightKg;
-
-    let amount = 0;
-    let formula = '';
-
-    if (unit === 'krwPerKg') {
-      amount = Math.round(value * fscKg);
-      formula = `${value}원/kg × ${fscKg}kg 구간`;
-    } else if (unit === 'jpyPerKg') {
-      // ★ 배대지 업체가 청구하는 값이므로 **원가환율**(costRate). 매출환율이 아니다.
-      const cr = QM.DEFAULTS.costRate;
-      amount = Math.round(value * fscKg * cr);
-      formula = `${value}¥/kg × ${fscKg}kg 구간 × ${cr}원/¥`;
-    } else if (unit === 'percent') {
-      amount = Math.round(baseFeeKrw * (value / 100));
-      formula = `${baseFeeKrw.toLocaleString()}원 × ${value}%`;
-    }
-    return { amount, unit, month, formula, value, fscKg };
-  } catch (e) {
-    console.warn('[Q10-FSC] 계산 실패:', e.message);
-    return { amount: 0, formula: '오류' };
-  }
+// ⛽ 유류할증료(FSC) — ★ 정본 위임: common/ship_config.js (QC)
+//   단가의 SSOT는 **시트 ShipRates!B1** 하나다. 확장은 앱 시작 시 1회 읽어 캐시만 한다.
+//   예전엔 확장(chrome.storage.fuelSurchargeLatest)과 시트가 각각 단가를 들고 있어,
+//   한쪽만 갱신하면 큐토 마진과 시트 마진이 조용히 갈라졌다.
+//
+//   ⚠️ 캐시가 없으면 **0을 쓰지 않고 실패를 돌려준다.** 조용히 0을 쓰면 유류할증이
+//     통째로 빠져 마진이 과대 표시되고 → 가격을 너무 낮게 책정하게 된다.
+//     호출처는 ok:false 를 반드시 사용자에게 알릴 것. (`무게 × 6700` 날조 폴백의 교훈)
+//
+//   선편 0 / KG상한 기준 처리는 QC 안에 있다 — 호출처에 맡기면 또 갈라진다.
+async function calcFuelSurchargeKrw(carrierName, weightKg) {
+  const r = QC.fuelSurchargeKrw(carrierName, weightKg);
+  if (!r.ok) console.warn('[Q10-FSC] 계산 보류:', r.reason);
+  return {
+    ok:      r.ok,
+    amount:  r.amount || 0,
+    formula: r.formula || r.reason || '',
+    reason:  r.reason || '',
+    unitKrw: r.unitKrw,
+    fscKg:   r.kgLimit,
+    sea:     !!r.sea,
+  };
 }
 
 function openCarrierModal() {
@@ -26018,11 +26033,17 @@ async function syncToSpreadsheet(item, _silent = false) {
 
   // ⛽ 유류할증료 — 시트 payload와 동일한 무게 기준으로 계산 (S.fuelSurchargeKrw는
   //    팝업 폼 기준 캐시라 등록 item의 무게와 다를 수 있어 재계산한다)
-  let fuelSurchargeKrw = 0;
-  try {
-    const _fsc = await calcFuelSurchargeKrw(carrier, totalWeightKg, intlShippingKrw);
-    fuelSurchargeKrw = _fsc?.amount || 0;
-  } catch (e) { console.warn('[Q10-Sheet] 유류할증 계산 실패:', e.message); }
+  //  ⚠️ 단가를 못 읽으면 **시트 기록을 중단한다.** 여긴 화면이 아니라 데이터다.
+  //     0으로 기록하면 유류할증이 빠진 배대지가 I열에 박히고, 그 행의 마진이 영구히
+  //     과대 표시된다 — 나중에 그 숫자로 가격을 재책정하면 손해가 확정된다.
+  const _fsc = await calcFuelSurchargeKrw(carrier, totalWeightKg);
+  if (!_fsc.ok) {
+    const msg = `유류할증 단가를 불러오지 못해 시트 기록을 중단했습니다.\n\n${_fsc.reason}`;
+    console.warn('[Q10-Sheet] 시트 기록 중단:', _fsc.reason);
+    if (!_silent && typeof showErrorModal === 'function') showErrorModal(msg);
+    return { ok: false, error: _fsc.reason };
+  }
+  const fuelSurchargeKrw = _fsc.amount || 0;
 
   // ★ 정본 QM.evaluate — 총원가 / 수수료 / 부가세환급 / 마진율 단일 소스
   //   ⚠️ 총원가에는 큐텐 수수료를 넣지 않는다 (수수료는 매출에서 차감되는 항목).

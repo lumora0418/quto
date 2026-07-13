@@ -827,24 +827,20 @@
     </div>
 
     <div class="field">
-      <label>⛽ 유류할증료 (월별 — 매월 1일 배송사 공식 발표 기준)</label>
+      <label>⛽ 유류할증료 — 정본은 시트입니다 (읽기 전용)</label>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <input type="text" id="fuelSurchargeMonth" placeholder="2026-05" style="width:100px;background:var(--bg4);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:8px 10px;font-size:12px" title="해당 월 (YYYY-MM)">
-        <input type="number" id="fuelSurchargeYen" placeholder="값" step="0.1" style="width:100px;background:var(--bg4);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:8px 10px;font-size:12px" title="아래 단위에 맞춰 입력">
-        <select id="fuelSurchargeUnit" style="background:var(--bg4);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:8px 10px;font-size:12px;font-family:var(--font-ko)">
-          <option value="krwPerKg">원/kg (KSE·한국 배송대행지)</option>
-          <option value="jpyPerKg">¥/kg (EMS·SAL)</option>
-          <option value="percent">% (기본 요율 대비, DHL/FedEx)</option>
-        </select>
-        <button type="button" id="fuelSurchargeSaveBtn" class="btn btn-green" style="padding:8px 16px;font-size:12px">💾 저장</button>
-        <span id="fuelSurchargeStatus" style="font-size:11px;color:var(--text3);width:100%"></span>
+        <button type="button" id="fuelSurchargeRefreshBtn" class="btn btn-blue" style="padding:8px 16px;font-size:12px">🔄 시트에서 갱신</button>
+        <span id="fuelSurchargeStatus" style="font-size:12px;color:var(--text2)"></span>
       </div>
       <p class="hint">
-        <strong>입력 예시:</strong><br>
-        &nbsp;&nbsp;• KSE 한국 배송대행지: <code>1,200</code> + <code>원/kg</code> (월별로 800~1,500원 변동)<br>
-        &nbsp;&nbsp;• EMS Japan: <code>50</code> + <code>¥/kg</code><br>
-        &nbsp;&nbsp;• DHL/FedEx: <code>12</code> + <code>%</code> (기본 요율의 %)<br>
-        <strong>적용:</strong> 마진 계산 시 국제배송비에 자동 가산 (계산식에 별도 줄로 표시)
+        ⚠️ <strong>유류할증 단가는 시트 <code>QSM_Lens_ShipRates!B1</code>(항공, 원/kg)이 정본입니다.</strong>
+        확장은 그 값을 읽어 캐시만 하며, 여기서 따로 입력하지 않습니다.<br>
+        예전엔 확장과 시트가 단가를 각각 들고 있어서, 한쪽만 고치면
+        <strong>큐토가 보여주는 마진과 시트가 기록하는 마진이 조용히 갈라졌습니다.</strong><br>
+        <strong>매월 1일 절차:</strong> ① 배대지 업체 공지값을 시트 <code>B1</code>에 입력 →
+        ② 여기서 <strong>[🔄 시트에서 갱신]</strong> (또는 큐렌즈의 <strong>[🔄 유류할증 갱신]</strong>) 클릭<br>
+        <strong>적용 규칙:</strong> 항공만 가산하며, <strong>선편은 0</strong>입니다(항공유를 쓰지 않음).
+        과금 무게는 실무게가 아니라 <strong>요율표 KG상한(구간)</strong> 기준입니다.
       </p>
     </div>
 
@@ -1261,6 +1257,7 @@
 <!-- 계산 정본 (QM.DEFAULTS) — settings.js보다 먼저 로드 -->
 <script src="../common/margin.js"></script>
 <script src="../common/ship_rates.js"></script>
+<script src="../common/ship_config.js"></script>
 <script src="settings.js"></script>
 </body>
 </html>

@@ -7,3 +7,4 @@ libs/transformers/*.js
 libs/transformers/*.wasm
 libs/transformers/*.mjs
 libs/models/**/*.onnx
+*.zip
