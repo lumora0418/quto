@@ -1691,7 +1691,7 @@ function _itemToSheetPayload(p, r) {
     weight:      p.weight       || 0.5,
     // I열: 배대지비용(₩) = shipFee(¥)×환율, 비면 무게 기반 자동
     shipFee:     (() => {
-      const jpy = p.shipFee > 0 ? p.shipFee : (p.weight > 0 ? calcShipFromWeight(p.weight, p.carrier || 'MIR REG') : 0);
+      const jpy = p.shipFee > 0 ? p.shipFee : (p.weight > 0 ? calcShipFromWeight(p.weight, p.carrier) : 0);
       return jpy > 0 ? Math.round(jpy * r.exchangeRate) : 0;
     })(),
     carrier:     p.carrier      || '',
@@ -2377,44 +2377,21 @@ const STATUS_CODE = { '판매중': 'S2', '일시중지': 'S1', '판매대기': '
 /* ── 배대지 요율표 (무게 구간별 ₩) ──────────────────────────────
    CSV 마진계산기ver3 분석값 기반 (2025-05-18)
    ─────────────────────────────────────────────────────────────── */
-// ★ SHIP_RATES: 배송사별 무게구간 요율표 (단위: ¥ 엔화)
-// 기준 환율 약 9.5원/엔 적용 (₩ 원화 ÷ 9.5)
-// CSV 업로드로 실제 견적서 기준으로 덮어쓸 수 있습니다
-const SHIP_RATES = {
-  'MIR REG': [
-    [0.30,  530], [0.50,  600], [0.70,  650], [1.00,  705],
-    [1.50,  755], [2.00,  835], [3.00,  910], [5.00, 1150],
-    [7.00, 1445], [10.00, 1945], [20.00, 3370],
-  ],
-  'KSE': [
-    [0.50,  475], [1.00,  685], [2.00, 1000], [3.00, 1315],
-    [5.00, 1895], [10.00, 3160],
-  ],
-  'KSE 선편': [
-    [0.50,  125], [1.00,  190], [2.00,  295], [3.00,  400],
-    [5.00,  580], [10.00,  945],
-  ],
-  'MIR ECO': [
-    [0.50,  445], [1.00,  580], [2.00,  790], [3.00, 1000],
-    [5.00, 1475],
-  ],
-  'EMS': [
-    [0.50,  735], [1.00, 1000], [2.00, 1580], [3.00, 2105],
-    [5.00, 2945],
-  ],
-};
+// ★ 배대지 요율표 정본 = common/ship_rates.js (QS). 여기에 사본을 두지 않는다.
+//   과거 이 자리에 있던 SHIP_RATES는 공식표와 어긋나 있었다
+//   (KSE 선편 1kg을 190¥로 잡았으나 공식은 720¥ — 배대지비용을 1/4로 과소계상).
+//   또 모르는 배송사를 조용히 'MIR REG' 요율로 폴백해 틀린 마진을 맞는 척 보여줬다.
+//   이제 매칭 실패는 0 + 경고로 드러난다. 폴백 되살리지 말 것.
 
-// 무게(kg) + 배송사 → 예상 국제배송비(¥ 엔화)
+// 무게(kg) + 배송사 → 예상 국제배송비(¥ 엔화). 산출 불가면 0.
+// 실패 사유가 필요하면 shipRateOf()를 쓸 것.
 function calcShipFromWeight(weightKg, carrier) {
-  const rates = SHIP_RATES[carrier]
-             || SHIP_RATES[carrier?.toLowerCase().replace('kse','KSE').replace('mir','MIR')]
-             || SHIP_RATES['MIR REG'];
-  const w = parseFloat(weightKg) || 0;
-  if (w <= 0) return 0;
-  for (const [maxW, fee] of rates) {
-    if (w <= maxW) return fee;
-  }
-  return rates[rates.length - 1][1]; // 최대 구간 초과
+  return shipRateOf(weightKg, carrier).jpy;
+}
+
+// 무게 + 배송사 → { ok, jpy, carrier, reason, ... }  (UI 경고 표시용)
+function shipRateOf(weightKg, carrier) {
+  return QS.rateJpy(carrier, weightKg);
 }
 
 /* ══════════════════════════════════════════════════════
@@ -2826,7 +2803,7 @@ function rerenderRowCells(it, tr, r) {
   const fmtJ = n => n > 0 ? `¥${Math.round(n).toLocaleString()}` : '-';
 
   // ① 무게 셀
-  const weightedShip = it.weight > 0 ? calcShipFromWeight(it.weight, it.carrier || 'MIR REG') : shipFeeJpy;
+  const weightedShip = it.weight > 0 ? calcShipFromWeight(it.weight, it.carrier) : shipFeeJpy;
   const shipAutoEl = tr.querySelector('.ship-auto');
   if (shipAutoEl && weightedShip > 0) {
     shipAutoEl.textContent = `≈¥${Math.round(weightedShip).toLocaleString()}`;
@@ -2963,7 +2940,7 @@ function renderTable() {
     const custShipJpy  = it.customerShipJpy || 0;
 
     // 무게 기반 예상 배송비(¥) — 요율표 기반
-    const weightedShip = it.weight > 0 ? calcShipFromWeight(it.weight, it.carrier || 'MIR REG') : shipFeeJpy;
+    const weightedShip = it.weight > 0 ? calcShipFromWeight(it.weight, it.carrier) : shipFeeJpy;
     const actualShipJpy = shipFeeJpy > 0 ? shipFeeJpy : weightedShip;
 
     // ★ 총판매액(¥) = 판매가¥ + 고객배송비¥
@@ -3007,7 +2984,7 @@ function renderTable() {
                  : it.status === 'S3' ? '<span class="badge badge-s3">단종</span>'
                  : '<span class="badge badge-s0">대기</span>';
 
-    const carriers = ['', 'MIR REG', 'KSE', 'KSE 선편', 'MIR ECO', 'EMS'];
+    const carriers = [''].concat(QS.CANONICAL);   // 요율표에 실제로 있는 배송사만
     const carrierOpts = carriers.map(c =>
       `<option value="${c}" ${it.carrier === c ? 'selected':''}>${c || '— 선택 —'}</option>`).join('');
     const extraOpt = it.carrier && !carriers.includes(it.carrier)
@@ -3325,7 +3302,7 @@ function renderTable() {
         it.basePrice = calcBasePrice(it.sourcePrice, it.shipFee, it.marginRate, rateFor(it, r), it.customerShipJpy);
       }
       if (field === 'weight') {
-        const newShip = calcShipFromWeight(val, it.carrier || 'MIR REG');
+        const newShip = calcShipFromWeight(val, it.carrier);
         if (!it.shipFee) it.shipFee = newShip;
         it.basePrice = calcBasePrice(it.sourcePrice, it.shipFee, it.marginRate, rateFor(it, r), it.customerShipJpy);
       }
@@ -3418,7 +3395,7 @@ function renderTable() {
       row?.classList.add('dirty-row');
       // 배송사 변경 → 요율표 재계산
       if (it.weight > 0) {
-        it.shipFee = calcShipFromWeight(it.weight, it.carrier || 'MIR REG');
+        it.shipFee = calcShipFromWeight(it.weight, it.carrier);
         it.basePrice = calcBasePrice(it.sourcePrice, it.shipFee, it.marginRate, rateFor(it, r), it.customerShipJpy);
         rerenderRowCells(it, row, r);
       }
@@ -5049,10 +5026,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btnModeWari').addEventListener('click', () => setMode('megawari'));
   document.getElementById('btnModeNormal').addEventListener('click', () => setMode('normal'));
 
-  // ── 배송비 요율 CSV 업로드 ──────────────────────────────────────
+  // ── 계약단가 요율 CSV 업로드 ────────────────────────────────────
   // CSV 형식: 배송사,무게상한(kg),요금(¥)  — 헤더 1행 + 데이터
-  // 예: MIR REG,0.5,600  ← ¥ 엔화 단위
-  // ※ 요금이 1000 이상이면 ₩(원화)로 간주, 자동으로 ¥ 변환 (÷9.5)
+  // 예: MIR REG,0.5,600
+  // ★ 요금은 반드시 **¥(엔화)**. 예전엔 "1000 이상이면 원화로 간주해 ÷9.5" 했는데,
+  //   공식 요율표엔 1090¥·4820¥처럼 1000 넘는 정상 엔화 요금이 많아 멀쩡한 값을
+  //   1/9.5로 뭉갰다. 추측하지 않는다 — 원화로 보이면 거부하고 사용자에게 알린다.
+  // 올린 배송사만 공식표를 덮어쓴다(계약단가). 안 올린 배송사는 공식표 그대로.
   document.getElementById('shipRateCsv')?.addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -5060,27 +5040,37 @@ document.addEventListener('DOMContentLoaded', async () => {
       const text = await file.text();
       const rows = text.split('\n').map(r => r.trim()).filter(Boolean);
       const newRates = {};
-      let parsed = 0, converted = 0;
+      const unknown = new Set();
+      let parsed = 0, wonLike = 0;
       rows.slice(1).forEach(row => {  // 헤더 건너뜀
         const cols = row.split(',').map(s => s.trim().replace(/["']/g, ''));
         if (cols.length < 3) return;
-        const carrier = cols[0];
-        const maxKg   = parseFloat(cols[1]);
-        let fee       = parseFloat(cols[2].replace(/[^\d.]/g, ''));
-        if (!carrier || isNaN(maxKg) || isNaN(fee)) return;
-        // ★ 1000 이상이면 ₩ → ¥ 자동 변환
-        if (fee >= 1000) { fee = Math.round(fee / 9.5); converted++; }
-        if (!newRates[carrier]) newRates[carrier] = [];
-        newRates[carrier].push([maxKg, fee]);
+        const maxKg = parseFloat(cols[1]);
+        const fee   = parseFloat(cols[2].replace(/[^\d.]/g, ''));
+        if (!cols[0] || isNaN(maxKg) || isNaN(fee)) return;
+
+        const canon = QS.normCarrier(cols[0]);
+        if (!canon) { unknown.add(cols[0]); return; }
+        // 공식표 최고가가 7,049¥ — 이보다 한참 크면 원화를 잘못 넣은 것.
+        if (fee > 20000) { wonLike++; return; }
+
+        (newRates[canon] = newRates[canon] || []).push([maxKg, fee]);
         parsed++;
       });
-      // 무게 오름차순 정렬
-      Object.keys(newRates).forEach(k => newRates[k].sort((a, b) => a[0] - b[0]));
-      // 기존 요율표에 머지
-      Object.assign(SHIP_RATES, newRates);
-      await storageSet({ lensShipRates: newRates });
-      toast(`✅ 요율표 업데이트: ${Object.keys(newRates).join(', ')} (${parsed}행${converted > 0 ? ` / ₩→¥ ${converted}건 자동변환` : ''})`, 'ok');
-      log(`요율 CSV 로드: ${parsed}개 구간`, 'ok');
+
+      if (wonLike > 0) {
+        toast(`❌ ${wonLike}행의 요금이 비정상적으로 큽니다. 원화(₩)가 아닌 엔화(¥)로 올려주세요.`, 'err');
+        return;
+      }
+      if (!parsed) {
+        toast(`❌ 반영할 요율이 없습니다.${unknown.size ? ` 미지 배송사: ${[...unknown].join(', ')}` : ''}`, 'err');
+        return;
+      }
+
+      const applied = QS.setOverride(newRates);
+      await storageSet({ lensShipRatesV2: newRates });
+      toast(`✅ 계약단가 적용: ${applied.join(', ')} (${parsed}행)${unknown.size ? ` / 미지 배송사 무시: ${[...unknown].join(', ')}` : ''}`, 'ok');
+      log(`계약단가 CSV 로드: ${parsed}개 구간 (${applied.join(', ')})`, 'ok');
       if (allProducts.length) renderTable();
     } catch (err) {
       toast('❌ CSV 파싱 오류: ' + err.message, 'err');
@@ -5089,11 +5079,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // 저장된 커스텀 요율 로드
-  const rateData = await storageGet(['lensShipRates']);
-  if (rateData.lensShipRates) {
-    Object.assign(SHIP_RATES, rateData.lensShipRates);
-    log('저장된 커스텀 요율표 로드됨', 'ok');
+  // 저장된 계약단가 로드
+  //  ★ 구 키(lensShipRates)는 읽지 않는다 — ÷9.5로 뭉개진 값과 요율표에 없는
+  //    배송사(MIR ECO/EMS)가 섞여 있어 정본을 오염시킨다. 재업로드가 정답.
+  const rateData = await storageGet(['lensShipRatesV2']);
+  if (rateData.lensShipRatesV2) {
+    const applied = QS.setOverride(rateData.lensShipRatesV2);
+    if (applied.length) log(`저장된 계약단가 로드됨: ${applied.join(', ')}`, 'ok');
   }
 
   // 마진계산기 모달 버튼

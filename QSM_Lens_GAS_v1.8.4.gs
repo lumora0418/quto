@@ -1314,6 +1314,43 @@ function onEdit(e) {
 // weightKg: 무게 (kg)
 // 반환: 해당 무게 구간의 최종₩ 금액
 // ─────────────────────────────────────────────────────────────────
+// ★ 배송사명 정규화 — common/ship_rates.js의 QS.normCarrier와 동일 로직의 사본.
+//   (GAS는 스크립트 import가 안 돼 사본을 둔다. 한쪽만 고치지 말 것.)
+//   QSM API가 주는 표기(transcName)가 'KSE(船便)'라서 시트 J열에도 그대로 들어간다.
+//   예전엔 소문자화+공백제거만 해서 'kse(船便)' ≠ 'kse선편' → 요율 매칭이 통째로
+//   실패했고, 그 행들이 전부 skip돼 배대지비용이 갱신되지 않았다.
+//   알려진 토큰을 걷어낸 뒤 남는 게 있으면(예: 'MIR ECO') 미지 배송사로 돌린다.
+//   뭉개서 매칭하면 조용히 틀린 요율이 적용된다.
+function _normCarrier(raw) {
+  var t = String(raw == null ? '' : raw).toUpperCase();
+  t = t.replace(/[Ａ-Ｚ０-９]/g, function (ch) {
+    return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0);
+  });
+
+  var sea   = /선편|船便|SEA|배편|선박/.test(t);
+  var light = /LIGHT|라이트|ライト/.test(t);
+
+  function leftover(s, brandRe) {
+    return s.replace(brandRe, '')
+            .replace(/LIGHT|라이트|ライト/g, '')
+            .replace(/선편|船便|SEA|배편|선박/g, '')
+            .replace(/항공|航空|AIR/g, '')
+            .replace(/REGISTERED|REG|등기/g, '')
+            .replace(/[^A-Z가-힣]/g, '');
+  }
+
+  if (/MIR|미르/.test(t)) {
+    if (sea || light) return '';                    // 공식표의 MIR 상품은 REG 하나뿐
+    return leftover(t, /MIR|미르/g) === '' ? 'MIR REG' : '';
+  }
+  if (/KSE|케이에스이/.test(t)) {
+    if (leftover(t, /KSE|케이에스이/g) !== '') return '';
+    if (light) return sea ? 'KSE LIGHT 선편' : 'KSE LIGHT 항공';
+    return sea ? 'KSE 선편' : 'KSE';                // 무표기 = 항공
+  }
+  return '';
+}
+
 function lensGetShipRate(ss, carrier, weightKg) {
   const sheet = ss.getSheetByName('QSM_Lens_ShipRates');
   if (!sheet) return { ok: false, error: 'ShipRates 시트 없음' };
@@ -1322,15 +1359,17 @@ function lensGetShipRate(ss, carrier, weightKg) {
   if (lastRow < 4) return { ok: false, error: '요율 데이터 없음' };
 
   const rows = sheet.getRange(4, 1, lastRow - 3, 7).getValues();
-  const carrierLower = (carrier || '').toLowerCase().replace(/\s+/g, '');
+  const want = _normCarrier(carrier);
+  if (!want) {
+    return { ok: false, error: `배송사 "${carrier}" 는 요율표에 없음 (KSE / KSE 선편 / KSE LIGHT 항공 / KSE LIGHT 선편 / MIR REG)` };
+  }
 
-  // 배송사 매칭 + KG상한이 무게 이상인 첫 번째 행
+  // 배송사 매칭 + KG상한이 무게 이상인 첫 번째 행 (요율표는 무게 오름차순)
   for (const row of rows) {
-    const rowCarrier = (String(row[0] || '')).toLowerCase().replace(/\s+/g, '');
-    const kgLimit    = +row[1] || 0;
-    const finalKrw   = +row[6] || 0;
+    const kgLimit  = +row[1] || 0;
+    const finalKrw = +row[6] || 0;
 
-    if (rowCarrier === carrierLower && kgLimit >= weightKg && finalKrw > 0) {
+    if (_normCarrier(row[0]) === want && kgLimit >= weightKg && finalKrw > 0) {
       return {
         ok: true,
         carrier: row[0],
@@ -1344,7 +1383,7 @@ function lensGetShipRate(ss, carrier, weightKg) {
     }
   }
 
-  return { ok: false, error: `${carrier} / ${weightKg}kg 매칭 요율 없음` };
+  return { ok: false, error: `${want} / ${weightKg}kg 매칭 요율 없음 (요율표 상한 초과 가능)` };
 }
 
 // ── LENS_RECALC_SHIPFEE: 전체 배대지(I열) 무게×ShipRates 요율로 일괄 재계산 ──
@@ -1357,20 +1396,39 @@ function lensRecalcAllShipFee(ss) {
   if (lastRow < 2) return { ok: true, updated: 0, skipped: 0 };
   const vals = sheet.getRange(2, 8, lastRow - 1, 3).getValues();  // H무게, I배대지, J배송사
   let updated = 0, skipped = 0;
+  // 왜 skip됐는지 남긴다. 건수만 봐선 "배송사명이 안 맞아서"인지 "무게가 없어서"인지
+  // 구분이 안 돼 진단이 불가능하다.
+  const reasons = { NO_WEIGHT: 0, NO_CARRIER: 0, NO_RATE: 0 };
+  const samples = [];   // 최대 20건 (행번호 + 사유)
   const out = [];
+
   for (let i = 0; i < vals.length; i++) {
+    const rowNo   = i + 2;
     const weight  = +vals[i][0] || 0;
     const carrier = String(vals[i][2] || '').trim();
     let fee = vals[i][1];  // 기존 I값 (보존 기본)
-    if (weight > 0 && carrier) {
+    let why = '';
+
+    if (!(weight > 0))    why = 'NO_WEIGHT';
+    else if (!carrier)    why = 'NO_CARRIER';
+    else {
       const res = lensGetShipRate(ss, carrier, weight);
       if (res && res.ok && res.finalKrw > 0) { fee = res.finalKrw; updated++; }
-      else skipped++;
-    } else skipped++;
+      else why = 'NO_RATE';
+    }
+
+    if (why) {
+      skipped++;
+      reasons[why]++;
+      if (samples.length < 20) {
+        samples.push({ row: rowNo, why, carrier, norm: _normCarrier(carrier), weight });
+      }
+    }
     out.push([fee]);
   }
+
   sheet.getRange(2, 9, out.length, 1).setValues(out);  // I열만 다시 기록 → P~V 수식 자동 재계산
-  return { ok: true, updated, skipped };
+  return { ok: true, updated, skipped, reasons, samples };
 }
 
 
