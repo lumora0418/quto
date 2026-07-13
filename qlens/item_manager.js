@@ -301,23 +301,35 @@ function costInputs() {
      · 부가세환급을 한쪽은 ×0.09, 다른 쪽은 ÷11 → 소싱가 수정 시 같은 셀 숫자가 바뀜
    ★ 여기서 수식을 다시 쓰지 말 것. QM.totalCostKrw / QM.vatRefundKrw 만 부른다.
    국제배송비는 ₩로 환산한 값(원가환율)을 매출환율로 되돌려 표시하므로,
-   두 환율이 갈라져도 내역 합이 총원가와 항상 일치한다. */
+   두 환율이 갈라져도 내역 합이 총원가와 항상 일치한다.
+
+   ⚠️ QM.totalCostKrw 는 **정규화된** 입력을 받는다(모든 비용 키가 채워져 있다고 가정).
+      날것의 객체를 그대로 넘기면 빠진 키(fuelSurchargeKrw 등)가 undefined라
+      합계 전체가 조용히 NaN이 된다 — 개별 항목은 멀쩡히 보이는데 총원가만 NaN.
+      그래서 **반드시 QM.normalize() 를 거치고, 표시 줄도 정규화된 s 에서만 뽑는다.**
+      (표시용 변수와 합산용 변수를 따로 두면 언제든 다시 갈라진다) */
 function costCardJpy(it, r, ri, shipFeeJpy, custShipJpy, eventPrice) {
-  const c  = costInputs();
-  const ex = r.exchangeRate || QM.DEFAULTS.exchangeRate;   // 매출 환율 (표시 ¥ 환산 전용)
-  const intlShipKrw = shipJpyToKrw(shipFeeJpy || 0);
-  const s = Object.assign({}, c, {
+  // ★ 정규화 — 빠진 비용 키를 QM.DEFAULTS로 채우고 전부 숫자로 강제
+  const s = QM.normalize(Object.assign({}, costInputs(), {
     sourcePriceKrw: it.sourcePrice || 0,
-    intlShipKrw,
-  });
+    intlShipKrw:    shipJpyToKrw(shipFeeJpy || 0),
+    custShipJpy:    custShipJpy || 0,
+    exchangeRate:   r.exchangeRate,
+    feeRatePct:     ri.qFeeRate,
+  }));
+
+  const ex           = s.exchangeRate;                     // 매출 환율 (표시 ¥ 환산 전용)
   const totalCostKrw = QM.totalCostKrw(s);                 // ★ 수수료 미포함 = 정본 총원가
   const vatRefKrw    = QM.vatRefundKrw(s);                 // 소싱가 × 10/110
-  const grossJpy     = eventPrice > 0 ? eventPrice + (custShipJpy || 0) : 0;
-  const feeJpy       = grossJpy > 0 ? Math.floor(grossJpy * ri.qFeeRate / 100) : 0;
-  const packKrw      = c.domesticShipKrw + c.packCostKrw + c.packAgentCostKrw + c.exportDeclCostKrw;
-  return {
-    srcJpy:       (it.sourcePrice || 0) / ex,
-    shipJpy:      intlShipKrw / ex,
+  // 포장·국내 = 총원가 − 소싱가 − 국제배송 (나머지 전부). 정본 합산식에서 역산하므로
+  // margin.js에 비용 항목이 추가돼도 내역 합이 총원가와 어긋나지 않는다.
+  const packKrw      = totalCostKrw - s.sourcePriceKrw - s.intlShipKrw;
+  const grossJpy     = eventPrice > 0 ? eventPrice + s.custShipJpy : 0;
+  const feeJpy       = grossJpy > 0 ? Math.floor(grossJpy * s.feeRatePct / 100) : 0;
+
+  const cc = {
+    srcJpy:       s.sourcePriceKrw / ex,
+    shipJpy:      s.intlShipKrw / ex,
     packJpy:      packKrw / ex,
     packKrw,
     feeJpy,
@@ -326,6 +338,15 @@ function costCardJpy(it, r, ri, shipFeeJpy, custShipJpy, eventPrice) {
     totalCostKrw,
     vatRefJpy:    vatRefKrw / ex,
   };
+
+  // NaN 방어 — 근본 원인은 위에서 막았지만, 새 비용 항목이 정규화를 안 타면 여기서 잡힌다.
+  const bad = Object.keys(cc).filter(k => !isFinite(cc[k]));
+  if (bad.length) {
+    console.warn('[costCardJpy] 유효하지 않은 값:', bad.join(', '),
+                 '| ItemCode:', it.code, '| 정규화 입력:', s);
+    bad.forEach(k => { cc[k] = 0; });
+  }
+  return cc;
 }
 
 // 총비용 셀 hover 내역 HTML — 정본 카드 하나로 두 렌더 경로 공용
