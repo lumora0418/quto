@@ -1265,12 +1265,16 @@ async function updateSheetStatus() {
   }
 }
 
-async function postToWebhook(action, payload = {}) {
+// timeoutMs: 기본 30초. 무거운 액션(대량 재계산 등)은 호출부에서 늘린다.
+//   GAS 웹앱 실행 한도는 6분이라 여기서 올려도 서버가 먼저 죽지 않는다.
+//   다만 오래 걸린다는 건 대개 시트 접근이 N+1이라는 뜻 — 타임아웃부터 늘리지 말 것.
+async function postToWebhook(action, payload = {}, timeoutMs = 30000) {
   if (!_webhookUrl) throw new Error('Google Sheets webhook 미설정');
 
   // service_worker 경유로 fetch (CORS/302 리다이렉트 안전 처리)
   return new Promise((resolve, reject) => {
-    const timeoutId = setTimeout(() => reject(new Error('webhook 응답 타임아웃 (30초)')), 30000);
+    const timeoutId = setTimeout(
+      () => reject(new Error(`webhook 응답 타임아웃 (${Math.round(timeoutMs / 1000)}초)`)), timeoutMs);
     chrome.runtime.sendMessage(
       { type: 'LENS_WEBHOOK_PROXY', url: _webhookUrl, body: { action, ...payload } },
       (res) => {
@@ -1590,29 +1594,73 @@ async function openSpreadsheet() {
 
 /* ★ v1.9.31: 배대지 일괄 재계산 — 시트 I열을 무게×ShipRates 요율로 통일
    큐토 등록 시 박힌 복합비용을 무게 기준으로 덮어써 큐렌즈·시트 마진율을 일치시킴 */
+//  ★ 배치 분할 호출. 시트 행번호 기준으로 RECALC_BATCH행씩 끊어 순차 호출한다.
+//    한 번에 다 돌리면 클라이언트 30초 타임아웃에 걸렸다.
+//    (근본 원인은 GAS가 행마다 요율표를 다시 읽던 N+1이었고 그건 GAS에서 고쳤다.
+//     배치는 그 위에 얹는 안전장치 — 행이 더 늘어나도 안 터지게.)
+//  ★ 멱등: I = f(무게, 배송사) 순수 계산이라 중간에 실패해도 그냥 다시 돌리면 된다.
+//    이미 처리된 배치는 같은 값이 다시 쓰일 뿐 손상되지 않는다.
+const RECALC_BATCH = 100;
+
 async function recalcAllShipFee() {
   if (!_webhookUrl) { toast('시트가 연결되지 않았습니다 (설정에서 webhook 연결)', 'err'); return; }
-  if (!confirm('모든 상품의 배대지비용(I열)을 무게 × ShipRates 요율표 기준으로 일괄 재계산합니다.\n\n큐토 등록 시 박힌 복합비용(포장대행·수출신고 등)이 무게 기준으로 덮어써집니다.\n무게·배송사가 없는 행은 건너뜁니다.\n\n계속할까요?')) return;
-  showOv('배대지 재계산 중...', 'ShipRates 요율 적용', 30);
+  if (!confirm('모든 상품의 배대지비용(I열)을 무게 × ShipRates 요율표 기준으로 일괄 재계산합니다.\n\n큐토 등록 시 박힌 복합비용(포장대행·수출신고 등)이 무게 기준으로 덮어써집니다.\n무게·배송사가 없는 행은 건너뜁니다.\n\n중간에 실패해도 다시 실행하면 됩니다(같은 값이 다시 쓰일 뿐 손상 없음).\n\n계속할까요?')) return;
+
+  showOv('배대지 재계산 중...', 'ShipRates 요율 적용', 5);
+  const t0 = Date.now();
+
+  // 배치 누적 집계
+  const acc = { updated: 0, skipped: 0,
+                reasons: { NO_WEIGHT: 0, NO_CARRIER: 0, NO_RATE: 0 }, samples: [] };
+  let startRow = 2, totalRows = null, batchNo = 0;
+
   try {
-    const res = await postToWebhook('LENS_RECALC_SHIPFEE');
+    for (;;) {
+      const endRow = startRow + RECALC_BATCH - 1;
+      const tb = Date.now();
+      const res = await postToWebhook('LENS_RECALC_SHIPFEE', { startRow, endRow }, 60000);
+      const ms = Date.now() - tb;
+
+      if (!res || !res.ok) throw new Error((res && res.error) || '재계산 실패');
+
+      batchNo++;
+      if (totalRows == null) totalRows = res.totalRows || 0;
+
+      acc.updated += res.updated || 0;
+      acc.skipped += res.skipped || 0;
+      const r = res.reasons || {};
+      acc.reasons.NO_WEIGHT  += r.NO_WEIGHT  || 0;
+      acc.reasons.NO_CARRIER += r.NO_CARRIER || 0;
+      acc.reasons.NO_RATE    += r.NO_RATE    || 0;
+      (res.samples || []).forEach(s => { if (acc.samples.length < 50) acc.samples.push(s); });
+
+      const doneRows = Math.min(res.endRow - 1, totalRows);   // 헤더 제외한 처리 행수
+      log(`  배치 ${batchNo}: ${res.startRow}~${res.endRow}행 · ${res.updated}갱신/${res.skipped}skip · ${ms}ms`, 'ok');
+      showOv('배대지 재계산 중...',
+             `${doneRows}/${totalRows}행 처리 (배치 ${batchNo})`,
+             totalRows ? Math.round((doneRows / totalRows) * 100) : 50);
+
+      if (res.done) break;
+      startRow = res.endRow + 1;
+
+      if (batchNo > 200) throw new Error('배치 반복이 비정상적으로 많음 — 중단');
+    }
+
     hideOv();
-    if (!res || !res.ok) throw new Error((res && res.error) || '재계산 실패');
-    toast(`✅ 배대지 재계산 완료: ${res.updated}개 갱신 / ${res.skipped}개 건너뜀`, 'ok');
-    log(`배대지 일괄 재계산: ${res.updated}개 갱신, ${res.skipped}개 skip`, 'ok');
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    toast(`✅ 배대지 재계산 완료: ${acc.updated}개 갱신 / ${acc.skipped}개 건너뜀`, 'ok');
+    log(`배대지 일괄 재계산: 총 ${totalRows}행 · ${acc.updated}개 갱신, ${acc.skipped}개 skip (배치 ${batchNo}회 · ${secs}초)`, 'ok');
 
     // skip은 건수만 봐선 진단이 안 된다 — 사유별로 나눠 찍는다.
     //   NO_RATE = 무게·배송사가 다 있는데도 요율 매칭 실패 → ★ 이게 0이어야 정상
     //   NO_WEIGHT / NO_CARRIER = 애초에 입력이 비어 있는 행 (정상적인 skip)
-    const r = res.reasons;
-    if (r) {
-      log(`  └ skip 사유: 요율매칭실패(NO_RATE) ${r.NO_RATE} / 무게없음 ${r.NO_WEIGHT} / 배송사없음 ${r.NO_CARRIER}`,
-          r.NO_RATE > 0 ? 'warn' : 'ok');
-      if (r.NO_RATE > 0) {
-        toast(`⚠️ 요율 매칭 실패 ${r.NO_RATE}건 — 콘솔 로그에서 배송사명을 확인하세요`, 'err');
-      }
+    const a = acc.reasons;
+    log(`  └ skip 사유: 요율매칭실패(NO_RATE) ${a.NO_RATE} / 무게없음 ${a.NO_WEIGHT} / 배송사없음 ${a.NO_CARRIER}`,
+        a.NO_RATE > 0 ? 'warn' : 'ok');
+    if (a.NO_RATE > 0) {
+      toast(`⚠️ 요율 매칭 실패 ${a.NO_RATE}건 — 로그에서 배송사명을 확인하세요`, 'err');
     }
-    (res.samples || []).filter(s => s.why === 'NO_RATE').forEach(s => {
+    acc.samples.filter(s => s.why === 'NO_RATE').forEach(s => {
       log(`  ⚠️ ${s.row}행: 배송사 "${s.carrier}" → 정규화 "${s.norm || '(미지)'}" / ${s.weight}kg — 요율 없음`, 'warn');
     });
 
@@ -1620,7 +1668,14 @@ async function recalcAllShipFee() {
   } catch (e) {
     hideOv();
     toast('❌ 배대지 재계산 실패: ' + e.message, 'err');
-    log('배대지 재계산 실패: ' + e.message, 'warn');
+    log(`배대지 재계산 실패 (배치 ${batchNo + 1}, ${startRow}행부터): ${e.message}`, 'err');
+
+    // 앞선 배치는 이미 시트에 반영돼 있다. 숨기면 사용자가 절반만 바뀐 시트를 모른 채 본다.
+    if (batchNo > 0) {
+      log(`  └ 배치 ${batchNo}회분(${startRow - 1}행까지)은 이미 시트에 반영됨. ` +
+          `멱등이라 그냥 다시 실행하면 됩니다 — 처음부터 다시 돌려도 손상 없음.`, 'warn');
+      await loadFromSheet(); applyFilter();   // 부분 반영분이라도 화면에 반영
+    }
   }
 }
 

@@ -374,7 +374,7 @@ function doPost_lens(e){
   // ★ 계산열 실제 셀 값 + 오류 셀 목록 (읽기 전용 · 배포 후 검증용)
   if(action==='LENS_AUDIT_MARGIN')     return _resp(lensAuditMargin(ss));
   if(action==='LENS_GET_SHIP_RATE')    return _resp(lensGetShipRate(ss, data.carrier||'', +data.weight||0));
-  if(action==='LENS_RECALC_SHIPFEE')   return _resp(lensRecalcAllShipFee(ss));
+  if(action==='LENS_RECALC_SHIPFEE')   return _resp(lensRecalcAllShipFee(ss, data.startRow, data.endRow));
   if(action==='LENS_LOAD_MARGIN_CALC') return _resp(lensLoadMarginCalc(ss));
   // LENS_LOAD_SOURCING 제거 (v1.8.4) — 소싱 시트 기능 폐지, Items 시트에 직접 입력
   if(action==='LENS_KEYWORD_SAVE')     return _resp(lensKeywordSave(ss, data.rows||[], data.productName||''));
@@ -1296,13 +1296,22 @@ function onEdit(e) {
     const r2 = e.range.getRow() + e.range.getNumRows() - 1;
     if (r2 < 2) return;
 
-    for (let row = r1; row <= r2; row++) {
-      const weight  = +sheet.getRange(row, COL_WEIGHT).getValue() || 0;
-      const carrier = String(sheet.getRange(row, COL_CARRIER).getValue() || '').trim();
+    // 요율표는 루프 밖에서 한 번만 읽는다. 안에서 읽으면 여러 행 붙여넣기 시
+    // 행마다 요율표를 통째로 다시 읽어(N+1) onEdit가 느려지거나 죽는다.
+    const table = _loadShipRateTable(ss);
+    if (!table.ok) return;
+
+    // 셀도 한 칸씩 읽지 말고 H~J를 한 번에 읽는다.
+    const n    = r2 - r1 + 1;
+    const vals = sheet.getRange(r1, COL_WEIGHT, n, COL_CARRIER - COL_WEIGHT + 1).getValues();
+
+    for (let i = 0; i < n; i++) {
+      const weight  = +vals[i][0] || 0;                                        // H
+      const carrier = String(vals[i][COL_CARRIER - COL_WEIGHT] || '').trim();  // J
       if (weight <= 0 || !carrier) continue;  // 입력 부족 → 기존 I값 보존
-      const res = lensGetShipRate(ss, carrier, weight);
+      const res = _matchShipRate(table, carrier, weight);
       if (res && res.ok && res.finalKrw > 0) {
-        sheet.getRange(row, COL_SHIPFEE).setValue(res.finalKrw);
+        sheet.getRange(r1 + i, COL_SHIPFEE).setValue(res.finalKrw);
       }
     }
   } catch (err) {
@@ -1352,7 +1361,12 @@ function _normCarrier(raw) {
   return '';
 }
 
-function lensGetShipRate(ss, carrier, weightKg) {
+// ★ ShipRates 시트를 **한 번만** 읽어 메모리 조회 테이블로 만든다.
+//   예전엔 lensGetShipRate가 행마다 시트를 통째로 다시 읽었다. 440행 재계산이면
+//   getSheetByName+getLastRow+getValues가 440번 반복돼 Sheets API 호출이 1,300회를
+//   넘었고, 그게 30초 타임아웃의 원인이었다. **행이 많아서가 아니라 N+1 때문.**
+//   이제 재계산 전체가 시트 읽기 2회(Items 1 + ShipRates 1) + 쓰기 1회로 끝난다.
+function _loadShipRateTable(ss) {
   const sheet = ss.getSheetByName('QSM_Lens_ShipRates');
   if (!sheet) return { ok: false, error: 'ShipRates 시트 없음' };
 
@@ -1360,51 +1374,104 @@ function lensGetShipRate(ss, carrier, weightKg) {
   if (lastRow < 4) return { ok: false, error: '요율 데이터 없음' };
 
   const rows = sheet.getRange(4, 1, lastRow - 3, 7).getValues();
-  const want = _normCarrier(carrier);
-  if (!want) {
-    return { ok: false, error: `배송사 "${carrier}" 는 요율표에 없음 (KSE / KSE 선편 / KSE LIGHT 항공 / KSE LIGHT 선편 / MIR REG)` };
-  }
+  const byCarrier = {};   // 정본배송사명 → 구간 배열 (무게 오름차순)
 
-  // 배송사 매칭 + KG상한이 무게 이상인 첫 번째 행 (요율표는 무게 오름차순)
   for (const row of rows) {
+    const canon    = _normCarrier(row[0]);
+    if (!canon) continue;                       // 요율표에 없는 배송사 표기는 무시
     const kgLimit  = +row[1] || 0;
     const finalKrw = +row[6] || 0;
+    if (!(kgLimit > 0) || !(finalKrw > 0)) continue;
 
-    if (_normCarrier(row[0]) === want && kgLimit >= weightKg && finalKrw > 0) {
+    (byCarrier[canon] = byCarrier[canon] || []).push({
+      kgLimit,
+      baseJpy:      +row[2] || 0,
+      surchargeKrw: +row[3] || 0,
+      totalKrw:     +row[4] || 0,
+      rate:         +row[5] || 9.55,
+      finalKrw,
+    });
+  }
+  Object.keys(byCarrier).forEach(k => byCarrier[k].sort((a, b) => a.kgLimit - b.kgLimit));
+
+  return { ok: true, byCarrier };
+}
+
+// 메모리 테이블에서 조회 — 시트 접근 없음. 구간 올림(무게 이상인 첫 구간).
+function _matchShipRate(table, carrier, weightKg) {
+  const want = _normCarrier(carrier);
+  if (!want) {
+    return { ok: false, reason: 'UNKNOWN_CARRIER',
+             error: `배송사 "${carrier}" 는 요율표에 없음 (KSE / KSE 선편 / KSE LIGHT 항공 / KSE LIGHT 선편 / MIR REG)` };
+  }
+  const list = table.byCarrier[want];
+  if (!list || !list.length) {
+    return { ok: false, reason: 'UNKNOWN_CARRIER', carrier: want,
+             error: `${want} 요율이 시트에 없음` };
+  }
+  const w = +weightKg || 0;
+  if (!(w > 0)) {
+    return { ok: false, reason: 'NO_WEIGHT', carrier: want, error: '무게 없음' };
+  }
+  for (const r of list) {
+    if (r.kgLimit >= w) {
       return {
-        ok: true,
-        carrier: row[0],
-        kgLimit,
-        baseJpy:    +row[2] || 0,
-        surchargeJpy: +row[3] || 0,
-        totalJpy:   +row[4] || 0,
-        rate:       +row[5] || 9.55,
-        finalKrw,
+        ok: true, carrier: want, kgLimit: r.kgLimit,
+        baseJpy: r.baseJpy, surchargeJpy: r.surchargeKrw, totalJpy: r.totalKrw,
+        rate: r.rate, finalKrw: r.finalKrw,
       };
     }
   }
+  return { ok: false, reason: 'OVER_MAX', carrier: want,
+           maxKg: list[list.length - 1].kgLimit,
+           error: `${want} 요율표 상한(${list[list.length - 1].kgLimit}kg) 초과 — ${w}kg` };
+}
 
-  return { ok: false, error: `${want} / ${weightKg}kg 매칭 요율 없음 (요율표 상한 초과 가능)` };
+// 단건 조회 (LENS_GET_SHIP_RATE). 배치 재계산은 _loadShipRateTable을 직접 재사용할 것.
+function lensGetShipRate(ss, carrier, weightKg) {
+  const table = _loadShipRateTable(ss);
+  if (!table.ok) return table;
+  return _matchShipRate(table, carrier, weightKg);
 }
 
 // ── LENS_RECALC_SHIPFEE: 전체 배대지(I열) 무게×ShipRates 요율로 일괄 재계산 ──
 //   큐토 등록 시 박힌 복합비용(국제+포장대행+포장+수출+국내)을 무게기준 요율로 통일.
 //   무게(H)·배송사(J)가 둘 다 있는 행만 갱신, 없으면 기존값 보존(skip).
-function lensRecalcAllShipFee(ss) {
+//   ★ 배치 처리: startRow/endRow(시트 실제 행번호, 2부터)로 구간만 처리한다.
+//     생략하면 전체. 프론트가 나눠 호출해 30초 클라이언트 타임아웃을 피한다.
+//   ★ 멱등(idempotent): I = f(H무게, J배송사)인 순수 계산이라 같은 구간을 몇 번
+//     다시 돌려도 결과가 같다. 배치 중간에 실패해도 처음부터 다시 돌리면 된다.
+function lensRecalcAllShipFee(ss, startRow, endRow) {
   const sheet = ss.getSheetByName('QSM_Lens_Items');
   if (!sheet) return { ok: false, error: 'QSM_Lens_Items 시트 없음' };
-  const lastRow = sheet.getLastRow();
-  if (lastRow < 2) return { ok: true, updated: 0, skipped: 0 };
-  const vals = sheet.getRange(2, 8, lastRow - 1, 3).getValues();  // H무게, I배대지, J배송사
+
+  const lastRow   = sheet.getLastRow();
+  const totalRows = Math.max(0, lastRow - 1);   // 헤더 제외
+  const empty = { ok: true, updated: 0, skipped: 0, totalRows,
+                  reasons: { NO_WEIGHT: 0, NO_CARRIER: 0, NO_RATE: 0 }, samples: [], done: true };
+  if (totalRows < 1) return empty;
+
+  // 요율표는 배치당 한 번만 읽는다 (행마다 읽으면 N+1 → 타임아웃)
+  const table = _loadShipRateTable(ss);
+  if (!table.ok) return table;
+
+  // 처리 구간 (시트 행번호 기준, 데이터는 2행부터)
+  const s = Math.max(2, parseInt(startRow, 10) || 2);
+  const e = Math.min(lastRow, parseInt(endRow, 10) || lastRow);
+  if (s > e) return Object.assign({}, empty, { startRow: s, endRow: e, done: e >= lastRow });
+
+  const n    = e - s + 1;
+  const vals = sheet.getRange(s, 8, n, 3).getValues();  // H무게, I배대지, J배송사
+
   let updated = 0, skipped = 0;
   // 왜 skip됐는지 남긴다. 건수만 봐선 "배송사명이 안 맞아서"인지 "무게가 없어서"인지
   // 구분이 안 돼 진단이 불가능하다.
   const reasons = { NO_WEIGHT: 0, NO_CARRIER: 0, NO_RATE: 0 };
-  const samples = [];   // 최대 20건 (행번호 + 사유)
+  const samples = [];   // 배치당 최대 20건
   const out = [];
 
   for (let i = 0; i < vals.length; i++) {
-    const rowNo   = i + 2;
+    const rowNo   = s + i;
     const weight  = +vals[i][0] || 0;
     const carrier = String(vals[i][2] || '').trim();
     let fee = vals[i][1];  // 기존 I값 (보존 기본)
@@ -1413,7 +1480,7 @@ function lensRecalcAllShipFee(ss) {
     if (!(weight > 0))    why = 'NO_WEIGHT';
     else if (!carrier)    why = 'NO_CARRIER';
     else {
-      const res = lensGetShipRate(ss, carrier, weight);
+      const res = _matchShipRate(table, carrier, weight);   // 시트 접근 없음
       if (res && res.ok && res.finalKrw > 0) { fee = res.finalKrw; updated++; }
       else why = 'NO_RATE';
     }
@@ -1428,8 +1495,12 @@ function lensRecalcAllShipFee(ss) {
     out.push([fee]);
   }
 
-  sheet.getRange(2, 9, out.length, 1).setValues(out);  // I열만 다시 기록 → P~V 수식 자동 재계산
-  return { ok: true, updated, skipped, reasons, samples };
+  sheet.getRange(s, 9, out.length, 1).setValues(out);  // I열만 기록 → P~V 수식 자동 재계산
+  return {
+    ok: true, updated, skipped, reasons, samples,
+    totalRows, startRow: s, endRow: e,
+    done: e >= lastRow,          // 마지막 배치인가
+  };
 }
 
 
