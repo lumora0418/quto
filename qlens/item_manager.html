@@ -754,8 +754,8 @@
 
     <ol class="step-list">
       <li>
-        QLens 설정에서 <strong>Q10Auto_QSMLens_v1.6.1.gs</strong> 파일을 받습니다<br>
-        <small style="color:var(--text3)">QLens 설정 → 스프레드시트 섹션에서 다운로드</small>
+        아래 <strong>📋 복사 + 시트 열기</strong>를 누릅니다<br>
+        <small style="color:var(--text3)">확장에 동봉된 <code>QSM_Lens_GAS_v1.8.4.gs</code>가 클립보드에 복사되고 Google Sheets가 열립니다</small>
       </li>
       <li>
         Google Sheets 열기 → <code>확장 프로그램 → Apps Script</code>
@@ -764,18 +764,21 @@
         에디터에서 <strong>기존 코드 전체를 선택(Ctrl+A)</strong> 후 삭제
       </li>
       <li>
-        다운로드한 <strong>.gs 파일 내용 전체를 붙여넣기</strong> → 저장(Ctrl+S)
+        <strong>붙여넣기(Ctrl+V)</strong> → 상단의 <code>SHEET_ID</code>를
+        <strong>현재 시트 URL의 ID로 교체</strong> → 저장(Ctrl+S)<br>
+        <small style="color:var(--text3)">시트 URL의 <code>/d/</code>와 <code>/edit</code> 사이 문자열이 ID입니다. 안 바꾸면 데이터가 엉뚱한 시트로 갑니다.</small>
       </li>
       <li>
         <strong>처음 설치:</strong> 상단 <strong>배포 → 새 배포</strong> → 유형 <strong>웹 앱</strong>
-        → 액세스 <strong>모든 사용자</strong> → <strong>배포</strong> → URL 복사
+        → 액세스 <strong>모든 사용자</strong> → <strong>배포</strong> → URL 복사<br>
+        <small style="color:var(--text3)">액세스가 "모든 사용자"가 아니면 확장에서 호출 시 로그인 페이지가 돌아옵니다.</small>
       </li>
       <li>
-        QLens <strong>설정 → webhook URL</strong>에 붙여넣기 → 저장
+        위 <strong>🔗 시트 연결</strong>에 <code>/exec</code>로 끝나는 URL 붙여넣기 → 저장
       </li>
       <li>
-        상품관리 탭으로 돌아와 <strong>🔧 시트 자동 세팅</strong>으로 시트를 만든 뒤,
-        <strong>🔄 전체 자동 동기화</strong> 한 번이면 상품·소싱·브랜드·배송비가 한꺼번에 채워집니다
+        <strong>🔧 시트 자동 세팅</strong>으로 시트를 만든 뒤,
+        <strong>🔄 전체 자동 동기화</strong> 한 번이면 상품·브랜드·배송비가 한꺼번에 채워집니다
       </li>
     </ol>
 
@@ -791,7 +794,8 @@
       ① 위 "새 버전 재배포"를 했는가 (가장 흔한 원인)<br>
       ② webhook URL이 <code>/exec</code>로 끝나는가 (끝이 <code>/dev</code>면 안 됨)<br>
       ③ Apps Script의 <code>SHEET_ID</code>가 현재 시트 URL의 ID와 같은가<br>
-      ④ 시트 탭 이름이 <code>QSM_Lens_Items</code> / <code>QSM_Lens_Sourcing</code>인가
+      ④ 시트 탭 <code>QSM_Lens_Items</code> · <code>QSM_Lens_Config</code> · <code>QSM_Lens_ShipRates</code>가 있는가
+      <span style="color:var(--text3)">(없으면 🔧 시트 자동 세팅)</span>
     </div>
 
     <div class="modal-btns">

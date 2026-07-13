@@ -5126,25 +5126,34 @@ document.addEventListener('DOMContentLoaded', async () => {
     chrome.tabs.create({ url: chrome.runtime.getURL('qlens/index.html') });
   });
 
-  // ── Apps Script 코드 복사 (인라인 onclick 대체)
-  function copyAppsScript() {
-    const code = document.getElementById('appsScriptCode').textContent;
-    navigator.clipboard.writeText(code).then(() => {
-      const btn = document.getElementById('btnCopyAppsScript');
-      if (btn) {
-        const orig = btn.textContent;
-        btn.textContent = '✅ 복사됨!';
-        setTimeout(() => btn.textContent = orig, 1500);
-      }
-      toast('✅ Apps Script 코드 복사됨', 'ok');
-    }).catch(() => toast('❌ 복사 실패', 'err'));
+  // ── Apps Script 코드 복사
+  //  ★ 확장에 동봉된 .gs 파일을 그대로 읽어 복사한다.
+  //    예전엔 HTML 안의 #appsScriptCode 엘리먼트를 읽었는데 그 엘리먼트가 아예 없어서
+  //    null.textContent로 터졌다(= 복사도 시트 열기도 안 되는 죽은 버튼).
+  //    GAS 코드를 HTML에 박아두면 .gs와 별개인 사본이 생겨 반드시 낡는다. 파일이 정본.
+  const GAS_FILE = 'QSM_Lens_GAS_v1.8.4.gs';
+
+  async function copyAppsScript() {
+    try {
+      const res = await fetch(chrome.runtime.getURL(GAS_FILE));
+      if (!res.ok) throw new Error(`${GAS_FILE} 로드 실패 (${res.status})`);
+      const code = await res.text();
+      if (!code.trim()) throw new Error(`${GAS_FILE} 내용이 비어 있음`);
+
+      await navigator.clipboard.writeText(code);
+      toast(`✅ Apps Script 코드 복사됨 (${GAS_FILE})`, 'ok');
+      return true;
+    } catch (e) {
+      toast('❌ 코드 복사 실패: ' + e.message, 'err');
+      log('Apps Script 코드 복사 실패: ' + e.message, 'err');
+      return false;
+    }
   }
-  document.getElementById('btnCopyAppsScript')?.addEventListener('click', copyAppsScript);
 
   // ── 코드 복사 + 시트 열기
-  document.getElementById('btnCopyAndOpen')?.addEventListener('click', () => {
-    copyAppsScript();
-    window.open('https://sheets.google.com/', '_blank');
+  //  복사에 실패했는데 시트만 열리면 사용자가 빈 클립보드를 붙여넣게 된다 → 성공했을 때만 연다.
+  document.getElementById('btnCopyAndOpen')?.addEventListener('click', async () => {
+    if (await copyAppsScript()) window.open('https://sheets.google.com/', '_blank');
   });
 
   // ── 도움말 모달 닫기
