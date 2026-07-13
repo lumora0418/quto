@@ -591,7 +591,14 @@ function initCalc() {
     }
     if (s.packCost     !== undefined) document.getElementById('packCost').value     = s.packCost;
     if (s.marginRate   !== undefined) document.getElementById('marginRate').value   = s.marginRate;
-    if (s.exchangeRate !== undefined) document.getElementById('exchangeRate').value = s.exchangeRate;
+    // ★ 환율 — 저장값이 없으면 정본 QM.DEFAULTS.exchangeRate(9.7). HTML에 숫자를 박아두지 않는다.
+    //   (예전엔 popup.html/sidepanel.html에 value="9.5"가 박혀 있어, 정본을 9.7로 올려도
+    //    입력칸이 비지 않으니 `|| QM.DEFAULTS` 폴백이 영원히 발동하지 않았다)
+    {
+      const _ex = document.getElementById('exchangeRate');
+      if (_ex) _ex.value = (s.exchangeRate !== undefined && s.exchangeRate !== '')
+        ? s.exchangeRate : QM.DEFAULTS.exchangeRate;
+    }
     if (s.qFeeRate     !== undefined) document.getElementById('qFeeRate').value     = s.qFeeRate;
     if (s.consumptionTaxRate !== undefined) { const _ct = document.getElementById('consumptionTaxRate'); if (_ct) _ct.value = s.consumptionTaxRate; }
     if (s.payFeeRate   !== undefined) document.getElementById('payFeeRate').value   = s.payFeeRate;
@@ -2862,7 +2869,7 @@ function bindAll() {
       shippingCost: +document.getElementById('shippingCost').value,
       packCost:     +document.getElementById('packCost').value,
       marginRate:   +document.getElementById('marginRate').value,
-      exchangeRate: +document.getElementById('exchangeRate').value,
+      exchangeRate: +document.getElementById('exchangeRate').value || QM.DEFAULTS.exchangeRate,
       qFeeRate:     +document.getElementById('qFeeRate').value,
       payFeeRate:   +document.getElementById('payFeeRate')?.value || 2.5,
       intlShipCost: +document.getElementById('intlShipCost')?.value || 0,

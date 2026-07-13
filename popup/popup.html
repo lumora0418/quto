@@ -3615,7 +3615,9 @@
     <span id="mcPrice2"></span><span id="mcKrw2"></span>
     <span id="mcProfit2"></span><span id="mcFormula2"></span>
     <input type="number" id="vatRate" value="10">
-    <input type="number" id="exchangeRate" value="9.5">
+    <!-- ★ 환율에 숫자를 박지 말 것. 정본 = QM.DEFAULTS.exchangeRate (loadCalcSettings가 주입).
+         value="9.5"가 박혀 있던 탓에 정본 상수를 9.7로 올려도 화면·계산만 9.5로 남았다. -->
+    <input type="number" id="exchangeRate">
     <input type="number" id="shippingCost" value="0">
     <input type="number" id="payFeeRate" value="0">
     <input type="number" id="intlShipCost" value="0">

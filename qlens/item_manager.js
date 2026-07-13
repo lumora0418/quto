@@ -5145,7 +5145,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 환율 + 기본 배송비(¥) 자동 로드
   const cfg = await storageGet(['calcSettings']);
   _calcCosts = cfg.calcSettings || {};   // ★ 정본 비용 기준값 (costInputs)
-  if (cfg.calcSettings?.exchangeRate) document.getElementById('rExchangeRate').value = cfg.calcSettings.exchangeRate;
+  // ★ 환율 — 저장값이 없으면 정본 QM.DEFAULTS.exchangeRate(9.7).
+  //   HTML에 value="9.5"가 박혀 있던 탓에 시트는 9.7로 계산하는데 화면만 9.5로 남아
+  //   마진율이 실제보다 비관적으로 표시됐다. HTML의 숫자를 없애고 정본을 여기서 주입한다.
+  document.getElementById('rExchangeRate').value =
+    cfg.calcSettings?.exchangeRate || QM.DEFAULTS.exchangeRate;
   // rShipFee = 국제배송비 기본값(¥).
   //  ★ 예전엔 shipFeeJpy가 없으면 calcSettings.shippingCost를 ÷9.5 해서 넣었는데,
   //    shippingCost는 **국내배송비**(settings.js: setDomesticShipping, 기본 1,000₩)다.
