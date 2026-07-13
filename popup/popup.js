@@ -1664,7 +1664,7 @@ function renderOptRegisterPanel() {
 
     // ⭐ v2.5.34: 옵션 추가금액을 JPY로 표시 (Qoo10는 JPY 단위)
     //   환율: calcSettings.exchangeRate (기본 9.5)
-    const _exRate = +document.getElementById('exchangeRate')?.value || 9.5;
+    const _exRate = +document.getElementById('exchangeRate')?.value || QM.DEFAULTS.exchangeRate;
     const addPriceJpy = Math.round(addPriceKrw / _exRate / 10) * 10;  // 10엔 단위 반올림
     const imgUrl = edit.imgUrl ?? (o.image || '');
 
@@ -1726,7 +1726,7 @@ function renderOptRegisterPanel() {
       const idx = +e.target.dataset.idx;
       // ⭐ v2.5.34: 사용자 입력은 JPY → 내부 저장은 KRW (환율 적용)
       const jpyVal = parseInt(e.target.value) || 0;
-      const exRate = +document.getElementById('exchangeRate')?.value || 9.5;
+      const exRate = +document.getElementById('exchangeRate')?.value || QM.DEFAULTS.exchangeRate;
       const krwVal = Math.round(jpyVal * exRate);
       if (S.product?.options?.[idx]) S.product.options[idx].addPrice = krwVal;
       if (!S.optEdits[idx]) S.optEdits[idx] = {};
@@ -2155,7 +2155,7 @@ function calcPrices(costOverride, optionMinOverride) {
   const effFeeRate    = qFeeRate;
   const shipMode      = document.getElementById('shipMode')?.value || 'paid';
   const isFreeShip    = shipMode === 'free';
-  const exchangeRate  = +document.getElementById('exchangeRate')?.value || 9.5;
+  const exchangeRate  = +document.getElementById('exchangeRate')?.value || QM.DEFAULTS.exchangeRate;
   // ★ 판매자 할인율 / 유료배송비(구매자 부담) 필드는 제거됨 — 단순한 수식 사용
   const discountRate  = 0;  // 호환성 유지 (수식상 무효화)
   const paidShipFee   = 0;  // 호환성 유지 (수식상 무효화)
@@ -2323,7 +2323,7 @@ function calcPrices(costOverride, optionMinOverride) {
 function renderMarginBar(r, isNoMargin) {
   const wrap = document.getElementById('marginBarWrap');
   if (!wrap || !r) return;
-  const ex = r.exchangeRate || 9.5;
+  const ex = r.exchangeRate || QM.DEFAULTS.exchangeRate;
   const saleJpy   = (isNoMargin ? r.noMarginSaleJpy : r.saleJpy) || 0;
   const saleKrw   = Math.round(saleJpy * ex);
   const costKrw   = Math.round(r.baseCost || 0);                        // 매입가
@@ -2412,7 +2412,7 @@ function setCard4(cardNum, r, isNoMargin) {
     fuelSurchargeKrw: r.fuelSurchargeKrw || 0,
     buyerShipFeeJpy:  r.buyerShipFeeJpy || 0,
     qFeeRate:         (r.qFeeRate || 0) * 100,   // 소수→%
-    exchangeRate:     r.exchangeRate || 9.5,
+    exchangeRate:     r.exchangeRate || QM.DEFAULTS.exchangeRate,
     saleJpy:          saleJpy || 0,
     // 마진율 — 분모는 언제나 총원가 (환급 후). 환급 전은 actualMarginBeforeVatPct.
     actualMarginPct:          (typeof r.actualMarginPct === 'number' ? r.actualMarginPct : 0),
@@ -2653,7 +2653,7 @@ async function calcFuelSurchargeKrw(weightKg, baseFeeKrw) {
     const month = d.fuelSurchargeLatestMonth || '';
     if (!value) return { amount: 0, unit, month, formula: '미입력' };
 
-    const exch = +document.getElementById('exchangeRate')?.value || 9.5;
+    const exch = +document.getElementById('exchangeRate')?.value || QM.DEFAULTS.exchangeRate;
     let amount = 0;
     let formula = '';
 
@@ -25242,7 +25242,7 @@ async function _loadAdjustRates() {
     megawariSellerRate: +s.megawariSellerRate || 10,   // 메가와리 셀러 부담률 (%)
     megawariEventFee:   +s.megawariEventFee   || 13,   // 메가와리 행사 수수료 (%)
     qFeeRate:           +s.qFeeRate           || 10,   // 평상시 큐텐 수수료 (%)
-    exchangeRate:       +s.exchangeRate       || 9.5
+    exchangeRate:       +s.exchangeRate       || QM.DEFAULTS.exchangeRate
   };
 }
 
@@ -25335,7 +25335,7 @@ function _calcAdjustedPrice(mode, basePriceJpy, rates) {
 //   · 이익 = 정산금 − 총원가(¥)  /  마진율 = 이익 / 매출(=인상가+고객배송비)
 //   ※ 핵심: 메가와리는 '셀러부담률(기본 10%)'만 비용 처리 (20% 쿠폰 전체 부담 아님)
 function calcEventEconomicsJpy(sourcePriceKrw, intlShipKrw, custShipJpy, eventPriceJpy, mode, rates) {
-  const ex = +rates.exchangeRate || 9.5;
+  const ex = +rates.exchangeRate || QM.DEFAULTS.exchangeRate;
   if (!eventPriceJpy || eventPriceJpy <= 0 || !sourcePriceKrw) return { profitJpy: null, marginPct: null, settleJpy: null };
   // 총원가(¥) = 소싱가₩/환율 + 국제배송비₩/환율 + 포장·국내비 500₩/환율 (큐토 calcExactMargin과 동일 원가 구성)
   const costJpy = (sourcePriceKrw / ex) + ((intlShipKrw || 0) / ex) + (500 / ex);
@@ -25573,7 +25573,7 @@ async function _syncPriceAdjustToSheet(qsmCode, newPriceJpy, adjustLabel) {
         qsmCode: String(qsmCode),
         newPriceJpy: newPriceJpy,
         adjustLabel: adjustLabel,
-        exchangeRate: +document.getElementById('exchangeRate')?.value || 9.5
+        exchangeRate: +document.getElementById('exchangeRate')?.value || QM.DEFAULTS.exchangeRate
       }
     }, res => {
       if (chrome.runtime.lastError) {
@@ -26065,7 +26065,7 @@ async function syncToSpreadsheet(item, _silent = false) {
 
   // 배송 정보 (배송요율표에서 무게로 계산)
   const carrier = item.carrier || calc.defaultCarrier || 'KSE';        // 기본 배송사
-  const totalWeightKg = Number(item.weightKg) || (Number(item.weight) ? Number(item.weight) / 1000 : 0.5);
+  const totalWeightKg = Number(item.weightKg) || (Number(item.weight) ? Number(item.weight) / 1000 : QM.DEFAULTS.weightKg);
   // 배송요율표에서 무게에 맞는 요금 검색 (kg 기준 가장 가까운 위 단계)
   let intlShippingKrw = 0;
   try {
@@ -26142,7 +26142,7 @@ async function syncToSpreadsheet(item, _silent = false) {
     // ─── 자동 채워지는 메타 ───
     qsmGoodsCode: item.qsmGoodsCode || '',
     registeredAtKr: item.registeredAtKr || new Date().toLocaleString('ko-KR'),
-    exchangeRate: +document.getElementById('exchangeRate')?.value || 9.5,  // ⭐ v2.5.39: 수식용
+    exchangeRate: +document.getElementById('exchangeRate')?.value || QM.DEFAULTS.exchangeRate,  // ⭐ v2.5.39: 수식용
     // ─── 사용자 정의 헤더 (시트가 비어있을 때 이걸로 첫 행 생성) ───
     _userHeaders: userHeaders
   };
@@ -28037,7 +28037,7 @@ async function doRegister() {
           const baseAdd = Math.max(0, Math.round(o.addPrice || 0));
           const finalAdd = (S.bundle?.enabled && S.bundle.qty > 1) ? baseAdd * S.bundle.qty : baseAdd;
           // KRW → JPY 환산 (등록은 JPY)
-          const exch = +document.getElementById('exchangeRate')?.value || 9.5;
+          const exch = +document.getElementById('exchangeRate')?.value || QM.DEFAULTS.exchangeRate;
           const jpyAdd = Math.ceil(finalAdd / exch / 10) * 10;  // 10엔 단위 올림
           return jpyAdd;
         });

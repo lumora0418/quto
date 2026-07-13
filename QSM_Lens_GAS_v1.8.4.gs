@@ -749,7 +749,7 @@ function lensInitSheets(ss){
     if(!cfg) cfg=ss.insertSheet('QSM_Lens_Config'); else cfg.clear();
     cfg.getRange('A1:B10').setValues([
       ['⚙️ QLens 설정 v1.5b', ''],
-      ['환율 (1¥ = ?₩)',          9.5],  // B2
+      ['환율 (1¥ = ?₩)',          9.7],  // B2 ★ common/margin.js QM.DEFAULTS.exchangeRate 와 동일해야 함
       ['큐텐 수수료 (%)',          13],   // B3 ★ 확정 13% (실측 중앙값 12.5%, 보수적 안전마진). AC열 상품별 율 우선
       ['메가포 포인트율 (%)',      10],   // B4
       ['메가와리 할인율 (%)',      20],   // B5

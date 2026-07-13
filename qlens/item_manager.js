@@ -247,7 +247,7 @@ async function scrapeTab(targetUrl, fn) {
 ══════════════════════════════════════════════════════ */
 function getRates() {
   return {
-    exchangeRate:       +document.getElementById('rExchangeRate').value       || 9.5,
+    exchangeRate:       +document.getElementById('rExchangeRate').value       || QM.DEFAULTS.exchangeRate,
     shipFeeJpy:         +document.getElementById('rShipFee').value            || 0,   // ★ 엔화
     marginRate:         +document.getElementById('rMarginRate').value         || 10,   // ★ 평상시 기본 마진율 10%
     qFeeRate:           +document.getElementById('rQFeeRate').value           || 13,
@@ -436,7 +436,7 @@ async function loadBundlesFromSheet() {
             p._bundleSyncedPrice = true;
           }
           if (!p.weight || p._bundleSyncedWeight) {
-            p.weight = +sumWeight.toFixed(2) || 0.5;
+            p.weight = +sumWeight.toFixed(2) || QM.DEFAULTS.weightKg;
             p._bundleSyncedWeight = true;
           }
         }
@@ -463,7 +463,7 @@ async function saveBundleToSheet(qsmCode, components) {
           const sumPrice = components.filter(c => !c.isFree).reduce((s,c) => s + (+c.price||0)*(+c.qty||1), 0);
           const sumWeight = components.reduce((s,c) => s + (+c.weight||0)*(+c.qty||1), 0);
           p.sourcePrice = sumPrice;
-          p.weight = +sumWeight.toFixed(2) || 0.5;
+          p.weight = +sumWeight.toFixed(2) || QM.DEFAULTS.weightKg;
           p._bundleSyncedPrice = true;
           p._bundleSyncedWeight = true;
         }
@@ -1469,7 +1469,7 @@ async function loadFromSheet() {
         sourcingSite: s.sourcingSite || detectSourcingSite({ sourceUrl: s.sourceUrl }),
         sourceUrl: s.sourceUrl, sourcePrice: s.sourcePrice,
         sourceCode: s.sourceUrl ? generateSourceCode(s.brand || '', s.sourceUrl) : '',
-        weight: s.weight || 0.5,
+        weight: s.weight || QM.DEFAULTS.weightKg,
         carrier: s.carrier, marginRate: s.marginRate,
         qFeeRate: (+s.qFeeRate > 0) ? +s.qFeeRate : '',   // ★ AC열 상품별 수수료율
         basePrice: s.basePrice || s.basePriceJpy || 0,
@@ -1497,7 +1497,7 @@ async function loadFromSheet() {
         // ★ shipFee: 시트에서 ¥ 또는 ₩ 자동 판별
         const rawShip = s.shipFeeJpy || s.shipFee || 0;
         if (rawShip > 0) p.shipFee = rawShip >= 1000 ? Math.round(rawShip / 9.5) : rawShip;
-        p.weight      = s.weight      || p.weight      || 0.5;
+        p.weight      = s.weight      || p.weight      || QM.DEFAULTS.weightKg;
         p.carrier     = s.carrier     || p.carrier     || '';
         p.marginRate  = s.marginRate  || p.marginRate  || 0;
         // ★ 상품별 수수료율: 시트값 우선, 없으면 기존 화면값 유지
@@ -1759,7 +1759,7 @@ function _itemToSheetPayload(p, r) {
     sourcingSite: srcSite,
     sourceUrl:   p.sourceUrl    || '',
     sourcePrice: p.sourcePrice  || 0,
-    weight:      p.weight       || 0.5,
+    weight:      p.weight       || QM.DEFAULTS.weightKg,
     // I열: 배대지비용(₩) = shipFee(¥)×환율, 비면 무게 기반 자동
     shipFee:     (() => {
       const jpy = p.shipFee > 0 ? p.shipFee : (p.weight > 0 ? calcShipFromWeight(p.weight, p.carrier) : 0);
@@ -2484,7 +2484,7 @@ async function loadProducts() {
           name: '', brand: '', sourceUrl: '', sourcePrice: 0, shipFee: 0, marginRate: 0,
           basePrice: 0, curPrice: 0, memo: '',
           carrier: '', customerShipJpy: 0, intlShipKrw: 0,
-          weight: 0.5,  // ★ 기본 무게 0.5kg — 요율표 자동 계산용
+          weight: QM.DEFAULTS.weightKg,   // 무게 미입력 기본값 — 요율표 자동 계산용
           qty: _pickQty(it),   // ★ QSM 재고수량 (없으면 null → 상세조회/배송비동기화 시 보완)
         }));
         pg++;
@@ -3113,11 +3113,11 @@ function renderTable() {
         </div>
         ${it.sourcePrice > 0 ? `<div class="conv-jpy">≈ ¥${Math.round(it.sourcePrice/r.exchangeRate).toLocaleString()}</div>` : ''}
       </td>
-      <!-- ★ 무게: 기본 0.5kg 힌트 표시 -->
+      <!-- ★ 무게: 미입력 시 QM.DEFAULTS.weightKg 로 계산됨 (placeholder에 표시) -->
       <td class="td-center">
         <div class="weight-cell">
           <div class="weight-input-row">
-            <input type="number" class="inline-input" style="width:46px;text-align:center;padding:6px 4px" data-field="weight" data-code="${it.code}" value="${it.weight||''}" placeholder="0.5" step="0.1" min="0" max="30">
+            <input type="number" class="inline-input" style="width:46px;text-align:center;padding:6px 4px" data-field="weight" data-code="${it.code}" value="${it.weight||''}" placeholder="${QM.DEFAULTS.weightKg}" step="0.1" min="0" max="30">
             <span class="weight-unit">kg</span>
           </div>
           ${weightedShip > 0 ? `<div class="ship-auto">≈¥${Math.round(weightedShip).toLocaleString()}</div>` : ''}
@@ -4518,7 +4518,7 @@ async function applyCsvImport(plan, unmatchedMode) {
         status: 'S2', sourcingSite: p.site || (p.url ? detectSourcingSite({ sourceUrl: p.url }) : ''),
         sourceUrl: p.url || '', sourcePrice: p.price || 0,
         sourceCode: p.url ? generateSourceCode('', p.url) : '',
-        weight: p.wt || 0.5, carrier: '', marginRate: p.mg || '',
+        weight: p.wt || QM.DEFAULTS.weightKg, carrier: '', marginRate: p.mg || '',
         curPrice: 0, customerShipJpy: 0, basePrice: 0, memo: 'CSV 가져오기',
         itemType: 'single', componentCount: 0, qFeeRate: '',
       };

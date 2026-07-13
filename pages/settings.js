@@ -1499,9 +1499,10 @@ chrome.storage.local.get(['fuelSurchargeLatest', 'fuelSurchargeLatestUnit', 'fue
 // ════════════════════════════════════════════════
 document.getElementById('setCalcSaveBtn')?.addEventListener('click', () => {
   const getNum = id => parseFloat(document.getElementById(id)?.value);
-  // ★ 기본값은 common/margin.js 의 QM.DEFAULTS 와 일치시킬 것 (3곳 0.00%p 통일)
+  // ★ 기본값은 common/margin.js 의 QM.DEFAULTS 를 **참조**한다 (베껴 적지 말 것 —
+  //    베끼면 정본이 바뀌어도 여기가 안 따라와서 3곳이 어긋난다)
   const calc = {
-    exchangeRate:    getNum('setDefaultExchange') || 9.5,
+    exchangeRate:    getNum('setDefaultExchange') || QM.DEFAULTS.exchangeRate,
     shippingCost:    getNum('setDomesticShipping') || 1000,   // 국내배송비
     packCost:        getNum('setPackCost') || 500,            // 포장비
     packAgentCost:   getNum('setPackAgentCost') || 1000,      // 포장대행비
