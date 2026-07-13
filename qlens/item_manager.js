@@ -1600,6 +1600,22 @@ async function recalcAllShipFee() {
     if (!res || !res.ok) throw new Error((res && res.error) || '재계산 실패');
     toast(`✅ 배대지 재계산 완료: ${res.updated}개 갱신 / ${res.skipped}개 건너뜀`, 'ok');
     log(`배대지 일괄 재계산: ${res.updated}개 갱신, ${res.skipped}개 skip`, 'ok');
+
+    // skip은 건수만 봐선 진단이 안 된다 — 사유별로 나눠 찍는다.
+    //   NO_RATE = 무게·배송사가 다 있는데도 요율 매칭 실패 → ★ 이게 0이어야 정상
+    //   NO_WEIGHT / NO_CARRIER = 애초에 입력이 비어 있는 행 (정상적인 skip)
+    const r = res.reasons;
+    if (r) {
+      log(`  └ skip 사유: 요율매칭실패(NO_RATE) ${r.NO_RATE} / 무게없음 ${r.NO_WEIGHT} / 배송사없음 ${r.NO_CARRIER}`,
+          r.NO_RATE > 0 ? 'warn' : 'ok');
+      if (r.NO_RATE > 0) {
+        toast(`⚠️ 요율 매칭 실패 ${r.NO_RATE}건 — 콘솔 로그에서 배송사명을 확인하세요`, 'err');
+      }
+    }
+    (res.samples || []).filter(s => s.why === 'NO_RATE').forEach(s => {
+      log(`  ⚠️ ${s.row}행: 배송사 "${s.carrier}" → 정규화 "${s.norm || '(미지)'}" / ${s.weight}kg — 요율 없음`, 'warn');
+    });
+
     await loadFromSheet(); applyFilter();   // 갱신된 I열 다시 로드 → 마진율 재계산
   } catch (e) {
     hideOv();
