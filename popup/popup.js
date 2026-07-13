@@ -2552,31 +2552,38 @@ function renderFormulaBox(r, isNoMargin) {
 // ══════════════════════════════════════════
 //  🚚 배송사 관리
 // ══════════════════════════════════════════
-// ★ 기본 요율표 시드 — 사용자 실제 배대지 요율표(원화, 무게 올림 조회)
-//   설정에서 [요율표 CSV 가져오기]로 갱신 가능 (배대지/사용자마다 다름)
-const DEFAULT_CARRIERS = [
-  { id:'kse', name:'KSE', rates:[{uptoKg:0.1,fee:4680},{uptoKg:0.25,fee:5348},{uptoKg:0.5,fee:5921},{uptoKg:0.75,fee:6685},{uptoKg:1.0,fee:7163},{uptoKg:1.25,fee:7449},{uptoKg:1.5,fee:7927},{uptoKg:1.75,fee:8404},{uptoKg:2.0,fee:8977},{uptoKg:2.5,fee:10410},{uptoKg:3.0,fee:11432},{uptoKg:3.5,fee:12434},{uptoKg:4.0,fee:13389},{uptoKg:4.5,fee:14306},{uptoKg:5.0,fee:15252},{uptoKg:5.5,fee:17247},{uptoKg:6.0,fee:18202},{uptoKg:6.5,fee:19129},{uptoKg:7.0,fee:20045},{uptoKg:7.5,fee:20962},{uptoKg:8.0,fee:21879},{uptoKg:8.5,fee:22891},{uptoKg:9.0,fee:23818},{uptoKg:9.5,fee:24735},{uptoKg:10.0,fee:25632},{uptoKg:10.5,fee:28316},{uptoKg:11.0,fee:29233},{uptoKg:11.5,fee:30216},{uptoKg:12.0,fee:31171},{uptoKg:12.5,fee:32088},{uptoKg:13.0,fee:33005},{uptoKg:13.5,fee:33922},{uptoKg:14.0,fee:34877},{uptoKg:14.5,fee:35793},{uptoKg:15.0,fee:36720},{uptoKg:15.5,fee:37636},{uptoKg:16.0,fee:38553},{uptoKg:16.5,fee:39566},{uptoKg:17.0,fee:40482},{uptoKg:17.5,fee:41399},{uptoKg:18.0,fee:42326},{uptoKg:18.5,fee:43281},{uptoKg:19.0,fee:44197},{uptoKg:19.5,fee:45114},{uptoKg:20.0,fee:46031},{uptoKg:20.5,fee:40063},{uptoKg:21.0,fee:50520},{uptoKg:21.5,fee:51503},{uptoKg:22.0,fee:52420},{uptoKg:22.5,fee:53337},{uptoKg:23.0,fee:54292},{uptoKg:23.5,fee:55209},{uptoKg:24.0,fee:56135},{uptoKg:24.5,fee:57052},{uptoKg:25.0,fee:58007},{uptoKg:25.5,fee:58924},{uptoKg:26.0,fee:59840},{uptoKg:26.5,fee:60814},{uptoKg:27.0,fee:61769},{uptoKg:27.5,fee:62696},{uptoKg:28.0,fee:63613},{uptoKg:28.5,fee:66048},{uptoKg:29.0,fee:65484},{uptoKg:29.5,fee:62581},{uptoKg:30.0,fee:67318}] },
-  { id:'kse_sea', name:'KSE 선편', rates:[{uptoKg:0.1,fee:4298},{uptoKg:0.25,fee:5014},{uptoKg:0.5,fee:5635},{uptoKg:0.75,fee:6494},{uptoKg:1.0,fee:6876},{uptoKg:1.25,fee:7258},{uptoKg:1.5,fee:7736},{uptoKg:1.75,fee:8213},{uptoKg:2.0,fee:8691},{uptoKg:2.5,fee:9073},{uptoKg:3.0,fee:9741},{uptoKg:3.5,fee:10601},{uptoKg:4.0,fee:11174},{uptoKg:4.5,fee:11747},{uptoKg:5.0,fee:12797},{uptoKg:5.5,fee:13943},{uptoKg:6.0,fee:14612},{uptoKg:6.5,fee:15376},{uptoKg:7.0,fee:16044},{uptoKg:7.5,fee:16808},{uptoKg:8.0,fee:17477},{uptoKg:8.5,fee:18145},{uptoKg:9.0,fee:18909},{uptoKg:9.5,fee:19482},{uptoKg:10.0,fee:20246},{uptoKg:10.5,fee:20915},{uptoKg:11.0,fee:21679},{uptoKg:11.5,fee:22347},{uptoKg:12.0,fee:23111},{uptoKg:12.5,fee:23780},{uptoKg:13.0,fee:24448},{uptoKg:13.5,fee:25212},{uptoKg:14.0,fee:25976},{uptoKg:14.5,fee:26549},{uptoKg:15.0,fee:27313},{uptoKg:15.5,fee:28077},{uptoKg:16.0,fee:28841},{uptoKg:16.5,fee:29701},{uptoKg:17.0,fee:30369},{uptoKg:17.5,fee:31133},{uptoKg:18.0,fee:31993},{uptoKg:18.5,fee:32757},{uptoKg:19.0,fee:33521},{uptoKg:19.5,fee:34380},{uptoKg:20.0,fee:35144},{uptoKg:20.5,fee:35908},{uptoKg:21.0,fee:36577},{uptoKg:21.5,fee:37532},{uptoKg:22.0,fee:38009},{uptoKg:22.5,fee:38678},{uptoKg:23.0,fee:39346},{uptoKg:23.5,fee:40779},{uptoKg:24.0,fee:41065},{uptoKg:24.5,fee:41352},{uptoKg:25.0,fee:42020},{uptoKg:25.5,fee:42593},{uptoKg:26.0,fee:43453},{uptoKg:26.5,fee:44217},{uptoKg:27.0,fee:44885},{uptoKg:27.5,fee:45554},{uptoKg:28.0,fee:46222},{uptoKg:28.5,fee:46891},{uptoKg:29.0,fee:47368},{uptoKg:29.5,fee:47559},{uptoKg:30.0,fee:48610}] },
-  { id:'kse_light_air', name:'KSE LIGHT 항공', rates:[{uptoKg:0.1,fee:3343},{uptoKg:0.25,fee:3820},{uptoKg:0.5,fee:4393},{uptoKg:0.75,fee:4680},{uptoKg:1.0,fee:5062}] },
-  { id:'kse_light_sea', name:'KSE LIGHT 선편', rates:[{uptoKg:0.1,fee:3343},{uptoKg:0.25,fee:3820},{uptoKg:0.5,fee:4393},{uptoKg:0.75,fee:4680},{uptoKg:1.0,fee:5062}] },
-  { id:'mir_reg', name:'MIR REG', rates:[{uptoKg:0.1,fee:4441},{uptoKg:0.3,fee:5062},{uptoKg:0.5,fee:5730},{uptoKg:0.7,fee:6208},{uptoKg:1.0,fee:6704},{uptoKg:1.5,fee:7736},{uptoKg:2.0,fee:8643},{uptoKg:2.5,fee:10075},{uptoKg:3.0,fee:11126},{uptoKg:3.5,fee:12272},{uptoKg:4.0,fee:13275},{uptoKg:4.5,fee:14230},{uptoKg:5.0,fee:15166},{uptoKg:5.5,fee:17372},{uptoKg:6.0,fee:18336},{uptoKg:6.5,fee:19301},{uptoKg:7.0,fee:20265},{uptoKg:7.5,fee:21230},{uptoKg:8.0,fee:22194},{uptoKg:8.5,fee:23159},{uptoKg:9.0,fee:24123},{uptoKg:9.5,fee:25088},{uptoKg:10.0,fee:26052}] }
-];
+// ★ 배대지 요율 정본 = common/ship_rates.js (QS). popup은 자체 요율표를 갖지 않는다.
+//   예전엔 DEFAULT_CARRIERS라는 ₩ 요율표가 여기 박혀 있었는데, 값에 **환율 9.55가
+//   구워져** 있었다(공식 750¥ → 7,163₩ = 750×9.551). 그래서 설정에서 환율을 바꿔도
+//   이 표는 절대 따라오지 않았고, 큐렌즈·GAS가 9.7을 쓰는 동안 큐토만 9.55를 썼다.
+//   요율표 사본을 다시 만들지 말 것.
+// ══════════════════════════════════════════
+
+// 배송사 id ↔ 정본명 (id는 select value·저장값 호환 위해 유지)
+const _CARRIER_ID_MAP = {
+  'KSE': 'kse', 'KSE 선편': 'kse_sea', 'KSE LIGHT 항공': 'kse_light_air',
+  'KSE LIGHT 선편': 'kse_light_sea', 'MIR REG': 'mir_reg'
+};
+const _CARRIER_NAME_BY_ID = Object.fromEntries(
+  Object.entries(_CARRIER_ID_MAP).map(([name, id]) => [id, name])
+);
 
 async function loadCarriers() {
-  const d = await chrome.storage.local.get(['q10_carriers','q10_carrier_selected']);
-  let carriers = d.q10_carriers;
-  if (!carriers || !Array.isArray(carriers) || carriers.length === 0) {
-    carriers = DEFAULT_CARRIERS;
-    chrome.storage.local.set({ q10_carriers: carriers });
-  }
   const sel = document.getElementById('carrierSelect');
   if (!sel) return;
-  // 옵션 라벨: 배송사명만 (부가 정보는 carrierFeeHint에서 별도 표시)
-  sel.innerHTML = carriers.map(c => {
-    return `<option value="${c.id}">${c.name}</option>`;
-  }).join('');
-  if (d.q10_carrier_selected) sel.value = d.q10_carrier_selected;
-  // 자동 산정 표시 갱신
+
+  // 배송사 목록 = 정본 5종 고정. 요율표에 없는 배송사는 애초에 고를 수 없어야 한다.
+  sel.innerHTML = QS.CANONICAL
+    .map(name => `<option value="${_CARRIER_ID_MAP[name]}">${name}</option>`)
+    .join('');
+
+  // 저장된 계약단가(큐렌즈와 공유하는 키)를 요율 정본 위에 얹는다.
+  const d = await chrome.storage.local.get(['q10_carrier_selected', 'lensShipRatesV2']);
+  if (d.lensShipRatesV2) QS.setOverride(d.lensShipRatesV2);
+  if (d.q10_carrier_selected && _CARRIER_NAME_BY_ID[d.q10_carrier_selected]) {
+    sel.value = d.q10_carrier_selected;
+  }
+
   await updateCarrierFeeHint();
 }
 
@@ -2602,9 +2609,17 @@ async function updateCarrierFeeHint() {
     if (typeof calcPrices === 'function') calcPrices();
     return;
   }
-  const baseFee = await calcShippingFeeByCarrier(weightKg, sel.value);
-  // ★ 유류할증료(FSC) 계산 — 동일하게 입력 무게 그대로
-  const fsc = await calcFuelSurchargeKrw(weightKg, baseFee);
+  const rate    = shipRateResult(weightKg, sel.value);
+  const baseFee = calcShippingFeeByCarrier(weightKg, sel.value);
+
+  // ★ 유류할증료(FSC) — **선편은 0.** 선편은 항공유를 쓰지 않아 유류할증 대상이 아니고,
+  //   실제 청구서 35건에도 유류할증 항목 자체가 없었다(협의단가 net).
+  //   시트 ShipRates!D1(선편 1,000₩/kg)은 레거시라 값은 두되 코드에서 0으로 강제한다.
+  const carrierName = _CARRIER_NAME_BY_ID[sel.value] || '';
+  const fsc = QS.isSea(carrierName)
+    ? { amount: 0, unit: '', month: '', formula: '선편 — 유류할증 없음' }
+    : await calcFuelSurchargeKrw(weightKg, baseFee);
+
   // ★ 캐시에 저장 → calcPrices가 사용
   S.intlShippingKrw = baseFee || 0;
   S.fuelSurchargeKrw = fsc.amount || 0;
@@ -2631,8 +2646,10 @@ async function updateCarrierFeeHint() {
       chrome.tabs.create({ url: chrome.runtime.getURL('pages/settings.html') });
     });
   } else {
+    // 왜 못 구했는지 밝힌다. 0원을 조용히 마진에 넣으면 배대지비용이 공짜인 셈이 된다.
     text.innerHTML = `
-      <span style="color:var(--text3);font-size:11px">⚠️ ${weightG}g에 해당하는 요율표 없음 — 설정에서 배송요율표를 업로드해주세요</span>
+      <span style="color:var(--orange);font-size:11px;font-weight:700">⚠️ 국제배송비 산출 불가</span>
+      <br><small style="color:var(--text3);font-size:10px">${QS.reasonText(rate)} — 마진 계산에 배대지비용이 0원으로 잡힙니다</small>
     `;
     hint.style.display = 'block';
   }
@@ -2686,203 +2703,90 @@ function closeCarrierModal() {
   document.getElementById('carrierModal')?.classList.remove('show');
 }
 
-async function renderCarrierList() {
-  const d = await chrome.storage.local.get('q10_carriers');
-  const carriers = d.q10_carriers || DEFAULT_CARRIERS;
+// 요율표 확인용 **읽기 전용** 목록.
+//  ★ 예전엔 여기서 ₩ 구간을 손으로 CRUD 할 수 있었고, 그 편집분이
+//    chrome.storage(q10_carriers)에 저장돼 공식 요율표를 덮었다. 그게 "네 번째
+//    요율표"가 계속 되살아나던 통로였다. 요율은 공식표(QS) + 계약단가 CSV로만 바뀐다.
+function renderCarrierList() {
   const list = document.getElementById('carrierList');
   if (!list) return;
-  list.innerHTML = carriers.map((c, i) => {
-    const hasTable = Array.isArray(c.rates) && c.rates.length > 0;
-    const tableRows = (c.rates || []).map((r, ri) => `
-      <tr>
-        <td><input type="number" class="cr-w" data-i="${i}" data-r="${ri}" value="${r.uptoKg}" step="0.1" min="0.1" style="width:60px;background:var(--bg4);border:1px solid var(--border);color:var(--text);padding:3px 6px;border-radius:4px;font-size:11px"> kg 까지</td>
-        <td><input type="number" class="cr-f" data-i="${i}" data-r="${ri}" value="${r.fee}" min="0" style="width:80px;background:var(--bg4);border:1px solid var(--border);color:var(--text);padding:3px 6px;border-radius:4px;font-size:11px"> 원</td>
-        <td><button class="cr-del-row" data-i="${i}" data-r="${ri}" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:13px">🗑️</button></td>
-      </tr>`).join('');
+  const ex = +document.getElementById('exchangeRate')?.value || QM.DEFAULTS.exchangeRate;
+
+  list.innerHTML = QS.CANONICAL.map(name => {
+    const rows   = QS.RATES[name] || [];
+    const isCtr  = !!(QS.OVERRIDE && QS.OVERRIDE[name]);
+    const table  = isCtr ? QS.OVERRIDE[name] : rows;
+    const srcTag = isCtr
+      ? `<span style="background:rgba(31,217,106,.15);color:var(--green);padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700">계약단가</span>`
+      : `<span style="background:rgba(136,136,170,.15);color:var(--text2);padding:1px 6px;border-radius:4px;font-size:10px">공식 요율표</span>`;
+    const seaTag = QS.isSea(name)
+      ? `<span style="color:var(--text3);font-size:10px;margin-left:4px">선편 · 유류할증 없음</span>` : '';
+
+    const preview = table.slice(0, 4)
+      .map(([kg, jpy]) => `${kg}kg ¥${jpy.toLocaleString()}`).join(' · ');
 
     return `
-    <div class="carrier-list-item" style="flex-direction:column;align-items:stretch;gap:8px">
+    <div class="carrier-list-item" style="flex-direction:column;align-items:stretch;gap:4px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <div>
-          <span class="carrier-list-name">${c.name}</span>
-          <span class="carrier-list-fee">${hasTable ? `구간별 ${c.rates.length}단계` : (c.feePerKg ? `${c.feePerKg.toLocaleString()}원/kg` : '요율 없음')}</span>
-        </div>
-        <div class="carrier-list-actions">
-          <button data-i="${i}" data-action="toggle-table" style="padding:4px 8px;font-size:11px;border-radius:5px;cursor:pointer;border:1px solid var(--border);background:rgba(167,139,250,.15);color:#a78bfa">${hasTable ? '📊 구간 편집' : '📊 구간별 요율 추가'}</button>
-          <button class="del-btn" data-idx="${i}" data-action="del">🗑️</button>
-        </div>
+        <span class="carrier-list-name">${name}${seaTag}</span>
+        ${srcTag}
       </div>
-      ${hasTable ? `
-      <div class="cr-rate-table" style="background:var(--bg4);border:1px solid var(--border);border-radius:7px;padding:8px">
-        <div style="font-size:11px;color:var(--text2);margin-bottom:6px">📦 무게 구간별 요율표 <small style="color:var(--text3)">(가벼운 것부터, 마지막 행은 그 이상의 무게에도 적용)</small></div>
-        <table style="width:100%;border-collapse:collapse;font-size:11px">
-          <tbody>${tableRows}</tbody>
-        </table>
-        <div style="display:flex;gap:4px;margin-top:6px;align-items:center">
-          <button class="cr-add-row" data-i="${i}" style="padding:3px 8px;font-size:11px;background:rgba(31,217,106,.15);border:1px solid rgba(31,217,106,.4);color:var(--green);border-radius:4px;cursor:pointer">+ 구간 추가</button>
-          <small style="color:var(--text3);margin-left:auto">예: 0.5kg 6000원 / 1kg 9000원 / 2kg 14000원</small>
-        </div>
-      </div>` : ''}
-    </div>
-  `;}).join('');
-
-  // 토글: 구간 편집 시작/종료
-  list.querySelectorAll('button[data-action="toggle-table"]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const idx = +btn.dataset.i;
-      const d2 = await chrome.storage.local.get('q10_carriers');
-      const cs = d2.q10_carriers || DEFAULT_CARRIERS;
-      if (!cs[idx].rates || cs[idx].rates.length === 0) {
-        // 기본 구간 3단계 자동 생성
-        cs[idx].rates = [
-          { uptoKg: 0.5, fee: cs[idx].feePerKg ? Math.round(cs[idx].feePerKg * 0.5) : 6000 },
-          { uptoKg: 1.0, fee: cs[idx].feePerKg || 9000 },
-          { uptoKg: 2.0, fee: cs[idx].feePerKg ? cs[idx].feePerKg * 2 : 14000 }
-        ];
-      } else {
-        // 다시 누르면 구간표 비활성 (단순 단가만 사용)
-        cs[idx].rates = [];
-      }
-      await chrome.storage.local.set({ q10_carriers: cs });
-      renderCarrierList();
-      loadCarriers();
-    });
-  });
-
-  // 행 추가
-  list.querySelectorAll('.cr-add-row').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const idx = +btn.dataset.i;
-      const d2 = await chrome.storage.local.get('q10_carriers');
-      const cs = d2.q10_carriers || DEFAULT_CARRIERS;
-      const last = (cs[idx].rates || []).slice(-1)[0];
-      const nextW = last ? Math.round((last.uptoKg + 1) * 10) / 10 : 1;
-      const nextFee = last ? last.fee + 5000 : 5000;
-      cs[idx].rates = [...(cs[idx].rates || []), { uptoKg: nextW, fee: nextFee }];
-      await chrome.storage.local.set({ q10_carriers: cs });
-      renderCarrierList();
-    });
-  });
-
-  // 행 삭제
-  list.querySelectorAll('.cr-del-row').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const idx = +btn.dataset.i;
-      const ri  = +btn.dataset.r;
-      const d2 = await chrome.storage.local.get('q10_carriers');
-      const cs = d2.q10_carriers || DEFAULT_CARRIERS;
-      cs[idx].rates.splice(ri, 1);
-      await chrome.storage.local.set({ q10_carriers: cs });
-      renderCarrierList();
-    });
-  });
-
-  // 무게/요율 변경 (즉시 저장)
-  const saveRow = async (carrierIdx, rowIdx, key, val) => {
-    const d2 = await chrome.storage.local.get('q10_carriers');
-    const cs = d2.q10_carriers || DEFAULT_CARRIERS;
-    if (cs[carrierIdx]?.rates?.[rowIdx]) {
-      cs[carrierIdx].rates[rowIdx][key] = val;
-      await chrome.storage.local.set({ q10_carriers: cs });
-    }
-  };
-  list.querySelectorAll('.cr-w').forEach(inp => {
-    inp.addEventListener('change', () => saveRow(+inp.dataset.i, +inp.dataset.r, 'uptoKg', +inp.value));
-  });
-  list.querySelectorAll('.cr-f').forEach(inp => {
-    inp.addEventListener('change', () => saveRow(+inp.dataset.i, +inp.dataset.r, 'fee', +inp.value));
-  });
-
-  // 삭제 버튼
-  list.querySelectorAll('button[data-action="del"]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const idx = +btn.dataset.idx;
-      if (!confirm(`${carriers[idx].name}을(를) 삭제할까요?`)) return;
-      carriers.splice(idx, 1);
-      await chrome.storage.local.set({ q10_carriers: carriers });
-      renderCarrierList();
-      loadCarriers();
-    });
-  });
+      <small style="color:var(--text3);font-size:11px;line-height:1.5">
+        ${table.length}개 구간 · ${preview}${table.length > 4 ? ' …' : ''}
+        <br>원화 환산은 정본환율 ${ex} 적용 (요율표는 ¥ 기준)
+      </small>
+    </div>`;
+  }).join('');
 }
 
 // ──────────────────────────────────────────
 //  📦 배송사 요율 → 실제 배송비 계산
 //  무게(kg)와 선택된 배송사로 자동 산정
 // ──────────────────────────────────────────
-async function calcShippingFeeByCarrier(weightKg, carrierId) {
-  const d = await chrome.storage.local.get('q10_carriers');
-  const carriers = d.q10_carriers || DEFAULT_CARRIERS;
-  const c = carriers.find(x => x.id === carrierId);
-  if (!c) return 0;
-  // 1) 구간별 요율표 우선
-  if (Array.isArray(c.rates) && c.rates.length > 0) {
-    // 가벼운 순으로 정렬 후 weightKg에 해당하는 구간 찾기
-    const sorted = [...c.rates].sort((a, b) => a.uptoKg - b.uptoKg);
-    for (const r of sorted) {
-      if (weightKg <= r.uptoKg) return r.fee;
-    }
-    // 모든 구간 초과 시 마지막 구간 + 추가 무게에 비례
-    const last = sorted[sorted.length - 1];
-    const prev = sorted[sorted.length - 2] || { uptoKg: 0, fee: 0 };
-    const extraKg = weightKg - last.uptoKg;
-    const perKg = (last.fee - prev.fee) / Math.max(0.1, last.uptoKg - prev.uptoKg);
-    return Math.round(last.fee + extraKg * perKg);
-  }
-  // 2) 단순 단가 (kg당 가격 × 무게)
-  if (c.feePerKg) return Math.round(c.feePerKg * weightKg);
-  return 0;
+// 무게 + 배송사 → 요율 조회 결과 (정본 QS. 계약단가 override가 있으면 그게 우선)
+function shipRateResult(weightKg, carrierId) {
+  return QS.rateJpy(_CARRIER_NAME_BY_ID[carrierId] || carrierId, weightKg);
 }
 
-async function addCarrier() {
-  const name = document.getElementById('newCarrierName')?.value?.trim();
-  const fee  = +document.getElementById('newCarrierFee')?.value || 0;
-  if (!name) { toast('❌ 배송사명을 입력하세요', 'err'); return; }
-  const d = await chrome.storage.local.get('q10_carriers');
-  const carriers = d.q10_carriers || DEFAULT_CARRIERS.slice();
-  const id = name.toLowerCase().replace(/\s+/g, '_').slice(0, 20);
-  carriers.push({ id, name, feePerKg: fee });
-  await chrome.storage.local.set({ q10_carriers: carriers });
-  document.getElementById('newCarrierName').value = '';
-  document.getElementById('newCarrierFee').value = '';
-  renderCarrierList();
-  loadCarriers();
-  toast(`✅ ${name} 추가됨`, 'ok');
+// 무게 + 배송사 → 국제배송비(₩). 요율표는 ¥ 정본이고 환산만 여기서 한다.
+//  ★ 매칭 실패(미지 배송사 / 무게 없음 / 요율표 상한 초과)는 **0**. 호출부가 경고를 띄운다.
+//    예전엔 상한을 넘으면 마지막 두 구간의 기울기로 **선형 외삽해 요금을 지어냈다.**
+//    요율표에 없는 무게의 요금을 발명하지 않는다.
+function calcShippingFeeByCarrier(weightKg, carrierId) {
+  const res = shipRateResult(weightKg, carrierId);
+  if (!res.ok) return 0;
+  const ex = +document.getElementById('exchangeRate')?.value || QM.DEFAULTS.exchangeRate;
+  return Math.round(res.jpy * ex);
 }
 
-// ── 📋 요율표 CSV 가져오기 ───────────────────────────────
-//  형식: 방식, KG_LIMIT, 요금(JPY), 환율, 최종 금액(KRW)
-//  → 방식별로 묶어 { id, name, rates:[{uptoKg, fee(원)}] } 생성 후 q10_carriers 덮어쓰기
-//  배대지/사용자마다 요율표가 다르므로 언제든 재업로드 가능
-const _CARRIER_ID_MAP = {
-  'KSE': 'kse', 'KSE 선편': 'kse_sea', 'KSE LIGHT 항공': 'kse_light_air',
-  'KSE LIGHT 선편': 'kse_light_sea', 'MIR REG': 'mir_reg'
-};
-function _slugCarrierId(name) {
-  return _CARRIER_ID_MAP[name] || name.toLowerCase().replace(/\s+/g, '_').replace(/[^\w가-힣_]/g, '').slice(0, 24) || ('c_' + Date.now());
-}
+// addCarrier() 제거 — 배송사를 손으로 추가하면 요율표에 없는 배송사가 생겨
+// 조용히 0원(또는 엉뚱한 요율)으로 계산된다. 배송사는 QS.CANONICAL 5종 고정.
+// ── 📋 계약단가 CSV 가져오기 ───────────────────────────────
+//  형식: 방식, KG_LIMIT, 요금(JPY), [환율], [최종금액(KRW)]
+//  → **요금(JPY)만** 읽어 QS.setOverride에 얹는다. CSV의 환율·최종금액 컬럼은 무시.
+//  올린 배송사만 공식표를 덮어쓴다. 안 올린 배송사는 공식 요율표 그대로.
+// 반환: { 정본배송사명: [[무게상한kg, 요금¥], ...] }  ← QS.setOverride 형식
 function parseCarrierCsv(text) {
   const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  if (!lines.length) return [];
-  // 헤더 스킵 (첫 줄에 '방식' 또는 'KG' 포함 시)
+  if (!lines.length) return {};
   let start = 0;
   if (/방식|KG_LIMIT|요금|최종/i.test(lines[0])) start = 1;
-  const map = {};  // id → carrier
+
+  const out = {};
   for (let i = start; i < lines.length; i++) {
     const parts = lines[i].split(',');
-    if (parts.length < 5) continue;  // 5컬럼 형식 (콤마 천단위 대비 slice 사용)
-    const method = parts[0].trim();
+    if (parts.length < 3) continue;
+    const canon  = QS.normCarrier(parts[0].trim());
+    if (!canon) continue;                       // 요율표에 없는 배송사는 무시
     const uptoKg = parseFloat(String(parts[1]).replace(/[^0-9.]/g, ''));
-    // 최종 금액(KRW)은 5번째 이후 전부 합침 (천단위 콤마 대비)
-    const krw = parseInt(parts.slice(4).join('').replace(/[^0-9]/g, ''), 10);
-    if (!method || !isFinite(uptoKg) || !isFinite(krw) || krw <= 0) continue;
-    const id = _slugCarrierId(method);
-    if (!map[id]) map[id] = { id, name: method, rates: [] };
-    map[id].rates.push({ uptoKg, fee: krw });
+    // ★ 요금(JPY) = 3번째 컬럼. 예전엔 5번째 '최종금액(KRW)'을 읽어서 CSV에 적힌
+    //   환율이 값에 구워졌다. 원화 환산은 정본환율이 담당한다 — CSV의 환율은 무시.
+    const jpy    = parseFloat(String(parts[2]).replace(/[^0-9.]/g, ''));
+    if (!isFinite(uptoKg) || !isFinite(jpy) || uptoKg <= 0 || jpy <= 0) continue;
+    (out[canon] = out[canon] || []).push([uptoKg, jpy]);
   }
-  const carriers = Object.values(map);
-  carriers.forEach(c => c.rates.sort((a, b) => a.uptoKg - b.uptoKg));
-  return carriers;
+  Object.keys(out).forEach(k => out[k].sort((a, b) => a[0] - b[0]));
+  return out;
 }
 function bindCarrierCsvImport() {
   const btn = document.getElementById('btnImportCarrierCsv');
@@ -2895,21 +2799,25 @@ function bindCarrierCsvImport() {
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const carriers = parseCarrierCsv(String(reader.result || ''));
-        if (!carriers.length) {
-          showErrorModal('요율표를 읽지 못했습니다. CSV 형식(방식, KG_LIMIT, 요금, 환율, 최종 금액)을 확인하세요.');
+        const rates = parseCarrierCsv(String(reader.result || ''));
+        const names = Object.keys(rates);
+        if (!names.length) {
+          showErrorModal('요율표를 읽지 못했습니다.\n\n형식: 방식, KG_LIMIT, 요금(JPY), ...\n배송사명은 ' + QS.CANONICAL.join(' / ') + ' 중 하나여야 합니다.');
           file.value = '';
           return;
         }
-        chrome.storage.local.set({ q10_carriers: carriers }, () => {
+        const applied = QS.setOverride(rates);
+        // ★ 큐렌즈와 **같은 저장키**를 쓴다 — 계약단가는 큐토·큐렌즈가 공유해야
+        //   두 파트의 마진이 갈라지지 않는다.
+        chrome.storage.local.set({ lensShipRatesV2: rates }, () => {
           if (chrome.runtime.lastError) {
             showErrorModal('요율표 저장 실패: ' + chrome.runtime.lastError.message);
             return;
           }
-          const total = carriers.reduce((s, c) => s + c.rates.length, 0);
+          const total = applied.reduce((s, n) => s + rates[n].length, 0);
           renderCarrierList();
           loadCarriers();
-          toast(`✅ 요율표 가져오기 완료 — ${carriers.length}개 배송사 / ${total}개 구간`, 'ok');
+          toast(`✅ 계약단가 적용 — ${applied.join(', ')} / ${total}개 구간`, 'ok');
         });
       } catch (e) {
         showErrorModal('요율표 파싱 오류: ' + e.message);
@@ -3005,8 +2913,7 @@ function bindAll() {
   // ★ 배송사 관리
   document.getElementById('btnCarrierManage')?.addEventListener('click', openCarrierModal);
   document.getElementById('carrierModalClose')?.addEventListener('click', closeCarrierModal);
-  document.getElementById('btnAddCarrier')?.addEventListener('click', addCarrier);
-  bindCarrierCsvImport();  // 📋 요율표 CSV 가져오기
+  bindCarrierCsvImport();  // 📋 계약단가 CSV 가져오기 (수기 추가 버튼은 제거됨)
   // 모달 외부 클릭 시 닫기
   document.getElementById('carrierModal')?.addEventListener('click', e => {
     if (e.target.id === 'carrierModal') closeCarrierModal();
@@ -26032,7 +25939,7 @@ async function syncToSpreadsheet(item, _silent = false) {
   }
 
   const calc = d.calcSettings || {};
-  const exchangeRate = Number(calc.exchangeRate) || 9.55;       // 1엔 = ?원
+  const exchangeRate = Number(calc.exchangeRate) || QM.DEFAULTS.exchangeRate;   // 1엔 = ?원
   const qFeeRate = Number(calc.qFeeRate) || 10;                 // Qoo10 수수료 %
   const packCost = Number(calc.packCost) || 0;                  // 포장비
   const domesticShipping = Number(calc.shippingCost) || 0;      // 국내배송비
