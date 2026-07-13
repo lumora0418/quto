@@ -2710,7 +2710,7 @@ function closeCarrierModal() {
 function renderCarrierList() {
   const list = document.getElementById('carrierList');
   if (!list) return;
-  const ex = +document.getElementById('exchangeRate')?.value || QM.DEFAULTS.exchangeRate;
+  const ex = QM.DEFAULTS.costRate;   // 배대지 원화 환산 = 원가환율
 
   list.innerHTML = QS.CANONICAL.map(name => {
     const rows   = QS.RATES[name] || [];
@@ -2755,8 +2755,10 @@ function shipRateResult(weightKg, carrierId) {
 function calcShippingFeeByCarrier(weightKg, carrierId) {
   const res = shipRateResult(weightKg, carrierId);
   if (!res.ok) return 0;
-  const ex = +document.getElementById('exchangeRate')?.value || QM.DEFAULTS.exchangeRate;
-  return Math.round(res.jpy * ex);
+  // ★ **원가환율**(costRate). 설정 UI의 환율은 매출(판매가) 환산용이라 여기 쓰면 안 된다.
+  //   같은 상수를 양쪽에 쓰면 환율을 올릴 때 마진이 오히려 부풀어(매출↑ > 원가↑)
+  //   가격을 너무 낮게 책정하게 된다.
+  return Math.round(res.jpy * QM.DEFAULTS.costRate);
 }
 
 // addCarrier() 제거 — 배송사를 손으로 추가하면 요율표에 없는 배송사가 생겨

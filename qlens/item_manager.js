@@ -265,8 +265,13 @@ function getRates() {
 function shipKrwToJpy(krw) {
   const v = +krw || 0;
   if (!(v > 0)) return 0;
-  const ex = getRates().exchangeRate || QM.DEFAULTS.exchangeRate;
-  return Math.round(v / ex);
+  return Math.round(v / QM.DEFAULTS.costRate);
+}
+
+// 배대지 ¥ → ₩ (원가 환율). 설정 UI의 환율은 **매출** 환율이므로 여기 쓰면 안 된다.
+function shipJpyToKrw(jpy) {
+  const v = +jpy || 0;
+  return v > 0 ? Math.round(v * QM.DEFAULTS.costRate) : 0;
 }
 
 // ★ v1.9.29: 상품별 수수료율(it.qFeeRate)이 있으면 그 값으로 r을 오버라이드, 없으면 전역 r 그대로
@@ -296,11 +301,12 @@ function calcBasePrice(sourcePriceKrw, shipFeeJpy, marginRate, r, custShipJpy) {
   if (!sourcePriceKrw || sourcePriceKrw <= 0) return 0;
   // ★ 정본 QM.calcMargin — 총원가 대비 마진율로 역산 (분모 = 총원가)
   //   국제배송비는 ¥ 입력이므로 시트 I열과 동일하게 ₩로 환산해 넘긴다.
+  //   ★ 이 환산은 **원가환율**(costRate). 아래 exchangeRate는 **매출환율**로 별개다.
   const res = QM.calcMargin(Object.assign({}, costInputs(), {
     sourcePriceKrw:  sourcePriceKrw,
-    intlShipKrw:     Math.round((shipFeeJpy || r.shipFeeJpy || 0) * r.exchangeRate),
+    intlShipKrw:     shipJpyToKrw(shipFeeJpy || r.shipFeeJpy || 0),
     custShipJpy:     custShipJpy || 0,
-    exchangeRate:    r.exchangeRate,
+    exchangeRate:    r.exchangeRate,   // 매출 환산 전용
     feeRatePct:      r.qFeeRate,
     targetMarginPct: (marginRate || r.marginRate),
   }));
@@ -363,8 +369,8 @@ function calcEventEconomics(sourcePriceKrw, shipFeeJpy, custShipJpy, eventPrice,
   if (mode === 'normal') {
     const res = calculateExactMargin(eventPrice, Object.assign({}, costInputs(), {
       sourcePriceKrw,
-      // 배대지 ₩ = 시트 I열과 동일 계산: round(국제배송비¥ × 환율)
-      intlShipKrw:  Math.round((shipFeeJpy || r.shipFeeJpy || 0) * r.exchangeRate),
+      // 배대지 ₩ = 시트 I열과 동일 계산: 국제배송비¥ × **원가환율**
+      intlShipKrw:  shipJpyToKrw(shipFeeJpy || r.shipFeeJpy || 0),
       custShipJpy:  custShipJpy || 0,
       feeRatePct:   r.qFeeRate,
       exchangeRate: r.exchangeRate,
@@ -1771,7 +1777,7 @@ function _itemToSheetPayload(p, r) {
     // I열: 배대지비용(₩) = shipFee(¥)×환율, 비면 무게 기반 자동
     shipFee:     (() => {
       const jpy = p.shipFee > 0 ? p.shipFee : (p.weight > 0 ? calcShipFromWeight(p.weight, p.carrier) : 0);
-      return jpy > 0 ? Math.round(jpy * r.exchangeRate) : 0;
+      return shipJpyToKrw(jpy);   // 원가환율 (설정의 매출환율 아님)
     })(),
     carrier:     p.carrier      || '',
     marginRate:  p.marginRate   || '',

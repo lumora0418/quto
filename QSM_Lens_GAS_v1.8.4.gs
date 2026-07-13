@@ -116,7 +116,7 @@ function _findDuplicateRow(sheet,name,url,mapping){
 }
 function _applyFormulas(sheet,row,mapping,data){
   const get=key=>{const m=mapping.find(x=>x.dataKey===key);return m?sheet.getRange(row,m.col).getA1Notation():'';};
-  const exch=data.exchangeRate||9.5;
+  const exch=data.exchangeRate||9.5;   // 매출 환율 (QM.DEFAULTS.exchangeRate)
   const cP=get('판매가_엔'),cS=get('고객배송비_엔'),cRev=get('매출_원');
   const cSrc=get('소싱판매가_원'),cIntl=get('국제배송비_원'),cFee=get('큐텐수수료_원');
   const cDom=get('국내배송비_원'),cTotal=get('총비용_원'),cVat=get('부가세환급_9');
@@ -749,7 +749,10 @@ function lensInitSheets(ss){
     if(!cfg) cfg=ss.insertSheet('QSM_Lens_Config'); else cfg.clear();
     cfg.getRange('A1:B10').setValues([
       ['⚙️ QLens 설정 v1.5b', ''],
-      ['환율 (1¥ = ?₩)',          9.7],  // B2 ★ common/margin.js QM.DEFAULTS.exchangeRate 와 동일해야 함
+      ['환율 (1¥ = ?₩)',          9.5],  // B2 = **매출** 환율 (판매가·수수료 ¥→₩)
+                                          //  ★ QM.DEFAULTS.exchangeRate 와 동일해야 함.
+                                          //  배대지(원가) 환율은 별개 — ShipRates!F1(9.7).
+                                          //  올리면 원화 매출이 커져 마진이 부풀므로 보수적으로 낮게.
       ['큐텐 수수료 (%)',          13],   // B3 ★ 확정 13% (실측 중앙값 12.5%, 보수적 안전마진). AC열 상품별 율 우선
       ['메가포 포인트율 (%)',      10],   // B4
       ['메가와리 할인율 (%)',      20],   // B5
@@ -975,7 +978,7 @@ function _createGuideSheet(ss){
 //  [1행] ── 유류할증료 Config ────────────────────────────────────
 //    A1: "🛢 유류할증료(항공, ¥/kg)" | B1: 216 (매달 1일 업데이트)
 //    C1: "🛢 유류할증료(선편, ¥/kg)" | D1: 100
-//    E1: "💱 기본 환율(₩/¥)"         | F1: 9.55
+//    E1: "💱 원가환율(₩/¥)"           | F1: 9.7  (= QM.DEFAULTS.costRate)
 //    G1: "📅 마지막 업데이트"         | H1: 날짜
 //  [2행] ── 컬럼 헤더 ────────────────────────────────────────────
 //    A: 배송사 | B: KG상한 | C: 기본요금(¥) | D: 유류할증(¥) | E: 합계(¥) | F: 환율 | G: 최종(₩) | H: 메모
@@ -1001,8 +1004,10 @@ function _createShipRatesSheet(ss) {
   sheet.getRange('C1').setValue('🛢 유류할증료 선편(₩/kg)');
   sheet.getRange('D1').setValue(1000).setFontWeight('bold').setFontSize(13)
     .setBackground('#fff3cd').setFontColor('#856404').setNumberFormat('"₩"#,##0');
-  sheet.getRange('E1').setValue('💱 환율(₩/¥)');
-  sheet.getRange('F1').setValue(9.55).setFontWeight('bold').setFontSize(13)
+  // ★ F1 = **원가** 환율 (배대지 요율 ¥→₩). QM.DEFAULTS.costRate 와 동일해야 함.
+  //   매출 환율(Config!B2)과 **다른 값**이다 — 올리면 원가가 커져 보수적이 된다.
+  sheet.getRange('E1').setValue('💱 원가환율(₩/¥)');
+  sheet.getRange('F1').setValue(9.7).setFontWeight('bold').setFontSize(13)
     .setBackground('#cfe2ff').setFontColor('#084298').setNumberFormat('0.00');
   sheet.getRange('G1').setValue('📅 마지막업데이트');
   sheet.getRange('H1').setValue(new Date().toLocaleDateString('ko-KR'))
@@ -1388,7 +1393,7 @@ function _loadShipRateTable(ss) {
       baseJpy:      +row[2] || 0,
       surchargeKrw: +row[3] || 0,
       totalKrw:     +row[4] || 0,
-      rate:         +row[5] || 9.55,
+      rate:         +row[5] || 9.7,     // F1 미설정 시 원가환율 기본값
       finalKrw,
     });
   }
