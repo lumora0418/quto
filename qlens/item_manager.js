@@ -5203,34 +5203,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  // ★ 정본 환율 1회성 복구 — 스팟 시세가 calcSettings에 박힌 것을 되돌린다 (QM.migrateCanonFx).
+  //   ⚠️ 예전엔 "저장값이 캐시된 스팟과 같으면 오염"으로 판별했는데, **스팟은 매일 움직여서**
+  //     찍힌 날의 시세와 오늘 시세가 달라 판별이 통째로 빗나갔다. 움직이는 값을 증거로 삼은
+  //     게 잘못. 이제 1회성 플래그로 판단한다 — 딱 한 번만 정본으로 되돌리고, 이후 손으로
+  //     넣는 값은 그대로 유지된다.
+  const _fx = await QM.migrateCanonFx();
+  if (_fx.changed) log(`환율 정본 복구: ${_fx.from} → ${_fx.to} (스팟 시세가 계산값에 섞여 있었습니다)`, 'ok');
+
   // 환율 + 기본 배송비(¥) 자동 로드
   const cfg = await storageGet(['calcSettings']);
   _calcCosts = cfg.calcSettings || {};   // ★ 정본 비용 기준값 (costInputs)
   // ★ 환율 — 저장값이 없으면 정본 QM.DEFAULTS.exchangeRate(9.7).
   //   HTML에 value="9.5"가 박혀 있던 탓에 시트는 9.7로 계산하는데 화면만 9.5로 남아
   //   마진율이 실제보다 비관적으로 표시됐다. HTML의 숫자를 없애고 정본을 여기서 주입한다.
-  //
-  // ★ 스팟 환율 오염 정리 — 큐토가 실시간 시세를 계산용 입력칸에 찍던 시절, 그 값이
-  //   calcSettings에 저장돼 여기까지 전파됐다(시트 9.7 ↔ 화면 9.72 → 마진 갈라짐).
-  //   저장된 환율이 **캐시된 스팟 시세와 같으면** 사용자가 넣은 값이 아니라 자동 스탬프의
-  //   흔적이다 → 정본으로 되돌린다. 손으로 넣은 값은 스팟과 일치할 리 없으므로 보존된다.
-  {
-    const spotData = await storageGet(['q10_exchange_rate']);
-    const spot   = +spotData.q10_exchange_rate || 0;
-    const stored = +cfg.calcSettings?.exchangeRate || 0;
-    const canon  = QM.DEFAULTS.exchangeRate;
-    let useRate  = stored || canon;
-
-    if (stored > 0 && Math.abs(stored - canon) > 1e-9 && spot > 0
-        && stored.toFixed(2) === spot.toFixed(2)) {
-      useRate = canon;
-      const next = Object.assign({}, cfg.calcSettings, { exchangeRate: canon });
-      await storageSet({ calcSettings: next });
-      _calcCosts = next;
-      log(`스팟 환율 오염 감지 — 저장값 ${stored}가 시세와 동일. 정본 ${canon}으로 복구함.`, 'ok');
-    }
-    document.getElementById('rExchangeRate').value = useRate;
-  }
+  document.getElementById('rExchangeRate').value =
+    +cfg.calcSettings?.exchangeRate || QM.DEFAULTS.exchangeRate;
   // rShipFee = 국제배송비 기본값(¥).
   //  ★ 예전엔 shipFeeJpy가 없으면 calcSettings.shippingCost를 ÷9.5 해서 넣었는데,
   //    shippingCost는 **국내배송비**(settings.js: setDomesticShipping, 기본 1,000₩)다.
