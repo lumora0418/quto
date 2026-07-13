@@ -1553,10 +1553,26 @@ function lensGetShipConfig(ss) {
     return { ok: false, error: 'ShipRates!B1(항공 유류할증 ₩/kg)이 비어 있음 — 배대지 업체 공지값을 입력하세요' };
   }
 
+  // ★ 매출환율(Config!B2) · 큐텐수수료율(Config!B3)도 함께 돌려준다.
+  //   시트가 정본이고 확장은 읽어서 캐시만 한다 — 확장에서 손으로 바꿀 수 있게 두면
+  //   시트와 갈라져 큐렌즈 마진과 시트 마진이 안 맞는다(유류할증에서 겪은 것과 같은 문제).
+  const conf = ss.getSheetByName('QSM_Lens_Config');
+  if (!conf) return { ok: false, error: 'Config 시트 없음 — 시트 초기화를 먼저 실행하세요' };
+  const exchangeRate = +conf.getRange('B2').getValue() || 0;   // 매출환율 (판매가·수수료 ¥→₩)
+  const feeRatePct   = +conf.getRange('B3').getValue() || 0;   // 큐텐 수수료 %
+  if (!(exchangeRate > 0)) {
+    return { ok: false, error: 'Config!B2(매출환율)가 비어 있음 — 9.7을 입력하세요' };
+  }
+  if (!(feeRatePct > 0)) {
+    return { ok: false, error: 'Config!B3(큐텐수수료%)가 비어 있음 — 13을 입력하세요' };
+  }
+
   return {
     ok: true,
     fscAirKrwPerKg: +rawFsc || 0,   // 명시적 0은 정상값 (유류할증 없는 달)
-    costRate: costRate,
+    costRate: costRate,             // ShipRates!F1 — 배대지 ¥→₩
+    exchangeRate: exchangeRate,     // Config!B2   — 매출 ¥→₩
+    feeRatePct: feeRatePct,         // Config!B3
     fetchedAt: new Date().toISOString(),
   };
 }

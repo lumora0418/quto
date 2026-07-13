@@ -80,7 +80,9 @@
     _cache = {
       ok: true,
       fscAirKrwPerKg: +res.fscAirKrwPerKg || 0,   // 명시적 0은 정상값 (유류할증 없는 달)
-      costRate:       +res.costRate || 0,
+      costRate:       +res.costRate || 0,         // ShipRates!F1 — 배대지 ¥→₩
+      exchangeRate:   +res.exchangeRate || 0,     // Config!B2   — 매출 ¥→₩ (★ 시트가 정본)
+      feeRatePct:     +res.feeRatePct || 0,       // Config!B3
       fetchedAt:      res.fetchedAt || new Date().toISOString(),
     };
 
@@ -133,23 +135,46 @@
     };
   };
 
-  /** 배대지 원가환율 — 시트 F1이 정본. 캐시가 없으면 QM.DEFAULTS.costRate로 폴백. */
-  //  ⚠️ 여기만 폴백을 허용하는 이유: 원가환율은 코드 상수(QM.DEFAULTS.costRate = 9.7)와
-  //     시트 F1이 **같은 값이어야 한다**고 이미 정본으로 못 박혀 있다. 유류할증 단가는
-  //     매월 바뀌므로 코드가 알 수 없지만, 환율은 코드가 정본값을 안다.
+  /* ── 환율·수수료율: **시트가 정본**, 코드 상수는 시트를 못 읽을 때의 폴백 ──
+     ⚠️ 여기만 폴백을 허용하는 이유: 유류할증 단가는 매월 바뀌어 코드가 알 수 없지만,
+        환율·수수료율은 코드가 정본값(QM.DEFAULTS)을 알고 있고 시트와 **같아야 한다**고
+        이미 못 박혀 있다. 그래도 값이 갈리면 *Mismatch()가 잡아낸다. */
+
+  /** 배대지 원가환율 — 시트 ShipRates!F1 */
   QC.costRate = function () {
     if (QC.ready() && _cache.costRate > 0) return _cache.costRate;
     return (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.costRate : 9.7;
   };
 
-  /** 시트 F1과 코드 상수가 어긋났는지 — 어긋나면 마진이 갈라진다. */
+  /** 매출환율 — 시트 Config!B2 (판매가·수수료 ¥→₩) */
+  QC.exchangeRate = function () {
+    if (QC.ready() && _cache.exchangeRate > 0) return _cache.exchangeRate;
+    return (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.exchangeRate : 9.7;
+  };
+
+  /** 큐텐 수수료율(%) — 시트 Config!B3 */
+  QC.feeRatePct = function () {
+    if (QC.ready() && _cache.feeRatePct > 0) return _cache.feeRatePct;
+    return (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.feeRatePct : 13;
+  };
+
+  function _mismatch(sheetVal, codeVal) {
+    if (!codeVal || !(sheetVal > 0)) return null;
+    return Math.abs(sheetVal - codeVal) > 1e-9 ? { sheet: sheetVal, code: codeVal } : null;
+  }
+
+  /** 시트 F1(원가환율)과 코드 상수가 어긋났는지 — 어긋나면 마진이 갈라진다. */
   QC.costRateMismatch = function () {
     if (!QC.ready()) return null;
-    var code = (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.costRate : null;
-    if (!code || !(_cache.costRate > 0)) return null;
-    return Math.abs(_cache.costRate - code) > 1e-9
-      ? { sheet: _cache.costRate, code: code }
-      : null;
+    var D = root.QM && root.QM.DEFAULTS;
+    return D ? _mismatch(_cache.costRate, D.costRate) : null;
+  };
+
+  /** 시트 B2(매출환율)와 코드 상수가 어긋났는지 */
+  QC.exchangeRateMismatch = function () {
+    if (!QC.ready()) return null;
+    var D = root.QM && root.QM.DEFAULTS;
+    return D ? _mismatch(_cache.exchangeRate, D.exchangeRate) : null;
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = QC;

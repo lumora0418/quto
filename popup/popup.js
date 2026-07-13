@@ -594,21 +594,10 @@ function initCalc() {
     // ★ 환율 — 저장값이 없으면 정본 QM.DEFAULTS.exchangeRate(9.7). HTML에 숫자를 박아두지 않는다.
     //   (예전엔 popup.html/sidepanel.html에 value="9.5"가 박혀 있어, 정본을 9.7로 올려도
     //    입력칸이 비지 않으니 `|| QM.DEFAULTS` 폴백이 영원히 발동하지 않았다)
-    {
-      const _ex = document.getElementById('exchangeRate');
-      if (_ex) _ex.value = (s.exchangeRate !== undefined && s.exchangeRate !== '')
-        ? s.exchangeRate : QM.DEFAULTS.exchangeRate;
-    }
-    // ★ 정본 환율 1회성 복구 (QM.migrateCanonFx) — 스팟 시세가 calcSettings에 박힌 것을 되돌린다.
-    //   ⚠️ 예전엔 "저장값이 캐시된 스팟과 같으면 오염"으로 판별했는데, **스팟은 매일 움직여서**
-    //     찍힌 날의 시세와 오늘 시세가 달라 판별이 빗나갔다. 이제 1회성 플래그로 판단한다.
-    QM.migrateCanonFx().then(r => {
-      if (!r.changed) return;
-      const _ex2 = document.getElementById('exchangeRate');
-      if (_ex2) _ex2.value = r.to;
-      if (typeof calcPrices === 'function') calcPrices();
-      toast(`환율을 정본 ${r.to}으로 복구했습니다 (${r.from} → 스팟 시세가 계산값에 섞여 있었습니다)`, 'ok');
-    });
+    // ★ 환율은 **시트 Config!B2가 정본** — storage에 저장된 값을 읽지 않는다.
+    //   QC 캐시가 없으면 QC.exchangeRate()가 코드 정본(QM.DEFAULTS)으로 폴백한다.
+    //   예전엔 storage 값을 읽었는데, 거기 스팟 시세가 박혀 있어 시트(9.7)와 갈라졌다.
+    applyCanonRates();
     if (s.qFeeRate     !== undefined) document.getElementById('qFeeRate').value     = s.qFeeRate;
     if (s.consumptionTaxRate !== undefined) { const _ct = document.getElementById('consumptionTaxRate'); if (_ct) _ct.value = s.consumptionTaxRate; }
     if (s.payFeeRate   !== undefined) document.getElementById('payFeeRate').value   = s.payFeeRate;
@@ -672,6 +661,22 @@ function initCalc() {
 let _lastCalcInputs = null;  // 계산식 박스 재렌더용
 
 // 환율 자동 조회
+/* ★ 시트 정본 요율을 계산용 입력칸에 주입 — 환율(Config!B2) · 수수료율(Config!B3).
+   확장은 이 값을 **소유하지 않는다.** 시트에서 고치고 [🔄 유류할증 갱신]으로 다시 읽는다.
+   확장에서 손으로 바꿀 수 있게 두면 시트와 갈라져 큐토 마진과 시트 마진이 안 맞는다
+   (유류할증에서 겪은 이중출처 문제와 같다). QC 캐시가 없으면 코드 정본으로 폴백한다. */
+function applyCanonRates() {
+  const ex  = document.getElementById('exchangeRate');
+  const fee = document.getElementById('qFeeRate');
+  if (ex)  ex.value  = QC.exchangeRate();
+  if (fee) {
+    fee.value = QC.feeRatePct();
+    fee.readOnly = true;
+    fee.title = `시트 Config!B3 정본 (${QC.feeRatePct()}%). 바꾸려면 시트에서 고치세요.`;
+  }
+  if (typeof calcPrices === 'function') calcPrices();
+}
+
 async function fetchExchangeRate() {
   const refreshIcon = document.getElementById('mcRateRefresh');
   if (refreshIcon) refreshIcon.style.transform = 'rotate(360deg)';
@@ -2639,6 +2644,17 @@ async function refreshShipConfig(silent = false) {
     return r;
   }
 
+  applyCanonRates();   // 시트 정본(환율·수수료율)을 계산 입력칸에 반영
+
+  // ★ 시트 매출환율(Config!B2)이 코드 정본과 어긋나면 마진이 갈라진다.
+  const misEx = QC.exchangeRateMismatch();
+  if (misEx) {
+    console.warn(`[Q10-FX] ⚠️ 매출환율 불일치 — 시트 Config!B2=${misEx.sheet} / 코드 정본=${misEx.code}`);
+    if (!silent) showErrorModal(
+      `⚠️ 매출환율이 어긋나 있습니다.\n\n시트 Config!B2 = ${misEx.sheet}\n코드 정본 = ${misEx.code}\n\n` +
+      `시트 B2를 ${misEx.code}으로 맞춰 주세요.`);
+  }
+
   // ★ 시트 F1(원가환율)이 코드 정본(QM.DEFAULTS.costRate)과 어긋나면 마진이 갈라진다.
   const mis = QC.costRateMismatch();
   if (mis) {
@@ -2908,8 +2924,8 @@ function bindAll() {
       shippingCost: +document.getElementById('shippingCost').value,
       packCost:     +document.getElementById('packCost').value,
       marginRate:   +document.getElementById('marginRate').value,
-      exchangeRate: +document.getElementById('exchangeRate').value || QM.DEFAULTS.exchangeRate,
-      qFeeRate:     +document.getElementById('qFeeRate').value,
+      // ★ exchangeRate / qFeeRate는 저장하지 않는다 — 시트(Config!B2/B3)가 정본이다.
+      //   저장하면 확장 값과 시트 값이 갈라져 마진이 안 맞는다.
       payFeeRate:   +document.getElementById('payFeeRate')?.value || 2.5,
       intlShipCost: +document.getElementById('intlShipCost')?.value || 0,
       vatRefundEnabled: !!document.getElementById('vatRefundEnabled')?.checked,

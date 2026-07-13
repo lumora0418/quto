@@ -201,53 +201,11 @@
     };
   };
 
-  /* ★ 정본 환율 1회성 복구 — calcSettings.exchangeRate에 스팟 시세가 박힌 것을 되돌린다.
-     (브라우저 전용. node에서는 no-op)
-
-     배경: 큐토의 fetchExchangeRate()가 실시간 시세를 계산용 입력칸에 찍던 시절, 그 값이
-     calcSettings에 저장돼 큐렌즈까지 전파됐다(시트 9.7 ↔ 화면 9.72 → 마진 갈라짐).
-     스탬프 자체는 7e28dd0에서 막았지만, **이미 저장된 값**은 남아 있다.
-
-     ⚠️ 처음엔 "저장값이 캐시된 스팟 시세와 같으면 자동 스탬프의 흔적"으로 판별했는데,
-        **스팟은 매일 움직인다.** 9.72가 찍힌 날의 시세와 오늘 캐시된 시세가 달라
-        판별이 통째로 빗나갔다 — 움직이는 값을 증거로 삼은 게 잘못이었다.
-        그래서 움직이지 않는 기준, 즉 **1회성 플래그**로 바꾼다.
-
-     동작: 플래그가 없으면 exchangeRate를 정본으로 되돌리고 플래그를 세운다. 딱 한 번만.
-           이후 사용자가 손으로 넣는 값은 그대로 유지된다(다시는 건드리지 않는다). */
-  QM.FX_MIGRATION_KEY = 'fxCanonMigratedV1';
-
-  QM.migrateCanonFx = function () {
-    return new Promise(function (resolve) {
-      if (typeof chrome === 'undefined' || !chrome.storage) return resolve({ migrated: false });
-
-      chrome.storage.local.get([QM.FX_MIGRATION_KEY, 'calcSettings'], function (d) {
-        if (chrome.runtime.lastError) {
-          console.warn('[QM] FX 마이그레이션 조회 실패:', chrome.runtime.lastError.message);
-          return resolve({ migrated: false });
-        }
-        if (d[QM.FX_MIGRATION_KEY]) return resolve({ migrated: false });   // 이미 완료
-
-        var cur  = d.calcSettings || {};
-        var from = +cur.exchangeRate || 0;
-        var to   = QM.DEFAULTS.exchangeRate;
-
-        var next = {};
-        next.calcSettings = Object.assign({}, cur, { exchangeRate: to });
-        next[QM.FX_MIGRATION_KEY] = true;
-
-        chrome.storage.local.set(next, function () {
-          if (chrome.runtime.lastError) {
-            console.warn('[QM] FX 마이그레이션 저장 실패:', chrome.runtime.lastError.message);
-            return resolve({ migrated: false });
-          }
-          var changed = from > 0 && Math.abs(from - to) > 1e-9;
-          if (changed) console.warn('[QM] 환율 정본 복구: ' + from + ' → ' + to + ' (스팟 시세가 계산값에 섞여 있었습니다)');
-          resolve({ migrated: true, from: from, to: to, changed: changed });
-        });
-      });
-    });
-  };
+  /* ★ 환율 마이그레이션(QM.migrateCanonFx)은 제거됐다.
+     확장은 더 이상 환율을 소유하지 않는다 — **시트 Config!B2가 정본**이고 QC가 읽어온다.
+     storage의 옛 exchangeRate 값은 아무도 읽지 않으므로 되돌릴 대상 자체가 없다.
+     (교훈: 스팟 시세를 계산값에 섞은 게 근본 원인이었고, 그걸 "복구"로 덮으려 한 게
+      두 번째 실수였다. 소유자를 하나로 만드는 게 답이었다.) */
 
   if (typeof module !== 'undefined' && module.exports) module.exports = QM;
 

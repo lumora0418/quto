@@ -247,10 +247,13 @@ async function scrapeTab(targetUrl, fn) {
 ══════════════════════════════════════════════════════ */
 function getRates() {
   return {
-    exchangeRate:       +document.getElementById('rExchangeRate').value       || QM.DEFAULTS.exchangeRate,
+    // ★ 환율·수수료율은 **시트가 정본**(Config!B2 / B3). 확장은 QC 캐시에서 읽기만 한다.
+    //   화면 입력칸은 읽기 전용 표시용이다 — 여기서 손으로 바꿀 수 있게 두면 시트와 갈라져
+    //   큐렌즈 마진과 시트 마진이 안 맞는다(유류할증에서 겪은 이중출처 문제와 같다).
+    exchangeRate:       QC.exchangeRate(),
+    qFeeRate:           QC.feeRatePct(),
     shipFeeJpy:         +document.getElementById('rShipFee').value            || 0,   // ★ 엔화
     marginRate:         +document.getElementById('rMarginRate').value         || 10,   // ★ 평상시 기본 마진율 10%
-    qFeeRate:           +document.getElementById('rQFeeRate').value           || 13,
     megaponRate:        +document.getElementById('rMegaponRate').value        || 9.5,  // ★ 메가포 셀러부담 9.5% 고정
     megawariRate:       +document.getElementById('rMegawariRate').value       || 20,
     megawariEventFee:   +document.getElementById('rMegawariEventFee').value   || 13,
@@ -260,12 +263,40 @@ function getRates() {
 
 /* ★ 요율 입력칸 → chrome.storage(calcSettings) 저장 (디바운스)
    예전엔 요율 입력칸에 'input' 리스너가 renderTable()만 걸려 있고 **저장 코드가 없었다.**
-   그래서 큐렌즈에서 환율 9.7을 쳐도 그 세션에서만 계산에 쓰이고 어디에도 안 남았고,
-   재시작하면 calcSettings에 남아 있던 옛 값(큐토가 찍은 스팟 9.72)으로 되돌아갔다.
-   환율뿐 아니라 마진율·수수료율 등 8개 입력칸이 전부 같은 상태였다.
+   그래서 큐렌즈에서 값을 쳐도 그 세션에서만 쓰이고 어디에도 안 남았다.
 
+   ★ 환율(Config!B2)·수수료율(Config!B3)은 **여기서 저장하지 않는다.** 시트가 정본이고
+     확장은 읽기만 한다. 저장하면 확장 값과 시트 값이 갈라져 마진이 안 맞는다.
    ★ calcSettings는 큐토(popup)와 **공유하는 키**다. 통째로 덮어쓰면 큐토가 저장한
      국내배송비·포장비 등이 날아간다 → 반드시 기존 값에 merge. */
+/* ★ 시트 정본 요율(환율·수수료율)을 입력칸에 반영 + 읽기 전용 고정.
+   QC 캐시가 갱신될 때마다 다시 부른다. */
+function renderCanonRateFields() {
+  const ex  = document.getElementById('rExchangeRate');
+  const fee = document.getElementById('rQFeeRate');
+  const live = QC.ready();
+
+  if (ex) {
+    ex.value = QC.exchangeRate();
+    ex.readOnly = true;
+    ex.title = live
+      ? `시트 Config!B2 정본 (${QC.exchangeRate()}). 바꾸려면 시트에서 고치고 [🔄 유류할증 갱신]을 누르세요.`
+      : `시트를 아직 못 읽어 코드 정본(${QM.DEFAULTS.exchangeRate})으로 표시 중. [🔄 유류할증 갱신]을 누르세요.`;
+    ex.style.opacity = live ? '' : '.6';
+  }
+  if (fee) {
+    fee.value = QC.feeRatePct();
+    fee.readOnly = true;
+    fee.title = live
+      ? `시트 Config!B3 정본 (${QC.feeRatePct()}%). 바꾸려면 시트에서 고치고 [🔄 유류할증 갱신]을 누르세요.`
+      : `시트를 아직 못 읽어 코드 정본(${QM.DEFAULTS.feeRatePct}%)으로 표시 중.`;
+    fee.style.opacity = live ? '' : '.6';
+  }
+  // 메가포 카드의 수수료 표시도 동기화
+  const feeP = document.getElementById('rQFeeRateP');
+  if (feeP) feeP.value = QC.feeRatePct();
+}
+
 let _saveRatesTimer = null;
 function saveRatesToStorage() {
   clearTimeout(_saveRatesTimer);
@@ -273,10 +304,8 @@ function saveRatesToStorage() {
     const r = getRates();
     const cur = (await storageGet(['calcSettings'])).calcSettings || {};
     const next = Object.assign({}, cur, {
-      exchangeRate:       r.exchangeRate,
       shipFeeJpy:         r.shipFeeJpy,
       marginRate:         r.marginRate,
-      qFeeRate:           r.qFeeRate,
       megaponRate:        r.megaponRate,
       megawariRate:       r.megawariRate,
       megawariEventFee:   r.megawariEventFee,
@@ -284,14 +313,7 @@ function saveRatesToStorage() {
     });
     await storageSet({ calcSettings: next });
     _calcCosts = next;                       // costInputs()가 읽는 캐시도 갱신
-
-    // ★ 매출환율이 정본과 어긋나면 시트(Config!B2)와 갈라져 마진이 안 맞는다.
-    const canon = QM.DEFAULTS.exchangeRate;
-    if (Math.abs(r.exchangeRate - canon) > 1e-9) {
-      log(`⚠️ 환율 ${r.exchangeRate} 저장됨 — 정본은 ${canon}입니다. 시트(Config!B2)도 같은 값으로 맞추지 않으면 큐렌즈 마진과 시트 마진이 갈라집니다.`, 'err');
-    } else {
-      log(`요율 저장됨 (환율 ${r.exchangeRate} · 마진 ${r.marginRate}% · 수수료 ${r.qFeeRate}%)`, 'ok');
-    }
+    log(`요율 저장됨 (목표마진 ${r.marginRate}%) · 환율/수수료는 시트 정본`, 'ok');
   }, 600);
 }
 
@@ -1414,15 +1436,23 @@ async function refreshShipConfig(silent = false) {
   }
 
   const c = r.config;
-  log(`배대지 설정 갱신: 유류할증 ${c.fscAirKrwPerKg}원/kg · 원가환율 ${c.costRate}`, 'ok');
-  if (!silent) toast(`✅ 유류할증 ${c.fscAirKrwPerKg.toLocaleString()}원/kg · 원가환율 ${c.costRate} 적용됨`);
+  log(`시트 정본 갱신: 유류할증 ${c.fscAirKrwPerKg}원/kg · 매출환율 ${c.exchangeRate} · 원가환율 ${c.costRate} · 수수료 ${c.feeRatePct}%`, 'ok');
+  if (!silent) toast(`✅ 유류할증 ${c.fscAirKrwPerKg.toLocaleString()}원/kg · 환율 ${c.exchangeRate} · 수수료 ${c.feeRatePct}%`);
 
-  // ★ 시트 F1이 코드 정본과 어긋나면 큐토·큐렌즈·시트 마진이 갈라진다.
-  const mis = QC.costRateMismatch();
-  if (mis) {
-    log(`⚠️ 원가환율 불일치 — 시트 F1=${mis.sheet} / 코드 정본=${mis.code}. 시트를 ${mis.code}으로 맞추세요.`, 'err');
-    if (!silent) toast(`⚠️ 원가환율 불일치: 시트 ${mis.sheet} ≠ 정본 ${mis.code}`);
+  // ★ 시트 값이 코드 정본과 어긋나면 큐토·큐렌즈·시트 마진이 갈라진다.
+  const misCost = QC.costRateMismatch();
+  if (misCost) {
+    log(`⚠️ 원가환율 불일치 — 시트 ShipRates!F1=${misCost.sheet} / 코드 정본=${misCost.code}. 시트를 ${misCost.code}으로 맞추세요.`, 'err');
+    if (!silent) toast(`⚠️ 원가환율 불일치: 시트 ${misCost.sheet} ≠ 정본 ${misCost.code}`);
   }
+  const misEx = QC.exchangeRateMismatch();
+  if (misEx) {
+    log(`⚠️ 매출환율 불일치 — 시트 Config!B2=${misEx.sheet} / 코드 정본=${misEx.code}. 시트를 ${misEx.code}으로 맞추세요.`, 'err');
+    if (!silent) toast(`⚠️ 매출환율 불일치: 시트 ${misEx.sheet} ≠ 정본 ${misEx.code}`);
+  }
+
+  renderCanonRateFields();          // 입력칸에 시트 정본 반영
+  if (allProducts.length) renderTable();   // 마진 재계산
   return r;
 }
 
@@ -5203,22 +5233,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // ★ 정본 환율 1회성 복구 — 스팟 시세가 calcSettings에 박힌 것을 되돌린다 (QM.migrateCanonFx).
-  //   ⚠️ 예전엔 "저장값이 캐시된 스팟과 같으면 오염"으로 판별했는데, **스팟은 매일 움직여서**
-  //     찍힌 날의 시세와 오늘 시세가 달라 판별이 통째로 빗나갔다. 움직이는 값을 증거로 삼은
-  //     게 잘못. 이제 1회성 플래그로 판단한다 — 딱 한 번만 정본으로 되돌리고, 이후 손으로
-  //     넣는 값은 그대로 유지된다.
-  const _fx = await QM.migrateCanonFx();
-  if (_fx.changed) log(`환율 정본 복구: ${_fx.from} → ${_fx.to} (스팟 시세가 계산값에 섞여 있었습니다)`, 'ok');
-
-  // 환율 + 기본 배송비(¥) 자동 로드
   const cfg = await storageGet(['calcSettings']);
   _calcCosts = cfg.calcSettings || {};   // ★ 정본 비용 기준값 (costInputs)
-  // ★ 환율 — 저장값이 없으면 정본 QM.DEFAULTS.exchangeRate(9.7).
-  //   HTML에 value="9.5"가 박혀 있던 탓에 시트는 9.7로 계산하는데 화면만 9.5로 남아
-  //   마진율이 실제보다 비관적으로 표시됐다. HTML의 숫자를 없애고 정본을 여기서 주입한다.
-  document.getElementById('rExchangeRate').value =
-    +cfg.calcSettings?.exchangeRate || QM.DEFAULTS.exchangeRate;
+
+  // ★ 환율·수수료율은 **시트가 정본** (Config!B2 / B3) — QC 캐시에서 읽어 표시만 한다.
+  //   입력칸은 읽기 전용이다. 확장에서 고칠 수 있게 두면 시트와 갈라져 큐렌즈 마진과
+  //   시트 마진이 안 맞는다(유류할증 이중출처와 같은 문제).
+  //   시트 값을 바꾸려면 시트에서 고치고 [🔄 유류할증 갱신]으로 다시 읽어오면 된다.
+  renderCanonRateFields();
   // rShipFee = 국제배송비 기본값(¥).
   //  ★ 예전엔 shipFeeJpy가 없으면 calcSettings.shippingCost를 ÷9.5 해서 넣었는데,
   //    shippingCost는 **국내배송비**(settings.js: setDomesticShipping, 기본 1,000₩)다.
@@ -5366,10 +5388,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (applied.length) log(`저장된 계약단가 로드됨: ${applied.join(', ')}`, 'ok');
   }
 
-  // ⛽ 배대지 설정(유류할증 단가 B1 + 원가환율 F1) 캐시 복원 — SSOT는 시트다.
+  // ⛽ 시트 정본 설정 캐시 복원 — 유류할증(B1) · 원가환율(F1) · 매출환율(B2) · 수수료율(B3).
   //   앱 시작 시 1회. 계산할 때마다 조회하면 대량 경로에서 GAS 왕복이 N번 터진다.
   await QC.loadFromStorage();
-  if (!QC.ready() && _webhookUrl) await refreshShipConfig(true);
+  if (!QC.ready() && _webhookUrl) {
+    await refreshShipConfig(true);          // 내부에서 renderCanonRateFields + renderTable
+  } else {
+    // ★ 캐시를 방금 복원했으니 입력칸을 시트 정본으로 다시 그린다.
+    //   (위쪽 renderCanonRateFields()는 QC 로드 전에 돌아 코드 정본으로 그려진 상태다)
+    renderCanonRateFields();
+    if (allProducts.length) renderTable();
+  }
 
   document.getElementById('btnRefreshShipConfig')?.addEventListener('click', () => refreshShipConfig(false));
 

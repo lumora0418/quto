@@ -1500,12 +1500,23 @@ async function _refreshFuelSurcharge() {
     showToast(`✅ 유류할증 ${r.config.fscAirKrwPerKg.toLocaleString()}원/kg · 원가환율 ${r.config.costRate}`);
   }
   _renderFuelSurchargeStatus();
+  const ex  = document.getElementById('setDefaultExchange');
+  const fee = document.getElementById('setQFeeRate');
+  if (ex)  ex.value  = QC.exchangeRate();
+  if (fee) fee.value = QC.feeRatePct();
 }
 
 document.getElementById('fuelSurchargeRefreshBtn')?.addEventListener('click', _refreshFuelSurcharge);
 
 // 초기 로드 — 캐시된 값 표시 (없으면 경고)
-QC.loadFromStorage().then(_renderFuelSurchargeStatus);
+QC.loadFromStorage().then(() => {
+  _renderFuelSurchargeStatus();
+  // ★ 캐시를 복원했으니 환율·수수료율 표시를 시트 정본으로 다시 그린다.
+  const ex  = document.getElementById('setDefaultExchange');
+  const fee = document.getElementById('setQFeeRate');
+  if (ex)  ex.value  = QC.exchangeRate();
+  if (fee) fee.value = QC.feeRatePct();
+});
 
 // ════════════════════════════════════════════════
 //  📊 마진 계산 기본 설정 저장
@@ -1515,14 +1526,13 @@ document.getElementById('setCalcSaveBtn')?.addEventListener('click', () => {
   // ★ 기본값은 common/margin.js 의 QM.DEFAULTS 를 **참조**한다 (베껴 적지 말 것 —
   //    베끼면 정본이 바뀌어도 여기가 안 따라와서 3곳이 어긋난다)
   const calc = {
-    exchangeRate:    getNum('setDefaultExchange') || QM.DEFAULTS.exchangeRate,
+    // ★ exchangeRate / qFeeRate는 저장하지 않는다 — 시트(Config!B2 / B3)가 정본이다.
+    //   확장에도 저장해 두면 두 값이 갈라져 큐토·큐렌즈 마진과 시트 마진이 안 맞는다
+    //   (유류할증에서 겪은 이중출처 문제와 같다). 화면 입력칸은 읽기 전용 표시다.
     shippingCost:    getNum('setDomesticShipping') || 1000,   // 국내배송비
     packCost:        getNum('setPackCost') || 500,            // 포장비
     packAgentCost:   getNum('setPackAgentCost') || 1000,      // 포장대행비
     exportDeclCost:  getNum('setExportDeclCost') || 0,        // 수출신고비
-    // ★ 확정: 기본 13%. 정산서 실측 중앙값은 12.5%지만 보수적 안전마진 목적으로 13% 유지.
-    //   상품별 수수료율(AC열 / it.qFeeRate)이 있으면 항상 그 값이 우선한다.
-    qFeeRate:        getNum('setQFeeRate') || 13,
     // ⚠️ 소비세는 큐텐 표기 수수료율에 이미 포함됨(정산서 실측). 0 이외 값 금지.
     consumptionTaxRate: 0,
     defaultCarrier:  document.getElementById('setDefaultCarrier')?.value || 'KSE',
@@ -1542,13 +1552,20 @@ document.getElementById('setCalcSaveBtn')?.addEventListener('click', () => {
 chrome.storage.local.get(['calcSettings'], d => {
   const s = d.calcSettings || {};
   const setVal = (id, v) => { const e = document.getElementById(id); if (e && v !== undefined && v !== null) e.value = v; };
-  // ★ 저장값이 없으면 정본 QM.DEFAULTS.exchangeRate(9.7). HTML에 숫자를 박아두지 않는다.
-  setVal('setDefaultExchange', s.exchangeRate || QM.DEFAULTS.exchangeRate);
+  // ★ 환율·수수료율은 **시트가 정본**(Config!B2 / B3). 여기선 읽기 전용으로 보여만 준다.
+  //   QC 캐시가 없으면 코드 정본(QM.DEFAULTS)으로 폴백한다.
+  {
+    const ex  = document.getElementById('setDefaultExchange');
+    const fee = document.getElementById('setQFeeRate');
+    if (ex)  { ex.value  = QC.exchangeRate(); ex.readOnly  = true;
+               ex.title  = '시트 Config!B2가 정본입니다. 시트에서 고치고 [🔄 시트에서 갱신]을 누르세요.'; }
+    if (fee) { fee.value = QC.feeRatePct();   fee.readOnly = true;
+               fee.title = '시트 Config!B3이 정본입니다. 시트에서 고치고 [🔄 시트에서 갱신]을 누르세요.'; }
+  }
   setVal('setDomesticShipping', s.shippingCost);
   setVal('setPackCost', s.packCost);
   setVal('setPackAgentCost', s.packAgentCost);
   setVal('setExportDeclCost', s.exportDeclCost);
-  setVal('setQFeeRate', s.qFeeRate);
   setVal('setConsumptionTaxRate', s.consumptionTaxRate);
   if (s.defaultCarrier) document.getElementById('setDefaultCarrier').value = s.defaultCarrier;
   setVal('setMegaponRate', s.megaponRate);
