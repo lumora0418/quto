@@ -1478,7 +1478,7 @@ function _renderFuelSurchargeStatus() {
     `현재 적용: <strong style="color:var(--orange)">${c.fscAirKrwPerKg.toLocaleString()}원/kg</strong> (항공)`
     + ` · 원가환율 <strong>${c.costRate}</strong>`
     + `<br><span style="color:var(--text3);font-size:11px">시트에서 읽음: ${when}</span>`
-    + (mis ? `<br><span style="color:var(--red);font-weight:700">⚠️ 원가환율 불일치 — 시트 F1=${mis.sheet} / 정본=${mis.code}. 시트를 ${mis.code}으로 맞추세요.</span>` : '');
+    + (mis ? `<br><span style="color:var(--red);font-weight:700">${QC.mismatchText('원가환율', 'ShipRates!F1', mis)}</span>` : '');
 }
 
 async function _refreshFuelSurcharge() {

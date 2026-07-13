@@ -1439,16 +1439,19 @@ async function refreshShipConfig(silent = false) {
   log(`시트 정본 갱신: 유류할증 ${c.fscAirKrwPerKg}원/kg · 매출환율 ${c.exchangeRate} · 원가환율 ${c.costRate} · 수수료 ${c.feeRatePct}%`, 'ok');
   if (!silent) toast(`✅ 유류할증 ${c.fscAirKrwPerKg.toLocaleString()}원/kg · 환율 ${c.exchangeRate} · 수수료 ${c.feeRatePct}%`);
 
-  // ★ 시트 값이 코드 정본과 어긋나면 큐토·큐렌즈·시트 마진이 갈라진다.
-  const misCost = QC.costRateMismatch();
-  if (misCost) {
-    log(`⚠️ 원가환율 불일치 — 시트 ShipRates!F1=${misCost.sheet} / 코드 정본=${misCost.code}. 시트를 ${misCost.code}으로 맞추세요.`, 'err');
-    if (!silent) toast(`⚠️ 원가환율 불일치: 시트 ${misCost.sheet} ≠ 정본 ${misCost.code}`);
-  }
+  // ★ 시트가 정본이다 — 값이 코드 폴백과 달라도 "틀렸다"고 하지 않는다.
+  //   경고의 쓸모는 **오타 잡기**(10.5 → 105 같은 자릿수 실수)다. QC.mismatchText가 갈라 준다.
   const misEx = QC.exchangeRateMismatch();
   if (misEx) {
-    log(`⚠️ 매출환율 불일치 — 시트 Config!B2=${misEx.sheet} / 코드 정본=${misEx.code}. 시트를 ${misEx.code}으로 맞추세요.`, 'err');
-    if (!silent) toast(`⚠️ 매출환율 불일치: 시트 ${misEx.sheet} ≠ 정본 ${misEx.code}`);
+    const t = QC.mismatchText('매출환율', 'Config!B2', misEx);
+    log(t, t.startsWith('⚠️') ? 'err' : '');
+    if (!silent) toast(t.startsWith('⚠️') ? `⚠️ 매출환율 오타 의심: 시트 ${misEx.sheet}` : `매출환율: 시트 정본 ${misEx.sheet} 적용`);
+  }
+  const misCost = QC.costRateMismatch();
+  if (misCost) {
+    const t = QC.mismatchText('원가환율', 'ShipRates!F1', misCost);
+    log(t, t.startsWith('⚠️') ? 'err' : '');
+    if (!silent) toast(t.startsWith('⚠️') ? `⚠️ 원가환율 오타 의심: 시트 ${misCost.sheet}` : `원가환율: 시트 정본 ${misCost.sheet} 적용`);
   }
 
   renderCanonRateFields();          // 입력칸에 시트 정본 반영

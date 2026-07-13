@@ -2646,24 +2646,19 @@ async function refreshShipConfig(silent = false) {
 
   applyCanonRates();   // 시트 정본(환율·수수료율)을 계산 입력칸에 반영
 
-  // ★ 시트 매출환율(Config!B2)이 코드 정본과 어긋나면 마진이 갈라진다.
+  // ★ 시트가 정본이다 — 코드 폴백과 달라도 "틀렸다"고 하지 않는다. 오타(자릿수 실수)만 강하게 경고.
   const misEx = QC.exchangeRateMismatch();
   if (misEx) {
-    console.warn(`[Q10-FX] ⚠️ 매출환율 불일치 — 시트 Config!B2=${misEx.sheet} / 코드 정본=${misEx.code}`);
-    if (!silent) showErrorModal(
-      `⚠️ 매출환율이 어긋나 있습니다.\n\n시트 Config!B2 = ${misEx.sheet}\n코드 정본 = ${misEx.code}\n\n` +
-      `시트 B2를 ${misEx.code}으로 맞춰 주세요.`);
+    const t = QC.mismatchText('매출환율', 'Config!B2', misEx);
+    console.warn('[Q10-FX] ' + t);
+    if (!silent && t.startsWith('⚠️')) showErrorModal(t);
   }
 
-  // ★ 시트 F1(원가환율)이 코드 정본(QM.DEFAULTS.costRate)과 어긋나면 마진이 갈라진다.
   const mis = QC.costRateMismatch();
   if (mis) {
-    console.warn(`[Q10-FSC] ⚠️ 원가환율 불일치 — 시트 F1=${mis.sheet} / 코드 정본=${mis.code}`);
-    if (!silent) showErrorModal(
-      `⚠️ 원가환율이 어긋나 있습니다.\n\n` +
-      `시트 ShipRates!F1 = ${mis.sheet}\n코드 정본 = ${mis.code}\n\n` +
-      `둘이 달라지면 큐토가 보여주는 마진과 시트가 기록하는 마진이 갈라집니다. ` +
-      `시트 F1을 ${mis.code}으로 맞춰 주세요.`);
+    const t = QC.mismatchText('원가환율', 'ShipRates!F1', mis);
+    console.warn('[Q10-FSC] ' + t);
+    if (!silent && t.startsWith('⚠️')) showErrorModal(t);
   }
   return r;
 }

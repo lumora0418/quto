@@ -177,6 +177,27 @@
     return D ? _mismatch(_cache.exchangeRate, D.exchangeRate) : null;
   };
 
+  /* 불일치 안내 문구.
+     ★ **시트가 정본이다.** 그러니 시트 값이 코드 상수와 다르다고 해서 "틀렸으니 되돌려라"고
+       말하면 안 된다 — 사장님이 의도적으로 바꾼 값일 수 있고, 그러면 시트가 맞다.
+       이 경고의 진짜 쓸모는 **오타 잡기**다: 10.5를 105로 잘못 치면 마진이 10배 부풀고,
+       그 숫자로 가격을 매기면 손해가 확정된다.
+     그래서 두 갈래로 나눈다:
+       · 자릿수가 어긋난 수준(코드 정본의 2배↑ 또는 1/2배↓) → **오타 의심**으로 강하게 경고
+       · 그 외 → 의도한 변경일 수 있으니 **확인만** 요청 (코드 폴백값도 함께 바꿀지 안내) */
+  QC.mismatchText = function (label, where, mis) {
+    if (!mis) return '';
+    var ratio = mis.sheet / mis.code;
+    var typo  = (ratio >= 2 || ratio <= 0.5);
+    if (typo) {
+      return '⚠️ ' + label + ' 오타 의심 — 시트 ' + where + '=' + mis.sheet
+           + ' (예상 ' + mis.code + ' 부근). 자릿수를 잘못 입력하면 마진이 통째로 틀어집니다. 시트를 확인하세요.';
+    }
+    return 'ℹ️ ' + label + '이 시트 ' + where + '=' + mis.sheet + ' 로 설정돼 있습니다 (코드 폴백값 '
+         + mis.code + '). **시트가 정본이므로 이 값으로 계산합니다.** 의도한 변경이면 그대로 두시고, '
+         + '아니면 시트를 고치세요.';
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = QC;
 
 })(typeof globalThis !== 'undefined' ? globalThis : this);
