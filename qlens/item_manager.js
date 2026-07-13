@@ -294,6 +294,65 @@ function costInputs() {
   };
 }
 
+/* ── ★ 표시용 비용 카드 — 정본 QM 위임 (총비용 셀·hover 내역·툴팁 공용) ──
+   예전엔 renderTable / rerenderRowCells 가 각자 계산했고 둘 다 정본과 어긋났다:
+     · 포장·국내를 500₩로 박아둠 → 정본(국내배송+포장+포장대행 = 2,500₩)보다 2,000₩ 과소
+     · 수수료를 "합계"에 더해서 총원가처럼 보여줌 → 정본 총원가엔 수수료가 없다
+     · 부가세환급을 한쪽은 ×0.09, 다른 쪽은 ÷11 → 소싱가 수정 시 같은 셀 숫자가 바뀜
+   ★ 여기서 수식을 다시 쓰지 말 것. QM.totalCostKrw / QM.vatRefundKrw 만 부른다.
+   국제배송비는 ₩로 환산한 값(원가환율)을 매출환율로 되돌려 표시하므로,
+   두 환율이 갈라져도 내역 합이 총원가와 항상 일치한다. */
+function costCardJpy(it, r, ri, shipFeeJpy, custShipJpy, eventPrice) {
+  const c  = costInputs();
+  const ex = r.exchangeRate || QM.DEFAULTS.exchangeRate;   // 매출 환율 (표시 ¥ 환산 전용)
+  const intlShipKrw = shipJpyToKrw(shipFeeJpy || 0);
+  const s = Object.assign({}, c, {
+    sourcePriceKrw: it.sourcePrice || 0,
+    intlShipKrw,
+  });
+  const totalCostKrw = QM.totalCostKrw(s);                 // ★ 수수료 미포함 = 정본 총원가
+  const vatRefKrw    = QM.vatRefundKrw(s);                 // 소싱가 × 10/110
+  const grossJpy     = eventPrice > 0 ? eventPrice + (custShipJpy || 0) : 0;
+  const feeJpy       = grossJpy > 0 ? Math.floor(grossJpy * ri.qFeeRate / 100) : 0;
+  const packKrw      = c.domesticShipKrw + c.packCostKrw + c.packAgentCostKrw + c.exportDeclCostKrw;
+  return {
+    srcJpy:       (it.sourcePrice || 0) / ex,
+    shipJpy:      intlShipKrw / ex,
+    packJpy:      packKrw / ex,
+    packKrw,
+    feeJpy,
+    grossJpy,
+    totalCostJpy: totalCostKrw / ex,
+    totalCostKrw,
+    vatRefJpy:    vatRefKrw / ex,
+  };
+}
+
+// 총비용 셀 hover 내역 HTML — 정본 카드 하나로 두 렌더 경로 공용
+function costCardHtml(cc, ri) {
+  const fj = n => `¥${Math.round(n).toLocaleString()}`;
+  return `
+    <div class="cost-row"><span class="lbl">소싱가</span><span class="val">${fj(cc.srcJpy)}</span></div>
+    <div class="cost-row"><span class="lbl">국제배송</span><span class="val">${cc.shipJpy > 0 ? fj(cc.shipJpy) : '-'}</span></div>
+    <div class="cost-row"><span class="lbl">포장·국내</span><span class="val">${fj(cc.packJpy)}</span></div>
+    <div class="cost-row total"><span class="lbl" style="font-weight:700">총원가</span><span class="val">${fj(cc.totalCostJpy)}</span></div>
+    <div class="cost-row" style="opacity:.75"><span class="lbl">수수료(${ri.qFeeRate}%)</span><span class="val">${cc.feeJpy > 0 ? '−'+fj(cc.feeJpy) : '-'}</span></div>
+    <div class="cost-row" style="opacity:.75"><span class="lbl">부가세환급</span><span class="val">+${fj(cc.vatRefJpy)}</span></div>`;
+}
+
+// 총비용 셀 title 툴팁 — 위 카드와 같은 값
+function costCardTooltip(cc, ri, sourcePriceKrw) {
+  const fj = n => `¥${Math.round(n).toLocaleString()}`;
+  return [
+    `소싱가 ${fj(cc.srcJpy)} (₩${(sourcePriceKrw || 0).toLocaleString()})`,
+    `국제배송 ${cc.shipJpy > 0 ? fj(cc.shipJpy) : '-'}`,
+    `포장·국내 ${fj(cc.packJpy)} (₩${cc.packKrw.toLocaleString()})`,
+    `── 총원가 ${fj(cc.totalCostJpy)} (₩${cc.totalCostKrw.toLocaleString()})`,
+    `수수료(${ri.qFeeRate}%) −${fj(cc.feeJpy)}  ※ 매출에서 차감 (총원가 아님)`,
+    `부가세환급 +${fj(cc.vatRefJpy)}`,
+  ].join('\n');
+}
+
 // 소싱가(₩) + 국제배송비(¥) + 마진율 → 평상시 큐텐 추천 판매가(¥)
 // ★ shipFeeJpy : 엔화 단위 (국제배송비 — QSM 셀러 부담분)
 // ★ custShipJpy: 엔화 단위 (고객배송비 — 구매자 부담분, 매출에 포함)
@@ -2924,14 +2983,16 @@ function rerenderRowCells(it, tr, r) {
   // ★ 총판매액 = 판매가¥ + 고객배송비¥
   const totalSaleJpy = event > 0 ? event + custShipJpy : 0;
 
-  // ★ 비용 계산 (전부 ¥ 단위) — 표시용 총비용
-  const costJpy      = event > 0 ? (it.sourcePrice || 0) / r.exchangeRate + shipFeeJpy : 0;
-  const qsmFeeJpy    = event > 0 ? totalSaleJpy * ri.qFeeRate / 100 : 0;  // 매출 전체 기준 수수료 (상품별 율)
-  const packJpy      = 500 / r.exchangeRate;
-  const vatRefJpy    = (it.sourcePrice || 0) * 0.09 / r.exchangeRate;
-  const totalCostJpy = costJpy + qsmFeeJpy + packJpy;
+  // ★ 국제배송비: 입력값 우선, 없으면 무게×배송사 요율 (renderTable과 동일 기준)
+  const weightedShip   = it.weight > 0 ? calcShipFromWeight(it.weight, it.carrier) : shipFeeJpy;
+  const actualShipJpy  = shipFeeJpy > 0 ? shipFeeJpy : weightedShip;
+
+  // ★ 비용 표시 — 정본 QM 위임 (수수료는 총원가에 넣지 않는다)
+  const cc           = costCardJpy(it, r, ri, actualShipJpy, custShipJpy, event);
+  const totalCostJpy = cc.totalCostJpy;
+  const vatRefJpy    = cc.vatRefJpy;
   // ★ v1.9.29: 이익·마진율을 통합 함수로 동시 산출 (두 컬럼 영구 일치, 상품별 수수료율)
-  const _econ        = calcEventEconomics(it.sourcePrice, shipFeeJpy, custShipJpy, event, currentMode, ri);
+  const _econ        = calcEventEconomics(it.sourcePrice, actualShipJpy, custShipJpy, event, currentMode, ri);
   const profitJpy    = _econ.profitJpy || 0;
   const marginPct    = _econ.marginPct;
 
@@ -2943,40 +3004,25 @@ function rerenderRowCells(it, tr, r) {
   else if (isLow) tr.classList.add('margin-low');
   else if (isHigh) tr.classList.add('margin-high');
 
-  const fmtJ = n => n > 0 ? `¥${Math.round(n).toLocaleString()}` : '-';
-
   // ① 무게 셀
-  const weightedShip = it.weight > 0 ? calcShipFromWeight(it.weight, it.carrier) : shipFeeJpy;
   const shipAutoEl = tr.querySelector('.ship-auto');
   if (shipAutoEl && weightedShip > 0) {
     shipAutoEl.textContent = `≈¥${Math.round(weightedShip).toLocaleString()}`;
     shipAutoEl.className   = 'ship-auto';
   }
 
-  // ② 총비용 내역
+  // ② 총비용 내역 (hover)
   const costEl = tr.querySelector('.cost-breakdown');
-  if (costEl) costEl.innerHTML = `
-    <div class="cost-row"><span class="lbl">소싱가</span><span class="val">¥${Math.round((it.sourcePrice||0)/r.exchangeRate).toLocaleString()}</span></div>
-    <div class="cost-row"><span class="lbl">국제배송</span><span class="val">${fmtJ(shipFeeJpy)}</span></div>
-    <div class="cost-row"><span class="lbl">수수료</span><span class="val">${fmtJ(qsmFeeJpy)}</span></div>
-    <div class="cost-row"><span class="lbl">포장·국내</span><span class="val">¥${Math.round(packJpy).toLocaleString()}</span></div>
-    <div class="cost-row total"><span class="lbl" style="font-weight:700">합계</span><span class="val">${fmtJ(totalCostJpy)}</span></div>`;
+  if (costEl) costEl.innerHTML = costCardHtml(cc, ri);
 
   // ③ ★ v1.9.29: 총비용 메인·원화 + 툴팁 + 추천가 힌트 + placeholder 실시간 갱신
   //    (기존엔 cost-breakdown(hover)만 갱신해서 소싱가 변경 시 총비용·추천가가 안 바뀌던 버그)
-  const actualShipJpy2 = shipFeeJpy > 0 ? shipFeeJpy : weightedShip;
   const costMainEl = tr.querySelector('.cost-main');
   if (costMainEl) costMainEl.textContent = totalCostJpy > 0 ? `¥${Math.round(totalCostJpy).toLocaleString()}` : '-';
   const costKrwEl = tr.querySelector('.cost-krw');
-  if (costKrwEl) costKrwEl.innerHTML = `₩${Math.round(totalCostJpy * r.exchangeRate).toLocaleString()} <span style="opacity:.5">↑hover</span>`;
+  if (costKrwEl) costKrwEl.innerHTML = `₩${cc.totalCostKrw.toLocaleString()} <span style="opacity:.5">↑hover</span>`;
   const costCellEl = tr.querySelector('.cost-cell');
-  if (costCellEl) costCellEl.title = [
-    `소싱가 ¥${Math.round((it.sourcePrice||0)/r.exchangeRate).toLocaleString()} (₩${(it.sourcePrice||0).toLocaleString()})`,
-    `국제배송 ¥${Math.round(actualShipJpy2).toLocaleString()}`,
-    `수수료(${ri.qFeeRate}%) ¥${Math.round(qsmFeeJpy).toLocaleString()}`,
-    `포장·국내 ¥${Math.round(packJpy).toLocaleString()}`,
-    `합계 ¥${Math.round(totalCostJpy).toLocaleString()}`,
-  ].join('\n');
+  if (costCellEl) costCellEl.title = costCardTooltip(cc, ri, it.sourcePrice);
 
   // QSM 판매가 — 사용자 입력값(input)은 보존, 추천가 힌트와 placeholder만 갱신
   const recHintEl = tr.querySelector('.rec-hint');
@@ -3089,12 +3135,10 @@ function renderTable() {
     // ★ 총판매액(¥) = 판매가¥ + 고객배송비¥
     const totalSaleJpy = event > 0 ? event + custShipJpy : 0;
 
-    // ★ 비용 계산 (전부 ¥ 단위) — 표시용 총비용
-    const srcJpy       = (it.sourcePrice || 0) / r.exchangeRate;
-    const qsmFeeJpy    = event > 0 ? totalSaleJpy * ri.qFeeRate / 100 : 0;  // 매출 전체 기준 수수료 (상품별 율)
-    const packJpy      = 500 / r.exchangeRate;
-    const vatRefJpy    = (it.sourcePrice || 0) / QM.VAT_DIVISOR / r.exchangeRate;  // 소싱가 × 10/110
-    const totalCostJpy = srcJpy + actualShipJpy + qsmFeeJpy + packJpy;
+    // ★ 비용 표시 — 정본 QM 위임 (수수료는 총원가에 넣지 않는다)
+    const cc           = costCardJpy(it, r, ri, actualShipJpy, custShipJpy, event);
+    const totalCostJpy = cc.totalCostJpy;
+    const vatRefJpy    = cc.vatRefJpy;
 
     // ★ v1.9.29: 이익·마진율을 통합 함수로 동시 산출 (두 컬럼 영구 일치, 상품별 수수료율)
     const _econ     = calcEventEconomics(it.sourcePrice, actualShipJpy, custShipJpy, event, currentMode, ri);
@@ -3133,14 +3177,9 @@ function renderTable() {
     const extraOpt = it.carrier && !carriers.includes(it.carrier)
       ? `<option value="${it.carrier}" selected>${it.carrier}</option>` : '';
 
-    // 총비용 툴팁
-    const costTooltip = [
-      `소싱가 ¥${Math.round(srcJpy).toLocaleString()} (₩${(it.sourcePrice||0).toLocaleString()})`,
-      `국제배송 ¥${Math.round(actualShipJpy).toLocaleString()}`,
-      `수수료(${ri.qFeeRate}%) ¥${Math.round(qsmFeeJpy).toLocaleString()}`,
-      `포장·국내 ¥${Math.round(packJpy).toLocaleString()}`,
-      `합계 ¥${Math.round(totalCostJpy).toLocaleString()}`,
-    ].join('\n');
+    // 총비용 툴팁 — 정본 카드와 같은 값 (수수료는 총원가 밖)
+    const costTooltip = costCardTooltip(cc, ri, it.sourcePrice)
+      .replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
     const openDisabled = it.sourceUrl ? '' : 'disabled';
 
     // ★ 시트 X열 메모 — 있으면 상품명 아래에 표시 (시트에서 수기 입력한 메모가 화면에 보이게)
@@ -3198,8 +3237,8 @@ function renderTable() {
       <!-- 총비용(¥) — hover로 상세 내역 -->
       <td class="td-right cost-cell" style="cursor:help" title="${costTooltip}">
         <div class="cost-main" style="font-family:var(--mono);font-size:13.5px;font-weight:700;color:var(--text)">${totalCostJpy > 0 ? `¥${Math.round(totalCostJpy).toLocaleString()}` : '-'}</div>
-        <div class="cost-breakdown" style="display:none"></div>
-        <div class="cost-krw" style="font-size:9.5px;color:var(--text3);margin-top:1px">₩${Math.round(totalCostJpy * r.exchangeRate).toLocaleString()} <span style="opacity:.5">↑hover</span></div>
+        <div class="cost-breakdown" style="display:none">${costCardHtml(cc, ri)}</div>
+        <div class="cost-krw" style="font-size:9.5px;color:var(--text3);margin-top:1px">₩${cc.totalCostKrw.toLocaleString()} <span style="opacity:.5">↑hover</span></div>
       </td>
       <!-- QSM 판매가(¥) — 인라인 편집 가능 (Enter로 QSM 즉시 반영) -->
       <td class="qsm-price-cell td-right">
