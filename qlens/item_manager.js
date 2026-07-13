@@ -258,6 +258,17 @@ function getRates() {
   };
 }
 
+// ★ 배대지비용 ₩ → ¥ 환산. 시트 I열·CSV "국제배송비_원"은 **항상 원화로 확정**이다.
+//   예전엔 "값이 1000 이상이면 원화" 라고 **크기로 통화를 추측**했는데, 공식 요율표엔
+//   KSE 2.5kg=1,090¥ · 20kg=4,820¥ 처럼 1000 넘는 정상 엔화 요금이 많아서 멀쩡한 엔화가
+//   원화로 오인돼 1/9.5로 뭉개졌다. 단위가 확정된 자리에서는 추측하지 않는다.
+function shipKrwToJpy(krw) {
+  const v = +krw || 0;
+  if (!(v > 0)) return 0;
+  const ex = getRates().exchangeRate || QM.DEFAULTS.exchangeRate;
+  return Math.round(v / ex);
+}
+
 // ★ v1.9.29: 상품별 수수료율(it.qFeeRate)이 있으면 그 값으로 r을 오버라이드, 없으면 전역 r 그대로
 //   marginRate가 상품별로 동작하는 것과 동일한 패턴. 정산 CSV 매핑/수동 입력으로 it.qFeeRate 설정됨.
 function rateFor(it, r) {
@@ -1475,10 +1486,8 @@ async function loadFromSheet() {
         basePrice: s.basePrice || s.basePriceJpy || 0,
         curPrice: s.curPrice, customerShipJpy: s.customerShipJpy || 0,
         memo: s.memo,
-        // ★ shipFee: 1000 이상이면 구버전 ₩ → ¥ 자동 변환
-        shipFee: s.shipFeeJpy > 0 ? s.shipFeeJpy
-               : s.shipFee >= 1000 ? Math.round(s.shipFee / 9.5)
-               : s.shipFee || 0,
+        // 시트 I열은 배대지비용(₩) — GAS가 항상 원화로 넘긴다(_lensLoadItems: shipFee = I열₩).
+        shipFee: shipKrwToJpy(s.shipFee),
       }));
     } else {
       const map = {};
@@ -1494,9 +1503,8 @@ async function loadFromSheet() {
         p.sourcePrice = s.sourcePrice || p.sourcePrice || 0;    // 시트값 1순위(Override)
         // ★ 표준 소싱코드 재생성 — 한국어 상품명(sellerCode) 불변, URL/브랜드 기준 별도 필드
         p.sourceCode = p.sourceUrl ? generateSourceCode(p.brand, p.sourceUrl) : (p.sourceCode || '');
-        // ★ shipFee: 시트에서 ¥ 또는 ₩ 자동 판별
-        const rawShip = s.shipFeeJpy || s.shipFee || 0;
-        if (rawShip > 0) p.shipFee = rawShip >= 1000 ? Math.round(rawShip / 9.5) : rawShip;
+        // 시트 I열은 배대지비용(₩) 확정 — 판별하지 않고 정본환율로 환산한다.
+        if (+s.shipFee > 0) p.shipFee = shipKrwToJpy(s.shipFee);
         p.weight      = s.weight      || p.weight      || QM.DEFAULTS.weightKg;
         p.carrier     = s.carrier     || p.carrier     || '';
         p.marginRate  = s.marginRate  || p.marginRate  || 0;
@@ -2167,19 +2175,9 @@ function autoApplyMarginCalcSilent(items, rows) {
     if (custShp > 0) it.customerShipJpy = Math.round(custShp);
     if (it.name?.startsWith('상품코드') && prodName) it.name = prodName;
 
-    // ★ 배송비: 시트 S열은 국제배송비₩ → ¥ 변환하여 저장
-    // 이유: 내부 shipFee는 ¥ 단위, 시트는 ₩ 단위로 저장되어 있을 수 있음
-    if (matchType <= 2 && intlShp > 0) {
-      // 값이 1000 이상이면 ₩(원화), 미만이면 이미 ¥(엔화)로 간주
-      const shipJpy = intlShp >= 1000 ? Math.round(intlShp / 9.5) : Math.round(intlShp);
-      if (!it.shipFee) it.shipFee = shipJpy;
-    } else if (matchType === 3 && intlShp > 0) {
-      // 퍼지 매칭: 참고값만 저장
-      if (!it.shipFee) {
-        const shipJpy = intlShp >= 1000 ? Math.round(intlShp / 9.5) : Math.round(intlShp);
-        it.shipFee = shipJpy;
-      }
-    }
+    // 배송비: CSV S열은 "국제배송비_원"(IDX.intlShip) — ₩ 확정. 내부 shipFee는 ¥.
+    // 퍼지 매칭(matchType 3)도 값 자체는 같은 단위라 환산 로직은 동일하다.
+    if (intlShp > 0 && !it.shipFee) it.shipFee = shipKrwToJpy(intlShp);
 
     matched++;
   });
@@ -5014,12 +5012,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   const cfg = await storageGet(['calcSettings']);
   _calcCosts = cfg.calcSettings || {};   // ★ 정본 비용 기준값 (costInputs)
   if (cfg.calcSettings?.exchangeRate) document.getElementById('rExchangeRate').value = cfg.calcSettings.exchangeRate;
+  // rShipFee = 국제배송비 기본값(¥).
+  //  ★ 예전엔 shipFeeJpy가 없으면 calcSettings.shippingCost를 ÷9.5 해서 넣었는데,
+  //    shippingCost는 **국내배송비**(settings.js: setDomesticShipping, 기본 1,000₩)다.
+  //    국내배송비 1,000₩ → 105¥가 국제배송비로 둔갑하던 의미 버그. 폴백을 제거한다.
+  //    비워두면 무게×요율표(QS)로 상품별 산출된다 — 그게 정본이고 훨씬 정확하다.
   if (cfg.calcSettings?.shipFeeJpy > 0) {
     document.getElementById('rShipFee').value = cfg.calcSettings.shipFeeJpy;
-  } else if (cfg.calcSettings?.shippingCost > 0) {
-    // ★ 구버전 ₩ 단위 → ¥ 자동 변환
-    const legacyJpy = Math.round(cfg.calcSettings.shippingCost / 9.5);
-    document.getElementById('rShipFee').value = legacyJpy;
   }
   if (cfg.calcSettings?.marginRate) document.getElementById('rMarginRate').value = cfg.calcSettings.marginRate;
   if (cfg.calcSettings?.qFeeRate)   document.getElementById('rQFeeRate').value   = cfg.calcSettings.qFeeRate;
