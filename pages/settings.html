@@ -808,8 +808,13 @@
       <p class="hint">
         💡 <strong>📋 양식 다운로드</strong>로 CSV 양식 파일을 받아 Google Sheets에서 편집 후 업로드하면 편합니다.<br>
         <strong>지원 형식:</strong> CSV (.csv) — Excel(.xlsx)은 Google Sheets에서 "파일 → 다운로드 → CSV"로 변환 후 업로드<br>
-        <strong>필수 컬럼:</strong> <code>방식</code> (또는 <code>배송사</code>) / <code>KG_LIMIT</code> (또는 <code>무게</code>) / <code>요금(JPY)</code> / <code>환율</code> / <code>최종 금액(KRW)</code> (또는 <code>요금_원</code>)<br>
-        <strong>예시:</strong> <code>KSE,0.5kg,620,9.55,6951</code><br>
+        <strong>필수 컬럼:</strong> <code>방식</code> (또는 <code>배송사</code>) / <code>KG_LIMIT</code> (또는 <code>무게</code>) / <code>요금(JPY)</code><br>
+        <strong>예시:</strong> <code>KSE,0.5kg,620</code><br>
+        ⚠️ <strong>요금은 반드시 엔화(¥)</strong>로 적으세요. 원화 환산은 툴이 정본 환율로 자동 처리합니다.
+        CSV에 <code>환율</code>·<code>최종 금액(KRW)</code> 컬럼이 있어도 <strong>무시</strong>합니다 —
+        CSV가 환율을 들고 다니면 환율 정본이 둘로 갈라집니다.<br>
+        ⚠️ 배송사는 <strong>KSE / KSE 선편 / KSE LIGHT 항공 / KSE LIGHT 선편 / MIR REG</strong> 5종만 인식합니다.
+        올린 배송사만 공식 요율표를 덮어쓰고, 나머지는 공식표 그대로 씁니다.<br>
         💡 첫 행은 헤더로 인식됩니다.
       </p>
     </div>
@@ -848,7 +853,8 @@
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px">
         <label style="display:flex;flex-direction:column;font-size:11px;color:var(--text2);gap:4px">
           기본 환율 (1엔→원)
-          <input type="number" step="0.01" id="setDefaultExchange" placeholder="9.55" style="background:var(--bg4);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:13px">
+          <!-- ★ placeholder에 숫자를 박지 말 것 — 정본은 QM.DEFAULTS.exchangeRate. settings.js가 주입한다. -->
+          <input type="number" step="0.01" id="setDefaultExchange" style="background:var(--bg4);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 8px;font-size:13px">
         </label>
         <label style="display:flex;flex-direction:column;font-size:11px;color:var(--text2);gap:4px">
           국내 배송비 (₩)
@@ -1254,6 +1260,7 @@
 
 <!-- 계산 정본 (QM.DEFAULTS) — settings.js보다 먼저 로드 -->
 <script src="../common/margin.js"></script>
+<script src="../common/ship_rates.js"></script>
 <script src="settings.js"></script>
 </body>
 </html>

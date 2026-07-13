@@ -827,35 +827,25 @@ document.addEventListener('DOMContentLoaded', () => {
   // ─── 📋 배송요율표 양식 CSV 다운로드 ───────────
   document.getElementById('btnDownloadRatesTemplate')?.addEventListener('click', () => {
     const BOM = '\uFEFF';
-    const csv = [
-      '방식,KG_LIMIT,요금(JPY),환율,최종 금액(KRW)',
-      '# 방식: 배송사 이름 (예: KSE, MIR REG, MIR SLIM, KSE 선편)',
-      '# KG_LIMIT: 해당 구간의 최대 무게 (kg). 예: 0.5, 1, 1.5, 2 ...',
-      '# 요금(JPY): 배송비 엔화 금액',
-      '# 환율: 적용 환율 (예: 9.55)',
-      '# 최종 금액(KRW): 요금(JPY) × 환율 = 원화 환산액',
+    // ★ 양식은 **정본 요율표(QS.RATES)에서 생성**한다. 손으로 적어두지 말 것.
+    //   예전엔 이 표가 손으로 박혀 있었는데 공식표와 딴판이었다:
+    //     · KSE 1kg을 820¥로 적음 (공식 750¥)
+    //     · 존재하지 않는 배송사 'MIR SLIM' 안내
+    //   이 양식을 그대로 올리면 공식 요율표가 틀린 값으로 덮어써진다.
+    const head = [
+      '방식,KG_LIMIT,요금(JPY)',
+      '# 방식: ' + QS.CANONICAL.join(' / ') + ' (이 5종만 인식)',
+      '# KG_LIMIT: 해당 구간의 최대 무게 (kg)',
+      '# 요금(JPY): 배송비 **엔화** 금액. 원화로 적지 말 것.',
+      '#   원화 환산은 툴이 정본 환율(' + QM.DEFAULTS.costRate + ')로 자동 처리한다.',
       '# ---',
-      'KSE,0.5,620,9.55,5921',
-      'KSE,1,820,9.55,7831',
-      'KSE,1.5,1020,9.55,9741',
-      'KSE,2,1220,9.55,11651',
-      'KSE,2.5,1420,9.55,13561',
-      'KSE,3,1620,9.55,15471',
-      'KSE,4,1940,9.55,18527',
-      'KSE,5,2260,9.55,21583',
-      'KSE,6,2580,9.55,24639',
-      'KSE,7,2900,9.55,27695',
-      'KSE,8,3220,9.55,30751',
-      'KSE,9,3540,9.55,33807',
-      'KSE,10,3860,9.55,36863',
-      'MIR REG,0.5,700,9.55,6685',
-      'MIR REG,1,900,9.55,8595',
-      'MIR REG,1.5,1100,9.55,10505',
-      'MIR REG,2,1300,9.55,12415',
-      'MIR REG,3,1700,9.55,16235',
-      'MIR REG,5,2500,9.55,23875',
-      'MIR REG,10,4500,9.55,42975',
-    ].join('\n');
+      '# 아래는 현재 적용 중인 요율. 계약단가가 다른 배송사만 값을 고쳐 올리면 된다.',
+    ];
+    const body = [];
+    QS.CANONICAL.forEach(c => {
+      (QS.RATES[c] || []).forEach(([kg, jpy]) => body.push(c + ',' + kg + ',' + jpy));
+    });
+    const csv = head.concat(body).join('\n');
     const blob = new Blob([BOM + csv], { type: 'text/csv;charset=utf-8' });
     const url  = URL.createObjectURL(blob);
     const a    = document.createElement('a');
@@ -1310,12 +1300,15 @@ ${userText}
 //    KSE,0.1kg,490,9.55,4886
 //    KSE,0.25kg,560,9.55,5863
 //    ...
+//  ★ 읽는 건 방식·KG_LIMIT·요금(JPY) 세 개뿐. 환율·최종금액 컬럼은 있어도 무시한다.
+//    원화 환산은 정본 환율(QM.DEFAULTS.costRate)로 계산 시점에 한 번만 한다.
+//  ★ 저장은 정본 오버라이드 키(lensShipRatesV2) → QS.setOverride.
+//    예전엔 qsmShippingRates라는 별도 키에 9.55로 환산한 ₩까지 넣어 저장했고,
+//    popup의 시트 기록 경로가 그 ₩를 그대로 I열에 썼다(요율표가 통째로 둘이었다).
 //  허용 헤더 별칭:
 //    방식|배송사|carrier
 //    KG_LIMIT|무게|weight|kg
 //    요금(JPY)|요금|jpy|fee
-//    환율|exchange|rate
-//    최종 금액(KRW)|요금_원|krw|price
 // ════════════════════════════════════════════════
 function _parseShippingCsv(csvText) {
   const lines = csvText.split(/\r?\n/).filter(l => l.trim().length > 0);
@@ -1348,7 +1341,9 @@ function _parseShippingCsv(csvText) {
     const cols = lines[i].split(',').map(c => c.trim().replace(/^["']|["']$/g, ''));
     if (cols.length < 2) continue;
 
-    const carrier = cols[idx.carrier];
+    // ★ 배송사명은 반드시 QS.normCarrier 경유 — 요율표에 없는 배송사(MIR ECO·EMS 등)는
+    //   ''를 돌려주므로 건너뛴다. 손으로 만든 배송사가 조용히 0원 요율이 되는 걸 막는다.
+    const carrier = QS.normCarrier(cols[idx.carrier] || '');
     if (!carrier) { skipped++; continue; }
 
     // 무게 파싱: "0.5kg" → 0.5
@@ -1356,14 +1351,15 @@ function _parseShippingCsv(csvText) {
     const weightKg = parseFloat(weightStr.replace(/[^\d.]/g, ''));
     if (!weightKg || isNaN(weightKg)) { skipped++; continue; }
 
-    // 가격 파싱
+    // ★ 요금은 **¥(JPY)만** 읽는다. CSV의 환율·최종금액(KRW) 컬럼은 무시한다.
+    //   예전엔 환율 컬럼이 없으면 9.55를 기본값으로 써서 원화를 만들어냈고, 그 원화가
+    //   시트 I열(배대지비용)에 기록됐다. 원화 환산은 정본 환율(QM.DEFAULTS.costRate)로
+    //   계산 시점에 한 번만 한다 — CSV가 환율을 들고 다니면 정본이 둘이 된다.
     const priceJpy = idx.jpy >= 0 ? parseFloat((cols[idx.jpy] || '').replace(/[^\d.]/g, '')) : 0;
-    const exchangeRate = idx.rate >= 0 ? parseFloat((cols[idx.rate] || '').replace(/[^\d.]/g, '')) : 9.55;
-    let priceKrw = idx.krw >= 0 ? parseFloat((cols[idx.krw] || '').replace(/[^\d.]/g, '')) : 0;
-    if (!priceKrw && priceJpy && exchangeRate) priceKrw = Math.round(priceJpy * exchangeRate);
+    if (!priceJpy || isNaN(priceJpy)) { skipped++; continue; }
 
     if (!result[carrier]) result[carrier] = [];
-    result[carrier].push({ weightKg, priceJpy, exchangeRate, priceKrw });
+    result[carrier].push({ weightKg, priceJpy });
     parsed++;
   }
 
@@ -1389,11 +1385,13 @@ function _renderShippingRatesPreview(rates) {
   for (const carrier in rates) {
     const items = rates[carrier];
     html += `<div style="margin-bottom:12px"><strong style="color:#3d9eff">${carrier}</strong> <span style="color:var(--text3)">(${items.length}구간)</span><br>`;
-    html += '<table style="width:100%;border-collapse:collapse;margin-top:4px"><thead><tr style="background:var(--bg3)"><th style="padding:4px;text-align:left;border:1px solid var(--border)">무게(kg)</th><th style="padding:4px;text-align:right;border:1px solid var(--border)">JPY</th><th style="padding:4px;text-align:right;border:1px solid var(--border)">환율</th><th style="padding:4px;text-align:right;border:1px solid var(--border)">KRW</th></tr></thead><tbody>';
+    // ★ 원화는 CSV 값이 아니라 **정본 환율로 지금 환산한 참고값**이다 (저장되지 않는다).
+    html += `<table style="width:100%;border-collapse:collapse;margin-top:4px"><thead><tr style="background:var(--bg3)"><th style="padding:4px;text-align:left;border:1px solid var(--border)">무게(kg)</th><th style="padding:4px;text-align:right;border:1px solid var(--border)">요금(¥)</th><th style="padding:4px;text-align:right;border:1px solid var(--border)">₩ (×${QM.DEFAULTS.costRate} 참고)</th></tr></thead><tbody>`;
     items.slice(0, 30).forEach(it => {
-      html += `<tr><td style="padding:3px 6px;border:1px solid var(--border)">${it.weightKg}</td><td style="padding:3px 6px;text-align:right;border:1px solid var(--border)">¥${it.priceJpy.toLocaleString()}</td><td style="padding:3px 6px;text-align:right;border:1px solid var(--border)">${it.exchangeRate}</td><td style="padding:3px 6px;text-align:right;border:1px solid var(--border)">₩${it.priceKrw.toLocaleString()}</td></tr>`;
+      const krw = Math.round(it.priceJpy * QM.DEFAULTS.costRate);
+      html += `<tr><td style="padding:3px 6px;border:1px solid var(--border)">${it.weightKg}</td><td style="padding:3px 6px;text-align:right;border:1px solid var(--border)">¥${it.priceJpy.toLocaleString()}</td><td style="padding:3px 6px;text-align:right;border:1px solid var(--border);color:var(--text3)">₩${krw.toLocaleString()}</td></tr>`;
     });
-    if (items.length > 30) html += `<tr><td colspan="4" style="padding:4px;text-align:center;color:var(--text3)">… 외 ${items.length - 30}구간</td></tr>`;
+    if (items.length > 30) html += `<tr><td colspan="3" style="padding:4px;text-align:center;color:var(--text3)">… 외 ${items.length - 30}구간</td></tr>`;
     html += '</tbody></table></div>';
   }
 
@@ -1411,7 +1409,13 @@ document.getElementById('shippingRatesParseBtn')?.addEventListener('click', asyn
     const { rates, parsed, skipped } = _parseShippingCsv(text);
     if (parsed === 0) { showToast('❌ 파싱된 데이터가 없습니다'); return; }
 
-    chrome.storage.local.set({ qsmShippingRates: rates }, () => {
+    // ★ 정본 오버라이드 키(lensShipRatesV2)로 저장 — 큐토·큐렌즈가 읽는 그 키다.
+    //   형식: { 정본배송사명: [[무게상한kg, 요금¥], ...] }  ← QS.setOverride 형식
+    const override = {};
+    for (const c in rates) override[c] = rates[c].map(it => [it.weightKg, it.priceJpy]);
+    QS.setOverride(override);
+
+    chrome.storage.local.set({ lensShipRatesV2: override }, () => {
       if (chrome.runtime.lastError) {
         showToast('❌ 저장 실패: ' + chrome.runtime.lastError.message);
         return;
@@ -1426,16 +1430,22 @@ document.getElementById('shippingRatesParseBtn')?.addEventListener('click', asyn
 });
 
 document.getElementById('shippingRatesClearBtn')?.addEventListener('click', () => {
-  if (!confirm('배송요율표를 모두 삭제하시겠습니까?')) return;
-  chrome.storage.local.remove('qsmShippingRates', () => {
-    showToast('🗑️ 배송요율표 삭제됨');
+  if (!confirm('계약단가를 삭제하고 공식 요율표로 되돌리시겠습니까?')) return;
+  QS.clearOverride();
+  chrome.storage.local.remove('lensShipRatesV2', () => {
+    showToast('🗑️ 계약단가 삭제됨 — 공식 요율표 사용');
     _renderShippingRatesPreview(null);
   });
 });
 
-// 페이지 로드 시 기존 요율표 복원
-chrome.storage.local.get(['qsmShippingRates'], d => {
-  if (d.qsmShippingRates) _renderShippingRatesPreview(d.qsmShippingRates);
+// 페이지 로드 시 기존 계약단가 복원 (정본 키)
+chrome.storage.local.get(['lensShipRatesV2'], d => {
+  if (!d.lensShipRatesV2) return;
+  const rates = {};
+  for (const c in d.lensShipRatesV2) {
+    rates[c] = d.lensShipRatesV2[c].map(([weightKg, priceJpy]) => ({ weightKg, priceJpy }));
+  }
+  _renderShippingRatesPreview(rates);
 });
 
 // ════════════════════════════════════════════════
@@ -1529,7 +1539,8 @@ document.getElementById('setCalcSaveBtn')?.addEventListener('click', () => {
 chrome.storage.local.get(['calcSettings'], d => {
   const s = d.calcSettings || {};
   const setVal = (id, v) => { const e = document.getElementById(id); if (e && v !== undefined && v !== null) e.value = v; };
-  setVal('setDefaultExchange', s.exchangeRate);
+  // ★ 저장값이 없으면 정본 QM.DEFAULTS.exchangeRate(9.7). HTML에 숫자를 박아두지 않는다.
+  setVal('setDefaultExchange', s.exchangeRate || QM.DEFAULTS.exchangeRate);
   setVal('setDomesticShipping', s.shippingCost);
   setVal('setPackCost', s.packCost);
   setVal('setPackAgentCost', s.packAgentCost);

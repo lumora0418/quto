@@ -2619,17 +2619,9 @@ async function updateCarrierFeeHint() {
   const rate    = shipRateResult(weightKg, sel.value);
   const baseFee = calcShippingFeeByCarrier(weightKg, sel.value);
 
-  // ★ 유류할증료(FSC) — **선편은 0.** 선편은 항공유를 쓰지 않아 유류할증 대상이 아니고,
-  //   실제 청구서 35건에도 유류할증 항목 자체가 없었다(협의단가 net).
-  //   시트 ShipRates!D1(선편 1,000₩/kg)은 레거시라 값은 두되 코드에서 0으로 강제한다.
-  //   ★ 유류할증은 **실무게가 아니라 요율표 KG상한(구간)** 기준이다. 배대지 청구가
-  //     구간 단위로 매겨지기 때문. GAS도 ROUND(KG상한 × 항공단가)로 계산한다 —
-  //     여기서 실무게를 쓰면 0.8kg 상품이 GAS와 다른 값이 나와 마진이 갈라진다.
+  // ★ 유류할증료(FSC) — 선편 0 / KG상한 기준은 calcFuelSurchargeKrw 안에서 처리한다.
   const carrierName = _CARRIER_NAME_BY_ID[sel.value] || '';
-  const fscKg = rate.ok ? rate.kgLimit : weightKg;
-  const fsc = QS.isSea(carrierName)
-    ? { amount: 0, unit: '', month: '', formula: '선편 — 유류할증 없음' }
-    : await calcFuelSurchargeKrw(fscKg, baseFee);
+  const fsc = await calcFuelSurchargeKrw(carrierName, weightKg, baseFee);
 
   // ★ 캐시에 저장 → calcPrices가 사용
   S.intlShippingKrw = baseFee || 0;
@@ -2676,8 +2668,21 @@ async function updateCarrierFeeHint() {
 //   - krwPerKg: 원/kg × KG상한   (기본 · 배대지 회사가 원화로 공지)
 //   - jpyPerKg: ¥/kg × KG상한 × 환율
 //   - percent:  기본배송비 × %
-async function calcFuelSurchargeKrw(weightKg, baseFeeKrw) {
+// ★ 유류할증료(FSC) — 배송사·무게를 받아 **함수 안에서** 선편 분기와 KG상한을 처리한다.
+//   예전엔 호출처가 알아서 `QS.isSea() ? 0 : calcFuelSurchargeKrw(rate.kgLimit, ...)` 하도록
+//   맡겨뒀는데, 두 호출처 중 하나(syncToSpreadsheet)가 그 처리를 안 해서
+//     · 선편 상품에도 유류할증이 붙고
+//     · 실무게로 계산해 GAS(KG상한 기준)와 값이 갈라진 채
+//   시트에 기록됐다. 규칙을 호출처에 맡기면 언제든 다시 갈라진다 → 함수 안으로 넣는다.
+//   · 선편(KSE 선편 / KSE LIGHT 선편) = 0. 항공유를 안 쓰고, 청구서 35건에 항목 자체가 없었다.
+//   · 항공은 **실무게가 아니라 요율표 KG상한** 기준 (GAS: ROUND(KG상한 × 항공단가)).
+async function calcFuelSurchargeKrw(carrierName, weightKg, baseFeeKrw) {
   try {
+    const carrier = QS.normCarrier(carrierName || '');
+    if (QS.isSea(carrier)) {
+      return { amount: 0, unit: '', month: '', formula: '선편 — 유류할증 없음', value: 0 };
+    }
+
     const d = await chrome.storage.local.get([
       'fuelSurchargeLatest', 'fuelSurchargeLatestUnit', 'fuelSurchargeLatestMonth'
     ]);
@@ -2686,22 +2691,26 @@ async function calcFuelSurchargeKrw(weightKg, baseFeeKrw) {
     const month = d.fuelSurchargeLatestMonth || '';
     if (!value) return { amount: 0, unit, month, formula: '미입력' };
 
-    const exch = +document.getElementById('exchangeRate')?.value || QM.DEFAULTS.exchangeRate;
+    // ★ 과금 기준 무게 = 요율표 KG상한(구간). 매칭 실패 시에만 실무게로 폴백.
+    const _r = QS.rateJpy(carrier, weightKg);
+    const fscKg = _r.ok ? _r.kgLimit : weightKg;
+
     let amount = 0;
     let formula = '';
 
     if (unit === 'krwPerKg') {
-      amount = Math.round(value * weightKg);
-      formula = `${value}원/kg × ${weightKg}kg 구간`;
+      amount = Math.round(value * fscKg);
+      formula = `${value}원/kg × ${fscKg}kg 구간`;
     } else if (unit === 'jpyPerKg') {
-      const yen = value * weightKg;
-      amount = Math.round(yen * exch);
-      formula = `${value}¥/kg × ${weightKg}kg 구간 × ${exch}원/¥`;
+      // ★ 배대지 업체가 청구하는 값이므로 **원가환율**(costRate). 매출환율이 아니다.
+      const cr = QM.DEFAULTS.costRate;
+      amount = Math.round(value * fscKg * cr);
+      formula = `${value}¥/kg × ${fscKg}kg 구간 × ${cr}원/¥`;
     } else if (unit === 'percent') {
       amount = Math.round(baseFeeKrw * (value / 100));
       formula = `${baseFeeKrw.toLocaleString()}원 × ${value}%`;
     }
-    return { amount, unit, month, formula, value };
+    return { amount, unit, month, formula, value, fscKg };
   } catch (e) {
     console.warn('[Q10-FSC] 계산 실패:', e.message);
     return { amount: 0, formula: '오류' };
@@ -25944,7 +25953,7 @@ KEYWORDS: <키워드1, 키워드2, … 키워드10>`;
 }
 
 async function syncToSpreadsheet(item, _silent = false) {
-  const d = await chrome.storage.local.get(['sheetsWebhookUrl', 'sheetsEnabled', 'calcSettings', 'qsmShippingRates', 'userSpreadsheetColumns']);
+  const d = await chrome.storage.local.get(['sheetsWebhookUrl', 'sheetsEnabled', 'calcSettings', 'userSpreadsheetColumns']);
   if (!d.sheetsEnabled || !d.sheetsWebhookUrl) {
     console.log('[Q10-Sheet] 비활성 또는 URL 미설정 — 동기화 건너뜀');
     return { ok: false, skip: true };
@@ -25988,26 +25997,30 @@ async function syncToSpreadsheet(item, _silent = false) {
   // 상품 원가 = 할인판매가 + 포장비
   const costPriceKrw = discountPriceKrw + packCost;
 
-  // 배송 정보 (배송요율표에서 무게로 계산)
-  const carrier = item.carrier || calc.defaultCarrier || 'KSE';        // 기본 배송사
+  // ── 배대지(국제배송비) — ★ 정본 QS 요율표 (common/ship_rates.js) ──
+  //   ⚠️ 여기서 나온 값은 화면 표시가 아니라 **시트 I열(배대지비용)에 기록**된다.
+  //   예전엔 storage의 qsmShippingRates(설정 CSV가 환율 9.55로 만든 ₩ 표)를 읽고,
+  //   비어 있으면 `무게 × 6700`으로 조용히 폴백했다. 그 폴백은
+  //     · 배송사를 아예 무시하고 (선편/항공/MIR 구분 없음)
+  //     · 0.5kg에선 2,400~2,700₩ 과소(마진 과대), 3kg에선 8,500~10,200₩ 과대
+  //   였고, 틀린 배대지가 그대로 시트에 박혔다.
+  //   ★ CLAUDE.md 원칙: 매칭 실패는 0 + 경고. 폴백을 되살리지 말 것.
+  //   배송사 기본값 'KSE'는 유지한다 — 이건 날조된 **요율**이 아니라 주력 배송사라는
+  //   업무상 기본값이고, 없애면 신규 등록 상품의 배대지가 0으로 시트에 박힌다.
+  const carrier = QS.normCarrier(item.carrier || calc.defaultCarrier || 'KSE') || 'KSE';
   const totalWeightKg = Number(item.weightKg) || (Number(item.weight) ? Number(item.weight) / 1000 : QM.DEFAULTS.weightKg);
-  // 배송요율표에서 무게에 맞는 요금 검색 (kg 기준 가장 가까운 위 단계)
-  let intlShippingKrw = 0;
-  try {
-    const rates = (d.qsmShippingRates || {})[carrier] || [];
-    if (rates.length > 0) {
-      const sorted = [...rates].sort((a, b) => a.weightKg - b.weightKg);
-      const matched = sorted.find(r => r.weightKg >= totalWeightKg);
-      intlShippingKrw = Number(matched?.priceKrw) || Number(sorted[sorted.length - 1]?.priceKrw) || 0;
-    }
-  } catch (e) { console.warn('[Q10-Sheet] 배송요율 계산 실패:', e.message); }
-  if (!intlShippingKrw) intlShippingKrw = Math.round(totalWeightKg * 6700); // 폴백: 1kg당 약 ¥700 = ₩6700
+  const _rate = QS.rateJpy(carrier, totalWeightKg);
+  const intlShippingKrw = _rate.ok ? Math.round(_rate.jpy * QM.DEFAULTS.costRate) : 0;
+  if (!_rate.ok) {
+    console.warn('[Q10-Sheet] 배대지비용 산출 실패 →  0원으로 기록:', QS.reasonText(_rate),
+                 '| 배송사:', item.carrier || calc.defaultCarrier || '(없음)', '| 무게:', totalWeightKg, 'kg');
+  }
 
   // ⛽ 유류할증료 — 시트 payload와 동일한 무게 기준으로 계산 (S.fuelSurchargeKrw는
   //    팝업 폼 기준 캐시라 등록 item의 무게와 다를 수 있어 재계산한다)
   let fuelSurchargeKrw = 0;
   try {
-    const _fsc = await calcFuelSurchargeKrw(totalWeightKg, intlShippingKrw);
+    const _fsc = await calcFuelSurchargeKrw(carrier, totalWeightKg, intlShippingKrw);
     fuelSurchargeKrw = _fsc?.amount || 0;
   } catch (e) { console.warn('[Q10-Sheet] 유류할증 계산 실패:', e.message); }
 
