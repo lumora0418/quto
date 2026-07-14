@@ -1913,7 +1913,7 @@ async function recalcAllShipFee() {
   }
 
   // 배치 누적 집계
-  const acc = { updated: 0, skipped: 0,
+  const acc = { updated: 0, skipped: 0, writeFailed: false,
                 reasons: { NO_WEIGHT: 0, NO_CARRIER: 0, NO_RATE: 0 }, samples: [] };
   let startRow = 2, totalRows = null, batchNo = 0;
 
@@ -1937,6 +1937,19 @@ async function recalcAllShipFee() {
       acc.reasons.NO_RATE    += r.NO_RATE    || 0;
       (res.samples || []).forEach(s => { if (acc.samples.length < 50) acc.samples.push(s); });
 
+      /* ★ 배치가 **어떤 정본값으로 계산했고, 시트에 실제로 들어갔는지** 첫 배치에 한 번 찍는다.
+         "440행 갱신 완료"라고 보고했는데 시트 I열은 옛날 값 그대로였던 일이 있었다.
+         갱신 건수는 계산 성공 행 수일 뿐 시트 반영의 증거가 아니다. */
+      if (batchNo === 1) {
+        log(`  ├ 사용한 정본: 원가환율 ${res.costRate} · 유류할증 ${res.fscAirKrwPerKg}원/kg (ShipRates!F1·B1)`, 'ok');
+      }
+      if (res.writeVerified === false) {
+        acc.writeFailed = true;
+        const fm = res.firstMismatch;
+        log(`  ⚠️ 시트 쓰기 검증 실패 — ${res.writeMismatched}행이 되읽기와 불일치` +
+            (fm ? ` (예: ${fm.row}행 쓴값 ${fm.wrote} → 되읽음 ${fm.readBack})` : ''), 'err');
+      }
+
       const doneRows = Math.min(res.endRow - 1, totalRows);   // 헤더 제외한 처리 행수
       log(`  배치 ${batchNo}: ${res.startRow}~${res.endRow}행 · ${res.updated}갱신/${res.skipped}skip · ${ms}ms`, 'ok');
       showOv('배대지 재계산 중...',
@@ -1951,7 +1964,13 @@ async function recalcAllShipFee() {
 
     hideOv();
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
-    toast(`✅ 배대지 재계산 완료: ${acc.updated}개 갱신 / ${acc.skipped}개 건너뜀`, 'ok');
+    if (acc.writeFailed) {
+      // 조용히 "완료"라고 말하지 않는다 — 시트에 안 들어간 걸 성공으로 보고하면
+      // 그 틀린 마진으로 가격을 매기게 된다.
+      toast('⚠️ 재계산은 됐지만 시트 반영이 확인되지 않았습니다 — 로그를 확인하세요', 'err');
+    } else {
+      toast(`✅ 배대지 재계산 완료: ${acc.updated}개 갱신 / ${acc.skipped}개 건너뜀`, 'ok');
+    }
     log(`배대지 일괄 재계산: 총 ${totalRows}행 · ${acc.updated}개 갱신, ${acc.skipped}개 skip (배치 ${batchNo}회 · ${secs}초)`, 'ok');
 
     // skip은 건수만 봐선 진단이 안 된다 — 사유별로 나눠 찍는다.

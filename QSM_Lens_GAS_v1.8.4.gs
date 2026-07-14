@@ -1,5 +1,5 @@
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// Q10 Auto + QLens 통합 Google Apps Script v1.8.4 (📖 사용설명서 시트 + 소싱시트 폐지 | v1.8.3: 상품별 수수료율 AC열 + 시트 수식 per-item 수수료 + 마진율 부가세 제외)
+// Q10 Auto + QLens 통합 Google Apps Script v1.8.5 (연결시트 표시 + 재계산 자체검증 | v1.8.4: 📖 사용설명서 시트 + 소싱시트 폐지)
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 //
 // QSM_Lens_Items — 23컬럼 (A~W) / 마진계산기ver3 구조 기반
@@ -28,10 +28,12 @@
 //   B8: 국내포장비₩   B9: 부가세환급율%
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-// ★★★ 여기에 본인 스프레드시트 ID를 넣으세요 ★★★
-//   내 시트 URL: https://docs.google.com/spreadsheets/d/[이 부분이 ID]/edit
-//   예) .../d/1AbcD... /edit  →  '1AbcD...' 를 아래 따옴표 안에 붙여넣기
-const SHEET_ID  = 'PASTE_YOUR_SPREADSHEET_ID_HERE';
+// ★★★ 대상 스프레드시트 ID ★★★
+//   프로덕션 = [루모라]상품관리시트. 테스트시트로 바꿔 놓고 되돌리는 걸 잊으면,
+//   확장은 프로덕션에 쓴다고 믿으며 테스트시트만 고친다 (실제로 겪었다).
+//   그래서 플레이스홀더를 두지 않고 정본 ID를 박아 둔다.
+//   이 값이 무엇이든 LENS_GET_SHIPCONFIG가 시트 이름을 돌려주므로 화면에서 확인할 수 있다.
+const SHEET_ID  = '__SHEET_ID_REMOVED__';   // [루모라]상품관리시트
 const SHEET_TAB = '상품관리';
 
 // ★ 마진 정본 상수 — common/margin.js 의 QM.DEFAULTS 와 반드시 일치시킬 것.
@@ -1440,7 +1442,9 @@ function _loadShipRateTable(ss) {
   }
   Object.keys(byCarrier).forEach(k => byCarrier[k].sort((a, b) => a.kgLimit - b.kgLimit));
 
-  return { ok: true, byCarrier };
+  // ★ 이 테이블이 **어떤 정본값으로** 만들어졌는지 함께 돌려준다.
+  //   호출처(재계산)가 결과와 함께 보고해야, 시트 F1과 실제 계산이 갈라진 걸 눈으로 잡는다.
+  return { ok: true, byCarrier, costRate, fscAirKrwPerKg };
 }
 
 // 메모리 테이블에서 조회 — 시트 접근 없음. 구간 올림(무게 이상인 첫 구간).
@@ -1708,10 +1712,35 @@ function lensRecalcAllShipFee(ss, startRow, endRow) {
   }
 
   sheet.getRange(s, 9, out.length, 1).setValues(out);  // I열만 기록 → P~V 수식 자동 재계산
+
+  /* ★ 자체검증 — **쓴 값을 되읽는다.**
+     "440행 갱신"이라고 보고했는데 시트의 I열은 옛날 값 그대로였던 일이 있었다.
+     updated 카운터는 *계산에 성공한 행 수*일 뿐, *시트에 실제로 들어갔는지*는 증명하지 못한다.
+     (보호 셀·배열수식·다른 시트를 보고 있었을 가능성이 전부 여기서 갈린다)
+     그래서 쓰기 직후 같은 범위를 다시 읽어, 기대값과 다른 행 수를 함께 보고한다.
+     또 이 배치가 **어떤 원가환율·유류할증 단가로** 계산했는지도 같이 돌려준다 —
+     시트 F1은 9.7인데 결과는 9.55로 계산돼 있던 모순을 눈으로 잡을 수 있어야 한다. */
+  SpreadsheetApp.flush();
+  const back = sheet.getRange(s, 9, out.length, 1).getValues();
+  let mismatched = 0, firstMismatch = null;
+  for (let i = 0; i < out.length; i++) {
+    if (Math.round(+back[i][0] || 0) !== Math.round(+out[i][0] || 0)) {
+      mismatched++;
+      if (!firstMismatch) firstMismatch = { row: s + i, wrote: out[i][0], readBack: back[i][0] };
+    }
+  }
+
   return {
     ok: true, updated, skipped, reasons, samples,
     totalRows, startRow: s, endRow: e,
     done: e >= lastRow,          // 마지막 배치인가
+    // 이 배치가 실제로 사용한 정본값 (ShipRates!F1 / B1)
+    costRate:       table.costRate,
+    fscAirKrwPerKg: table.fscAirKrwPerKg,
+    // 쓰기 검증
+    writeVerified:  mismatched === 0,
+    writeMismatched: mismatched,
+    firstMismatch:  firstMismatch,
   };
 }
 
