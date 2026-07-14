@@ -1833,6 +1833,13 @@ function _insertFormulas15b(sheet,startRow,endRow){
   const PACK=`'QSM_Lens_Config'!$B$8`, VAT=`'QSM_Lens_Config'!$B$9`;
   const DMR=`'QSM_Lens_Config'!$B$10`;
 
+  // ★ 배치 기록 — 예전엔 행마다 setFormula를 9번 불렀다(440행 → 약 4,000회 API 호출).
+  //   배대지 재계산에서 잡았던 N+1과 같은 함정으로, 30초 웹훅 타임아웃에 걸린다.
+  //   컬럼별로 배열을 만들어 setFormulas 한 번씩(총 9회)만 호출한다.
+  const n = endRow - startRow + 1;
+  if (n <= 0) return;
+  const L=[], M=[], P=[], Q=[], R=[], S=[], T=[], U=[], V=[];
+
   for(let r=startRow;r<=endRow;r++){
     // ★ 25컬럼 배치: G=소싱가 I=배대지 K=마진율 N=현재QSM가 O=고객배송비 P=평상시가
     const Keff=`IF(OR(K${r}="",K${r}=0),${DMR},K${r})`;
@@ -1840,37 +1847,43 @@ function _insertFormulas15b(sheet,startRow,endRow){
     const Feff=`IF(OR(AC${r}="",AC${r}=0),${FEE},AC${r})`;
     // ★ 정본 (사본1 _lensSaveItems 와 글자 그대로 동일해야 함)
     const TC=`(G${r}+I${r}+${PACK}+${GAS_PACK_AGENT_KRW}+${GAS_DOMESTIC_SHIP_KRW})`;
-    const VATx=`(G${r}*${VAT}/100)`;
+    const VATx=`(G${r}*${VAT}/100)`;   // ★ B9 = 100/11 = 9.0909…% (소싱가 × 10/110)
     const GROSS=`(IF(N${r}>0,N${r},IFERROR(VALUE(P${r}),0))+O${r})`;
+    const PROFIT=`${GROSS}*${EXCH}-${TC}-INT(${GROSS}*(${Feff})/100)*${EXCH}+${VATx}`;
+    const BLANK=`AND(N${r}=0,P${r}="")`;
+
     // L: 수수료+포장 = INT(매출¥ × 수수료%) × 환율 + 포장비  (¥ 단위 내림)
-    sheet.getRange(`L${r}`).setFormula(
-      `=IFERROR(IF(AND(N${r}=0,P${r}=""),"",INT(${GROSS}*(${Feff})/100)*${EXCH}+${PACK}),"")`);
+    L.push([`=IFERROR(IF(${BLANK},"",INT(${GROSS}*(${Feff})/100)*${EXCH}+${PACK}),"")`]);
     // M: 총원가 = 소싱가+배대지+포장비+포장대행비+국내배송비  ★ 큐텐수수료 제외
-    sheet.getRange(`M${r}`).setFormula(
-      `=IFERROR(IF(G${r}=0,"",${TC}),"")`);
+    M.push([`=IFERROR(IF(G${r}=0,"",${TC}),"")`]);
     // P: 평상시가 — 정본 역산 (총원가×(1+마진율) − 부가세환급) / (1−수수료율), 고객배송비 차감 후 10¥올림
-    sheet.getRange(`P${r}`).setFormula(
-      `=IFERROR(IF(G${r}=0,"",MAX(0,ROUNDUP(((${TC}*(1+${Keff}/100)-${VATx})/(1-(${Feff})/100)-O${r}*${EXCH})/${EXCH}/10)*10)),"")`);
+    P.push([`=IFERROR(IF(G${r}=0,"",MAX(0,ROUNDUP(((${TC}*(1+${Keff}/100)-${VATx})/(1-(${Feff})/100)-O${r}*${EXCH})/${EXCH}/10)*10)),"")`]);
     // Q: 메가포가
-    sheet.getRange(`Q${r}`).setFormula(
-      `=IFERROR(IF(P${r}="","",ROUNDUP(P${r}*(1-(${Feff})/100)/(1-(${Feff})/100-${PON}/100)/10)*10),"")`);
+    Q.push([`=IFERROR(IF(P${r}="","",ROUNDUP(P${r}*(1-(${Feff})/100)/(1-(${Feff})/100-${PON}/100)/10)*10),"")`]);
     // R: 메가와리가
-    sheet.getRange(`R${r}`).setFormula(
-      `=IFERROR(IF(P${r}="","",ROUNDUP(P${r}*(1-(${Feff})/100)/((1-${WR}/100)*(1-${WF}/100)-${WS}/100)/10)*10),"")`);
+    R.push([`=IFERROR(IF(P${r}="","",ROUNDUP(P${r}*(1-(${Feff})/100)/((1-${WR}/100)*(1-${WF}/100)-${WS}/100)/10)*10),"")`]);
     // S: 판매가원환산
-    sheet.getRange(`S${r}`).setFormula(
-      `=IFERROR(IF(AND(N${r}=0,P${r}=""),"",(IF(N${r}>0,N${r},IFERROR(VALUE(P${r}),0))+O${r})*${EXCH}),"")`);
+    S.push([`=IFERROR(IF(${BLANK},"",${GROSS}*${EXCH}),"")`]);
     // T: 총비용 = 총원가 (M열과 동일) — ★ 큐텐수수료 제외
-    sheet.getRange(`T${r}`).setFormula(
-      `=IFERROR(IF(G${r}=0,"",${TC}),"")`);
+    T.push([`=IFERROR(IF(G${r}=0,"",${TC}),"")`]);
     // U: 이익(₩) = 매출₩ − 총원가 − 수수료₩ + 부가세환급  ★ 정본 (환급 후)
-    sheet.getRange(`U${r}`).setFormula(
-      `=IFERROR(IF(AND(N${r}=0,P${r}=""),"",ROUND(${GROSS}*${EXCH}-${TC}-INT(${GROSS}*(${Feff})/100)*${EXCH}+${VATx},0)),"")`);
+    U.push([`=IFERROR(IF(${BLANK},"",ROUND(${PROFIT},0)),"")`]);
     // V: 실제마진율(%) = 이익 / 총원가 × 100  ★ 분모는 언제나 총원가 (매출 아님)
-    sheet.getRange(`V${r}`).setFormula(
-      `=IFERROR(IF(AND(N${r}=0,P${r}=""),"",ROUND((${GROSS}*${EXCH}-${TC}-INT(${GROSS}*(${Feff})/100)*${EXCH}+${VATx})/${TC}*100,2)),"")`);
+    V.push([`=IFERROR(IF(${BLANK},"",ROUND((${PROFIT})/${TC}*100,2)),"")`]);
   }
+
+  // 컬럼 번호: L=12 M=13 P=16 Q=17 R=18 S=19 T=20 U=21 V=22
+  sheet.getRange(startRow, 12, n, 1).setFormulas(L);
+  sheet.getRange(startRow, 13, n, 1).setFormulas(M);
+  sheet.getRange(startRow, 16, n, 1).setFormulas(P);
+  sheet.getRange(startRow, 17, n, 1).setFormulas(Q);
+  sheet.getRange(startRow, 18, n, 1).setFormulas(R);
+  sheet.getRange(startRow, 19, n, 1).setFormulas(S);
+  sheet.getRange(startRow, 20, n, 1).setFormulas(T);
+  sheet.getRange(startRow, 21, n, 1).setFormulas(U);
+  sheet.getRange(startRow, 22, n, 1).setFormulas(V);
 }
+
 
 // ─────────────────────────────────────────────────────────────────
 // LENS_KEYWORD_SAVE — 키워드 수집 결과를 QSM_Lens_Keywords 시트에 저장

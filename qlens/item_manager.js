@@ -1845,6 +1845,50 @@ async function migrateLegacyWeight() {
 //    이미 처리된 배치는 같은 값이 다시 쓰일 뿐 손상되지 않는다.
 const RECALC_BATCH = 100;
 
+/* 🧾 마진 수식 복구 — Items 시트의 계산 수식(L·M·P~V)을 전 행에 다시 채운다.
+   프로덕션 시트에서 440행 중 381행의 마진 수식이 **빈칸**인 채로 발견됐다. 큐토가 신규 행을
+   기록할 때 수식이 안 들어간 행들로 보인다. 수식이 없으면 마진율·이익·추천가가 통째로 안 뜬다.
+
+   ★ 배치 호출. GAS의 _insertFormulas15b는 예전에 행마다 setFormula를 9번 불러
+     (440행 → 약 4,000회 API 호출) 30초 웹훅 타임아웃에 걸렸다 — 배대지 재계산에서 잡았던
+     N+1과 같은 함정. GAS는 컬럼별 setFormulas로 고쳤고, 여기서도 행 범위를 끊어 보낸다.
+   ★ 멱등: 같은 수식이 다시 쓰일 뿐이라 몇 번 돌려도 안전하다. */
+async function reapplyFormulas() {
+  if (!_webhookUrl) { toast('시트가 연결되지 않았습니다 (설정에서 webhook 연결)', 'err'); return; }
+  if (!confirm('Items 시트의 마진 계산 수식(수수료·총원가·추천가·이익·마진율)을 전 행에 다시 채웁니다.\n\n수식이 빠져 마진율이 빈칸인 행이 복구됩니다.\n입력값(소싱가·무게·배송사·판매가)은 건드리지 않습니다.\n\n여러 번 실행해도 안전합니다.\n\n계속할까요?')) return;
+
+  showOv('마진 수식 복구 중...', 'Items 시트 수식 재적용', 5);
+  const t0 = Date.now();
+  const BATCH = 200;
+  let row = 2, total = 0, done = false;
+
+  try {
+    while (!done) {
+      const res = await postToWebhook('LENS_REAPPLY_FORMULAS',
+        { startRow: row, endRow: row + BATCH - 1 }, 60000);
+      if (!res || !res.ok) throw new Error((res && res.error) || '응답 없음');
+
+      total += res.rows || 0;
+      const last = +res.lastRow || 0;
+      log(`수식 재적용 ${res.from}~${res.to}행 (${res.elapsedMs}ms)`, 'ok');
+
+      if (!last || res.to >= last) { done = true; }
+      else {
+        row = res.to + 1;
+        setOv(`마진 수식 복구 중... ${res.to}/${last}행`, Math.min(95, Math.round(res.to / last * 90)));
+      }
+    }
+    hideOv();
+    toast(`✅ 마진 수식 복구 완료 — ${total}행 (${((Date.now()-t0)/1000).toFixed(1)}초)`, 'ok');
+    log(`마진 수식 복구 완료: ${total}행`, 'ok');
+    await loadProducts();   // 복구된 값 다시 읽어오기
+  } catch (e) {
+    hideOv();
+    toast('❌ 수식 복구 실패: ' + e.message, 'err');
+    log('수식 복구 실패: ' + e.message + ' (다시 실행하면 이어서 처리됩니다)', 'err');
+  }
+}
+
 async function recalcAllShipFee() {
   if (!_webhookUrl) { toast('시트가 연결되지 않았습니다 (설정에서 webhook 연결)', 'err'); return; }
   if (!confirm('모든 상품의 배대지비용(I열)을 무게 × ShipRates 요율표 기준으로 일괄 재계산합니다.\n\n큐토 등록 시 박힌 복합비용(포장대행·수출신고 등)이 무게 기준으로 덮어써집니다.\n무게·배송사가 없는 행은 건너뜁니다.\n\n중간에 실패해도 다시 실행하면 됩니다(같은 값이 다시 쓰일 뿐 손상 없음).\n\n계속할까요?')) return;
@@ -5404,6 +5448,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   document.getElementById('btnRefreshShipConfig')?.addEventListener('click', () => refreshShipConfig(false));
+  document.getElementById('btnReapplyFormulas')?.addEventListener('click', reapplyFormulas);
 
   /* ★ 다른 화면(큐토)에서 시트 정본을 갱신하면 shipConfigCache가 바뀐다.
      그때 이미 열려 있는 이 화면도 **즉시** 따라가야 SSOT다.

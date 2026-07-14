@@ -478,6 +478,7 @@
     <button class="btn-hdr" id="btnRecalcShip" title="모든 상품의 배대지비용(I열)을 무게×ShipRates 요율표로 일괄 재계산합니다. 큐토 등록 시 박힌 복합비용을 무게기준으로 통일 → 큐렌즈·시트 마진율 일치.">🧮 배대지 재계산</button>
     <button class="btn-hdr" id="btnMigrateWeight" title="옛 기본무게(0.5kg)가 그대로 남은 행만 새 기본값(1kg)으로 갱신합니다. 손으로 입력한 무게(0.8/1.5/2.5kg 등)는 보존됩니다. 실행 전 대상 건수를 미리 보여줍니다.">⚖️ 무게 기본값 갱신</button>
     <button class="btn-hdr" id="btnRefreshShipConfig" title="유류할증 단가(시트 ShipRates!B1)와 원가환율(F1)을 시트에서 다시 읽어옵니다. 단가의 정본은 시트 하나이며, 확장은 읽어서 캐시만 합니다. 매월 1일 시트 B1을 갱신한 뒤 이 버튼을 누르세요.">🔄 유류할증 갱신</button>
+    <button class="btn-hdr" id="btnReapplyFormulas" title="Items 시트의 마진 계산 수식(수수료·총원가·추천가·이익·마진율)을 전 행에 다시 채웁니다. 수식이 빠져 마진율이 빈칸인 행을 복구합니다. 입력값(소싱가·무게·배송사·판매가)은 건드리지 않으며, 여러 번 실행해도 안전합니다.">🧾 마진 수식 복구</button>
     <button class="btn-hdr" id="btnSyncFeeRate" title="정산 CSV(sellingreport)를 올려 상품별 실제 수수료율을 자동 입력합니다. 평상시 주문의 서비스수수료÷상품결제금으로 계산">📊 정산CSV 수수료율</button>
     <input type="file" id="feeRateFileInput" accept=".csv" style="display:none">
     <button class="btn-hdr sheet" id="btnExportCsv" title="현재 상품을 ItemCode 포함 CSV 양식으로 내보냅니다. 엑셀에서 소싱가만 채워 다시 가져오면 ItemCode로 100% 정확 매칭됩니다">📥 양식 내보내기</button>
