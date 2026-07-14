@@ -5514,7 +5514,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   //    예전엔 HTML 안의 #appsScriptCode 엘리먼트를 읽었는데 그 엘리먼트가 아예 없어서
   //    null.textContent로 터졌다(= 복사도 시트 열기도 안 되는 죽은 버튼).
   //    GAS 코드를 HTML에 박아두면 .gs와 별개인 사본이 생겨 반드시 낡는다. 파일이 정본.
-  const GAS_FILE = 'QSM_Lens_GAS_v1.8.4.gs';
+  const GAS_FILE = 'QSM_Lens_GAS_v1.8.5.gs';
 
   async function copyAppsScript() {
     try {
