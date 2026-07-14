@@ -38,6 +38,13 @@
   QC.get   = function () { return _cache; };
   QC.ready = function () { return !!(_cache && _cache.ok); };
 
+  /** 연결된 시트 표기 — "[루모라]상품관리시트 (440행 · …UYcV9A)" */
+  QC.sheetLabel = function () {
+    if (!QC.ready() || !_cache.sheetName) return '(시트 미확인)';
+    var tail = _cache.sheetId ? _cache.sheetId.slice(-8) : '?';
+    return _cache.sheetName + ' (' + _cache.itemRows + '행 · …' + tail + ')';
+  };
+
   /** 캐시 없음 사유 — 사용자에게 그대로 보여줄 문구 */
   QC.missingText = function () {
     return '유류할증 단가를 불러오지 못했습니다. 시트의 ShipRates!B1을 확인하고 '
@@ -83,6 +90,14 @@
       costRate:       +res.costRate || 0,         // ShipRates!F1 — 배대지 ¥→₩
       exchangeRate:   +res.exchangeRate || 0,     // Config!B2   — 매출 ¥→₩ (★ 시트가 정본)
       feeRatePct:     +res.feeRatePct || 0,       // Config!B3
+      // ★ **GAS가 실제로 붙어 있는 시트의 정체.** 값이 아니라 신원(identity)이다.
+      //   GAS의 SHEET_ID가 테스트시트를 가리킨 채 배포돼, 사장님이 프로덕션을 고치고 있다고
+      //   믿으며 몇 시간 동안 테스트시트만 고친 사고가 있었다. 시트는 겉보기가 똑같아서
+      //   (둘 다 440행) 결과 CSV를 봐도 "왜 안 바뀌지"만 반복됐다.
+      //   → 어느 시트에 쓰고 있는지 **매 갱신마다 화면에 찍는다.**
+      sheetName:      res.sheetName || '',
+      sheetId:        res.sheetId   || '',
+      itemRows:       +res.itemRows || 0,
       fetchedAt:      res.fetchedAt || new Date().toISOString(),
     };
 

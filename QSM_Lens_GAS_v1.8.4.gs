@@ -1573,6 +1573,12 @@ function lensGetShipConfig(ss) {
     costRate: costRate,             // ShipRates!F1 — 배대지 ¥→₩
     exchangeRate: exchangeRate,     // Config!B2   — 매출 ¥→₩
     feeRatePct: feeRatePct,         // Config!B3
+    // ★ **어느 시트에 붙어 있는지** 함께 돌려준다.
+    //   SHEET_ID가 테스트시트를 가리킨 채 배포돼, 사용자가 프로덕션에 작업한다고 믿으며
+    //   테스트시트만 고치고 있던 사고가 있었다. 눈에 안 보이면 또 반복된다.
+    sheetName: ss.getName(),
+    sheetId: ss.getId(),
+    itemRows: (function(){ var it = ss.getSheetByName('QSM_Lens_Items'); return it ? Math.max(0, it.getLastRow() - 1) : 0; })(),
     fetchedAt: new Date().toISOString(),
   };
 }

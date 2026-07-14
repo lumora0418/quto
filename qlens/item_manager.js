@@ -1436,8 +1436,11 @@ async function refreshShipConfig(silent = false) {
   }
 
   const c = r.config;
+  // ★ **어느 시트에 붙어 있는지 먼저 찍는다.** 값보다 이게 먼저다 —
+  //   GAS가 엉뚱한 시트를 보고 있으면 아래 숫자가 다 맞아도 아무 의미가 없다.
+  log(`연결된 시트: ${QC.sheetLabel()}`, 'ok');
   log(`시트 정본 갱신: 유류할증 ${c.fscAirKrwPerKg}원/kg · 매출환율 ${c.exchangeRate} · 원가환율 ${c.costRate} · 수수료 ${c.feeRatePct}%`, 'ok');
-  if (!silent) toast(`✅ 유류할증 ${c.fscAirKrwPerKg.toLocaleString()}원/kg · 환율 ${c.exchangeRate} · 수수료 ${c.feeRatePct}%`);
+  if (!silent) toast(`✅ ${c.sheetName || '시트'} · 유류할증 ${c.fscAirKrwPerKg.toLocaleString()}원/kg · 환율 ${c.exchangeRate} · 수수료 ${c.feeRatePct}%`);
 
   // ★ 시트가 정본이다 — 값이 코드 폴백과 달라도 "틀렸다"고 하지 않는다.
   //   경고의 쓸모는 **오타 잡기**(10.5 → 105 같은 자릿수 실수)다. QC.mismatchText가 갈라 준다.
