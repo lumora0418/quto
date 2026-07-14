@@ -1563,18 +1563,23 @@ async function resolveBrandNames(silent = true) {
       상품 불러오기 → 소싱 병합 → 브랜드 조회 → 배송비 → 요율체크 → 저장
    ════════════════════════════════════════════════════════════ */
 // 웹훅이 실제로 보는 시트 상태 진단 → 콘솔/로그로 노출 (#2 원인 추적)
-async function diagnoseSheets() {
+async function diagnoseSheets(loud = false) {
   try {
     const d = await postToWebhook('LENS_DIAG');
     if (d && d.ok) {
       const s = d.sheets || {};
       log(`🩺 연결된 시트 "${d.spreadsheetName}" — Items:${s.QSM_Lens_Items} / Config:${s.QSM_Lens_Config} / Bundles:${s.QSM_Lens_Bundles} / ShipRates:${s.QSM_Lens_ShipRates}`, 'ok');
+      if (loud) toast(`🩺 연결된 시트: ${d.spreadsheetName} (Items ${s.QSM_Lens_Items}행)`, 'ok');
       return d;
     }
     // LENS_DIAG 자체가 실패 = 구버전 배포 가능성
     log('🩺 진단 실패 — Apps Script가 구버전일 수 있습니다(새 버전 재배포 필요)', 'warn');
+    if (loud) toast('🩺 진단 실패 — Apps Script 재배포가 필요할 수 있습니다', 'err');
     return null;
-  } catch (e) { return null; }
+  } catch (e) {
+    if (loud) toast('🩺 진단 실패 — 웹훅 응답 없음', 'err');
+    return null;
+  }
 }
 
 async function autoSyncAll() {
@@ -5469,6 +5474,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (allProducts.length) renderTable();
   }
 
+  /* ★ 시트 작업 전 "지금 어느 시트에 붙어 있나"를 먼저 확인하는 버튼.
+     Apps Script의 **배포 버전은 편집기 코드의 사진**이다. 편집기에서 SHEET_ID를 고치고
+     저장해도, 새 버전으로 배포하지 않으면 웹앱은 옛 SHEET_ID로 계속 돌아간다.
+     실제로 그 상태에서 재계산·수식복구를 몇 시간 돌렸고, 전부 테스트시트에 들어갔다.
+     두 시트가 행 수까지 같아서 결과만 보고는 구분이 안 됐다. */
+  document.getElementById('btnDiagSheet')?.addEventListener('click', () => diagnoseSheets(true));
   document.getElementById('btnRefreshShipConfig')?.addEventListener('click', () => refreshShipConfig(false));
   document.getElementById('btnReapplyFormulas')?.addEventListener('click', reapplyFormulas);
 
