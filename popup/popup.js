@@ -2611,10 +2611,18 @@ async function loadCarriers() {
     sel.value = d.q10_carrier_selected;
   }
 
-  // ⛽ 배대지 설정(유류할증 단가·원가환율) 캐시 복원 — SSOT는 시트 ShipRates!B1/F1.
+  // ⛽ 시트 정본 설정 캐시 복원 — 유류할증(B1) · 원가환율(F1) · 매출환율(B2) · 수수료율(B3).
   //   앱 시작 시 1회만 읽는다. 계산할 때마다 부르면 대량 경로에서 GAS 왕복이 N번 터진다.
   await QC.loadFromStorage();
-  if (!QC.ready()) await refreshShipConfig(true);   // 캐시가 없을 때만 시트 조회
+  if (!QC.ready()) {
+    await refreshShipConfig(true);   // 캐시가 없을 때만 시트 조회 (내부에서 applyCanonRates)
+  } else {
+    // ★ 캐시를 방금 복원했으니 계산 입력칸을 시트 정본으로 **다시** 채운다.
+    //   loadCalcSettings()의 applyCanonRates()는 QC 로드 **전에** 돌아 코드 폴백값(9.7)이
+    //   박힌 상태다. 여기서 재적용하지 않으면 시트가 10.5여도 큐토만 9.7로 계산해
+    //   큐렌즈와 갈라진다. (큐렌즈엔 이 분기가 있는데 큐토에 빠져 있었다)
+    applyCanonRates();
+  }
 
   await updateCarrierFeeHint();
 }
