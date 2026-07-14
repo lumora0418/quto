@@ -5405,6 +5405,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('btnRefreshShipConfig')?.addEventListener('click', () => refreshShipConfig(false));
 
+  /* ★ 다른 화면(큐토)에서 시트 정본을 갱신하면 shipConfigCache가 바뀐다.
+     그때 이미 열려 있는 이 화면도 **즉시** 따라가야 SSOT다.
+     예전엔 각 페이지가 자기 메모리 캐시만 보고 있어서, 같은 시트를 보는데도
+     두 화면의 환율·마진이 서로 달랐다. */
+  if (chrome.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local' || !changes[QC.STORAGE_KEY]) return;
+      QC.loadFromStorage().then(() => {
+        renderCanonRateFields();
+        if (allProducts.length) renderTable();
+        log(`시트 정본 갱신 감지 → 재계산 (환율 ${QC.exchangeRate()} · 수수료 ${QC.feeRatePct()}%)`, 'ok');
+      });
+    });
+  }
+
   // 마진계산기 모달 버튼
   document.getElementById('btnMarginCalcCancel')?.addEventListener('click', () => {
     document.getElementById('marginCalcModal').classList.remove('show');

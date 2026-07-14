@@ -598,7 +598,8 @@ function initCalc() {
     //   QC 캐시가 없으면 QC.exchangeRate()가 코드 정본(QM.DEFAULTS)으로 폴백한다.
     //   예전엔 storage 값을 읽었는데, 거기 스팟 시세가 박혀 있어 시트(9.7)와 갈라졌다.
     applyCanonRates();
-    if (s.qFeeRate     !== undefined) document.getElementById('qFeeRate').value     = s.qFeeRate;
+    // ★ s.qFeeRate로 덮어쓰지 않는다 — 수수료율도 시트 Config!B3이 정본이다.
+    //   (여기서 storage 값을 다시 쓰면 방금 주입한 시트 정본이 날아간다)
     if (s.consumptionTaxRate !== undefined) { const _ct = document.getElementById('consumptionTaxRate'); if (_ct) _ct.value = s.consumptionTaxRate; }
     if (s.payFeeRate   !== undefined) document.getElementById('payFeeRate').value   = s.payFeeRate;
     if (s.intlShipCost !== undefined) document.getElementById('intlShipCost').value = s.intlShipCost;
@@ -2611,20 +2612,36 @@ async function loadCarriers() {
     sel.value = d.q10_carrier_selected;
   }
 
-  // ⛽ 시트 정본 설정 캐시 복원 — 유류할증(B1) · 원가환율(F1) · 매출환율(B2) · 수수료율(B3).
-  //   앱 시작 시 1회만 읽는다. 계산할 때마다 부르면 대량 경로에서 GAS 왕복이 N번 터진다.
+  await updateCarrierFeeHint();
+}
+
+/* ⛽ 시트 정본 설정 초기화 — 유류할증(B1) · 원가환율(F1) · 매출환율(B2) · 수수료율(B3).
+   ★ 예전엔 이 로드가 loadCarriers() 안에 파묻혀 있었다. 그 함수는 `if (!sel) return;`으로
+     시작하므로, 배송사 드롭다운이 없거나 늦게 뜨면 **시트 설정이 통째로 안 읽혔다.**
+     그러면 큐토는 코드 폴백(9.7)을 쓰고 큐렌즈는 시트(10.5)를 써서 마진이 갈라진다.
+     시트 SSOT 로드가 배송사 UI에 의존할 이유가 없다 → 독립 init으로 분리. */
+async function initShipConfig() {
   await QC.loadFromStorage();
   if (!QC.ready()) {
     await refreshShipConfig(true);   // 캐시가 없을 때만 시트 조회 (내부에서 applyCanonRates)
   } else {
-    // ★ 캐시를 방금 복원했으니 계산 입력칸을 시트 정본으로 **다시** 채운다.
-    //   loadCalcSettings()의 applyCanonRates()는 QC 로드 **전에** 돌아 코드 폴백값(9.7)이
-    //   박힌 상태다. 여기서 재적용하지 않으면 시트가 10.5여도 큐토만 9.7로 계산해
-    //   큐렌즈와 갈라진다. (큐렌즈엔 이 분기가 있는데 큐토에 빠져 있었다)
-    applyCanonRates();
+    applyCanonRates();               // 캐시의 시트 정본을 계산 입력칸에 반영
   }
 
-  await updateCarrierFeeHint();
+  /* ★ 다른 화면(큐렌즈)에서 [🔄 유류할증 갱신]을 누르면 shipConfigCache가 바뀐다.
+     그때 이미 열려 있는 이 화면도 **즉시** 따라가야 SSOT다.
+     예전엔 각 페이지가 자기 메모리 캐시만 보고 있어서, 팝업을 다시 열기 전까지
+     옛 환율로 계산했다 — 같은 시트를 보는데 두 화면의 마진이 달랐다. */
+  if (chrome.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local' || !changes[QC.STORAGE_KEY]) return;
+      QC.loadFromStorage().then(() => {
+        applyCanonRates();
+        updateCarrierFeeHint();
+        console.log('[Q10-FX] 시트 정본 갱신 감지 → 재계산:', QC.exchangeRate());
+      });
+    });
+  }
 }
 
 /* ⛽ 시트에서 배대지 설정 갱신 (유류할증 단가 B1 + 원가환율 F1)
@@ -3068,6 +3085,7 @@ function bindAll() {
   // ★ 환율 + 배송사 초기 로드
   loadExchangeRateUi();
   loadCarriers();
+  initShipConfig();   // ★ 시트 정본(환율·수수료·유류할증) — 배송사 UI와 무관하게 항상 로드
 
   // (스캔 탭의 마진 계산 버튼/카드는 제거됨 — 등록탭으로 이동)
   // 상세페이지 API 설정 버튼
