@@ -333,6 +333,126 @@ async function validateApiKeys() {
   console.log('[Q10] API 키 검증 결과:', { activeAi, connected, errorMsg });
 }
 
+/* ══════════════════════════════════════════════════════════════════
+   상세&디자인 탭 작업물 세션 저장/복원 (q10_lastDesign)
+   ─ 사이드패널을 닫으면 메모리(S.koDetail/S.jaDetail/DS)가 통째로 날아간다.
+     스캔 결과(q10_lastScan)는 이미 저장되지만 상세페이지 내용·디자인 작업은
+     저장되지 않아 "실컷 작업했는데 껐다 켜니 사라짐"이 발생했다.
+   ─ 저장 범위(사장님 승인 = 텍스트/설정): 상세페이지 데이터(한/일) + 디자인 탭
+     텍스트 입력·스타일·언어·텍스트 오버레이. **blob: 이미지(업로드/누끼)는 제외**
+     — blob URL은 패널이 닫히면 죽어 복원 불가하고 용량도 커진다.
+   ─ 스캔 URL과 매칭될 때만 복원(다른 상품 페이지에 잘못 뿌리지 않도록).
+   ══════════════════════════════════════════════════════════════════ */
+const _DESIGN_INPUT_IDS = ['designBrand','designBrandJa','designBrandEn','designTitle','designTitleJa','designSub','designBrandNo'];
+
+function _sessionScanUrl() { return S.site?.url || S.product?.sourceUrl || ''; }
+
+function _collectSession() {
+  const httpOnly = u => /^https?:/i.test(String(u || '')) ? u : null;
+  const inputs = {};
+  _DESIGN_INPUT_IDS.forEach(id => { const el = document.getElementById(id); if (el && 'value' in el) inputs[id] = el.value || ''; });
+  // 텍스트 오버레이 + http 이미지 오버레이만 (blob: 업로드 이미지는 제외 — 복원 불가)
+  const ov = Array.isArray(DS.thumbOverlays)
+    ? DS.thumbOverlays.filter(o => o && (o.type === 'text' || httpOnly(o.src))) : [];
+  return {
+    url: _sessionScanUrl(), timestamp: Date.now(),
+    koDetail: S.koDetail || null, jaDetail: S.jaDetail || null, translated: S.translated || null,
+    design: {
+      activeStyle: DS.activeStyle, lang: DS.lang, thumbOverlays: ov,
+      translationCache: DS.translationCache || {}, translationCacheEn: DS.translationCacheEn || {}, taglineCache: DS.taglineCache || {},
+      textureUrl: httpOnly(DS.textureUrl), selectedUrl: httpOnly(DS.selectedUrl),
+      inputs,
+    },
+  };
+}
+
+function _saveSessionNow() {
+  try {
+    // 실제 작업물이 있을 때만 저장 (빈 세션으로 기존 저장을 덮지 않음)
+    const hasDesignInput = _DESIGN_INPUT_IDS.some(id => (document.getElementById(id)?.value || '').trim());
+    if (!S.koDetail && !S.jaDetail && !hasDesignInput) return;
+    const sess = _collectSession();
+    if (!sess.url) return;   // URL 없으면 복원 매칭 불가 → 저장 의미 없음
+    chrome.storage.local.set({ q10_lastDesign: sess }, () => {
+      if (chrome.runtime.lastError) console.warn('[Q10] 세션 저장 실패:', chrome.runtime.lastError.message);
+    });
+  } catch (e) { console.warn('[Q10] 세션 저장 오류:', e.message); }
+}
+
+let _sessionSaveTimer = null;
+function scheduleSessionSave(delay = 800) {
+  clearTimeout(_sessionSaveTimer);
+  _sessionSaveTimer = setTimeout(_saveSessionNow, delay);
+}
+
+async function _restoreDesignSession(scanUrl) {
+  try {
+    const d = await new Promise(r => chrome.storage.local.get(['q10_lastDesign'], r));
+    if (chrome.runtime.lastError) return;
+    const s = d.q10_lastDesign;
+    if (!s) return;
+    // 이미 메모리에 상세 작업이 있으면 복원 불필요 (탭 전환 재호출 시 중복 렌더·중복 토스트 방지)
+    if (S.koDetail || S.jaDetail) return;
+    if (Date.now() - (s.timestamp || 0) > 24 * 60 * 60 * 1000) { try { await chrome.storage.local.remove('q10_lastDesign'); } catch {} return; }
+    // 스캔 URL 매칭 (스캔 복원과 동일 기준 — 다른 상품 페이지엔 복원 안 함)
+    const norm = u => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return u; } };
+    if (scanUrl && s.url && norm(scanUrl) !== norm(s.url)) return;
+
+    // 1) 데이터 복원
+    if (s.koDetail) S.koDetail = s.koDetail;
+    if (s.jaDetail) S.jaDetail = s.jaDetail;
+    if (s.translated) S.translated = s.translated;
+
+    // 2) 상세페이지 재렌더 — 한/일이 같은 컨테이너(dpSections)를 쓰므로 최종 상태 하나만 그린다.
+    try {
+      if (S.jaDetail && typeof renderJaSections === 'function') {
+        renderJaSections(S.jaDetail, S.product || {});
+      } else if (S.koDetail && typeof renderDetailSections7 === 'function') {
+        renderDetailSections7(S.koDetail, S.koDetail.reviews || [], S.product || {});
+      }
+      if (S.koDetail || S.jaDetail) {
+        const e1 = document.getElementById('dpEmpty');     if (e1) e1.style.display = 'none';
+        const e2 = document.getElementById('dpSections');  if (e2) e2.style.display = 'block';
+        const e3 = document.getElementById('dpJaBtnWrap'); if (e3) e3.style.display = 'block';
+      }
+    } catch (e) { console.warn('[Q10] 상세 복원 렌더 실패:', e.message); }
+
+    // 3) 디자인 탭 상태 복원
+    const dz = s.design || {};
+    if (dz.inputs) Object.entries(dz.inputs).forEach(([id, v]) => {
+      const el = document.getElementById(id);
+      if (el && 'value' in el && v) { el.value = v; if (/Ja$|En$/.test(id)) el.dataset.manual = '1'; }
+    });
+    if (typeof dz.activeStyle === 'number') DS.activeStyle = dz.activeStyle;
+    if (dz.lang) DS.lang = dz.lang;
+    if (Array.isArray(dz.thumbOverlays)) DS.thumbOverlays = dz.thumbOverlays;
+    if (dz.translationCache)   DS.translationCache   = dz.translationCache;
+    if (dz.translationCacheEn) DS.translationCacheEn = dz.translationCacheEn;
+    if (dz.taglineCache)       DS.taglineCache       = dz.taglineCache;
+    if (dz.textureUrl)  DS.textureUrl  = dz.textureUrl;
+    if (dz.selectedUrl) {
+      DS.selectedUrl = dz.selectedUrl;
+      const pi = document.getElementById('designPreviewImg');
+      if (pi) { pi.src = dz.selectedUrl; const w = document.getElementById('designPreviewWrap'); if (w) w.style.display = 'block'; }
+    }
+    try { if (typeof renderTemplateGallery === 'function') renderTemplateGallery(); } catch {}
+
+    console.log('[Q10] ✅ 상세&디자인 작업 복원됨');
+    toast('✅ 상세·디자인 작업 복원됨', 'ok');
+  } catch (e) { console.warn('[Q10] 세션 복원 오류:', e.message); }
+}
+
+// 작업 중 변경을 자동 저장 — 상세/디자인 탭 안에서 입력/클릭 시 디바운스 저장.
+// 패널이 닫힐 때(visibilitychange/pagehide) 마지막 상태를 즉시 저장.
+document.addEventListener('input', e => {
+  if (e.target?.closest?.('#panel-content')) scheduleSessionSave();
+}, true);
+document.addEventListener('click', e => {
+  if (e.target?.closest?.('#panel-content')) scheduleSessionSave(1200);
+}, true);
+document.addEventListener('visibilitychange', () => { if (document.hidden) _saveSessionNow(); });
+window.addEventListener('pagehide', _saveSessionNow);
+
 // 마지막 스캔 데이터 복원 — 같은 페이지일 때만!
 // ⛔ lastScan 캐시 복원 기능 제거 (2026-05-04)
 //   이유: 다른 상품 페이지에서 이전 스캔 결과가 잘못 표시되는 문제 반복 발생
@@ -405,6 +525,8 @@ async function restoreLastScan() {
     if (typeof renderOptRegisterPanel === 'function') renderOptRegisterPanel();
     console.log('[Q10] ✅ 스캔 결과 복원됨 (URL:', currentUrl.slice(0, 80), ')');
     toast('✅ 이전 스캔 결과 복원됨', 'ok');
+    // ★ 스캔이 복원됐으면 이어서 상세&디자인 작업물도 복원 (같은 URL일 때만)
+    try { await _restoreDesignSession(savedUrl || currentUrl); } catch (_) {}
   } catch (e) {
     console.warn('[Q10] 스캔 복원 오류:', e.message);
   }
@@ -14032,6 +14154,7 @@ ${reviewText||'리뷰 없음'}
     document.getElementById('dpSections').style.display = 'block';
     document.getElementById('dpJaBtnWrap').style.display = 'block';
     S.koDetail = parsed;
+    scheduleSessionSave();   // ★ 상세페이지(한국어) 생성 → 세션 저장
 
     // 호환: koTitle 업데이트
     document.getElementById('koTitle').value = parsed.title || '';
@@ -15400,6 +15523,7 @@ ${(S.bundle?.enabled && S.bundle.qty > 1) ? `
     renderJaSections(parsed, S.product || {});
 
     S.jaDetail = parsed;
+    scheduleSessionSave();   // ★ 상세페이지(일본어) 생성 → 세션 저장
     // ★ 텍스처 헤드라인 폴백: 일본어 생성이 texture 헤드라인을 누락/기본값으로 두면
     //   한국어 헤드라인을 AI 번역으로 채움 (AI 출력에만 의존하지 않도록 — 작업 A 헬퍼 재사용)
     {
