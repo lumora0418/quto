@@ -34,6 +34,10 @@
 //   그래서 플레이스홀더를 두지 않고 정본 ID를 박아 둔다.
 //   이 값이 무엇이든 LENS_GET_SHIPCONFIG가 시트 이름을 돌려주므로 화면에서 확인할 수 있다.
 const SHEET_ID  = '__SHEET_ID_REMOVED__';   // [루모라]상품관리시트
+// ★ 배포 반영 확인용 버전 문자열. `🩺 시트 확인`이 이 값을 화면에 찍는다.
+//   붙여넣고 저장만 하면 안 바뀐다 — "새 버전"으로 배포해야 이 숫자가 올라간다.
+//   화면에 뜬 값이 아래와 다르면 = 아직 옛 배포. (프로젝트가 2개였던 사고를 이걸로 잡는다)
+const GAS_VERSION = 'v1.8.5';
 const SHEET_TAB = '상품관리';
 
 // ★ 마진 정본 상수 — common/margin.js 의 QM.DEFAULTS 와 반드시 일치시킬 것.
@@ -1790,7 +1794,7 @@ function lensBrandApply(ss, resolved, unresolved){
 }
 
 function lensDiag(ss) {
-  const info = { ok:true, sheetId: SHEET_ID, spreadsheetName: '', sheets: {} };
+  const info = { ok:true, gasVersion: GAS_VERSION, sheetId: SHEET_ID, spreadsheetName: '', sheets: {} };
   try { info.spreadsheetName = ss.getName(); } catch(e) {}
   ['QSM_Lens_Items','QSM_Lens_Config','QSM_Lens_Bundles','QSM_Lens_ShipRates'].forEach(nm=>{
     const sh = ss.getSheetByName(nm);

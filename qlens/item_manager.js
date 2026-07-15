@@ -1568,8 +1568,11 @@ async function diagnoseSheets(loud = false) {
     const d = await postToWebhook('LENS_DIAG');
     if (d && d.ok) {
       const s = d.sheets || {};
-      log(`🩺 연결된 시트 "${d.spreadsheetName}" — Items:${s.QSM_Lens_Items} / Config:${s.QSM_Lens_Config} / Bundles:${s.QSM_Lens_Bundles} / ShipRates:${s.QSM_Lens_ShipRates}`, 'ok');
-      if (loud) toast(`🩺 연결된 시트: ${d.spreadsheetName} (Items ${s.QSM_Lens_Items}행)`, 'ok');
+      // ★ 배포 버전(gasVersion)을 함께 찍는다. 옛 배포는 이 필드가 없어 "미상"으로 뜬다 →
+      //   그 자체가 "재배포 안 됨"의 신호다. (프로젝트 2개 사고를 한눈에 잡는다)
+      const ver = d.gasVersion || '미상(옛 배포)';
+      log(`🩺 연결된 시트 "${d.spreadsheetName}" [GAS ${ver}] — Items:${s.QSM_Lens_Items} / Config:${s.QSM_Lens_Config} / Bundles:${s.QSM_Lens_Bundles} / ShipRates:${s.QSM_Lens_ShipRates}`, 'ok');
+      if (loud) toast(`🩺 ${d.spreadsheetName} · GAS ${ver} · Items ${s.QSM_Lens_Items}행`, d.gasVersion ? 'ok' : 'err');
       return d;
     }
     // LENS_DIAG 자체가 실패 = 구버전 배포 가능성
