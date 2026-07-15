@@ -19715,7 +19715,8 @@ async function _replaceBase64ImagesWithHostedUrls(html, sellerCodeForFile, prefi
 
     try {
       // uploadImageHosted는 dataURL 직접 받을 수 있음
-      const upRes = await uploadImageHosted(dataUrl, fileName, prefix === 'header' ? 'headers' : 'footers');
+      const _subFolder = prefix === 'header' ? 'headers' : (prefix === 'body' ? 'detail-pages' : 'footers');
+      const upRes = await uploadImageHosted(dataUrl, fileName, _subFolder);
       const newUrl = upRes?.hotlinkUrl || upRes?.url || '';
       if (newUrl) {
         // src의 dataURL만 새 URL로 치환 (다른 속성 보존)
@@ -27124,7 +27125,13 @@ async function doRegister() {
       bodyHtmlForApi = `<p style="text-align:center;padding:20px">${(S.jaDetail?.jaTitle || product.title || '商品詳細')}</p>`;
     }
 
-    // 🚀 v5.0: 본문 base64 DataURL 이미지 — 용량 제한 체크 (AI 빌더 업로드 이미지 보존)
+    // ★★ 본문 base64 이미지도 호스팅 URL로 치환 (헤더/푸터와 동일 처리)
+    //   붙여넣기/삽입 이미지는 data:image/...base64 로 S.product.html에 저장되는데,
+    //   큐텐 QSM ItemDescription은 base64를 렌더링하지 않아 등록 후 이미지가 사라진다.
+    //   → 용량 체크보다 먼저 치환해서, 호스팅될 이미지가 오탐 용량경고를 띄우지 않게 함.
+    bodyHtmlForApi = await _replaceBase64ImagesWithHostedUrls(bodyHtmlForApi, sellerCodeForFile, 'body', () => prog(59, '📤 상세 본문 이미지 업로드 중...'));
+
+    // 🚀 v5.0: 본문 base64 DataURL 이미지 — 용량 제한 체크 (호스팅 실패로 남은 base64 대상)
     const _b64Tags = bodyHtmlForApi.match(/<img[^>]*src=["']data:image\/[^"']+["'][^>]*>/gi) || [];
     if (_b64Tags.length) {
       // base64 페이로드 실제 바이트 추정 (문자수 × 0.75)
