@@ -1883,15 +1883,12 @@ async function reapplyFormulas() {
       const last = +res.lastRow || 0;
       log(`수식 재적용 ${res.from}~${res.to}행 (${res.elapsedMs}ms)`, 'ok');
 
-      // ★ 자체검증: 수식을 썼는데도 M(총원가)이 빈 행 — 그 셀에 수식이 있는지/입력 타입을 찍는다.
+      // ★ 대량 쓰기 전 필터가 걸려 있으면 자동 해제됐음을 알린다 (필터 숨김 행 함정 방지).
+      if (res.filterCleared) log('  ℹ️ 활성 필터를 해제했습니다 (숨은 행에 수식이 안 박히는 것을 방지).', 'ok');
+      // ★ 자체검증: 수식을 썼는데도 M(총원가)이 빈 행 — 안전망. 정상이면 0.
       const vf = res.verify;
       if (vf && vf.emptyM > 0) {
-        log(`  ⚠️ 이 배치에서 총원가 빈칸 ${vf.emptyM}행 (소싱가는 있는데 M이 빔)`, 'err');
-        (vf.samples || []).forEach(sm => {
-          log(`     · ${sm.row}행: 소싱가=${sm.gVal}(${sm.gType}) / 수식있음=${sm.hasFormula} / 쓰기테스트=${sm.writeTest}`, 'err');
-          const rf = Array.isArray(sm.rowFormulas) ? sm.rowFormulas.join('  ') : sm.rowFormulas;
-          log(`        행 수식: ${rf}`, 'err');
-        });
+        log(`  ⚠️ 이 배치에서 총원가 빈칸 ${vf.emptyM}행 (소싱가는 있는데 M이 빔) — 예: ${(vf.samples||[]).map(x=>x.row+'행').join(', ')}`, 'err');
       }
 
       if (!last || res.to >= last) { done = true; }
@@ -5539,7 +5536,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   //    예전엔 HTML 안의 #appsScriptCode 엘리먼트를 읽었는데 그 엘리먼트가 아예 없어서
   //    null.textContent로 터졌다(= 복사도 시트 열기도 안 되는 죽은 버튼).
   //    GAS 코드를 HTML에 박아두면 .gs와 별개인 사본이 생겨 반드시 낡는다. 파일이 정본.
-  const GAS_FILE = 'QSM_Lens_GAS_v1.8.7.gs';
+  const GAS_FILE = 'QSM_Lens_GAS_v1.8.8.gs';
 
   async function copyAppsScript() {
     try {

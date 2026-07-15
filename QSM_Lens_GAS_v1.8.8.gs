@@ -1,5 +1,5 @@
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// Q10 Auto + QLens 통합 Google Apps Script v1.8.7 (수식복구 실패행의 전체 수식 진단 | v1.8.6: getFormula 되읽기)
+// Q10 Auto + QLens 통합 Google Apps Script v1.8.8 (대량 쓰기 전 필터 자동 해제 + 진단 계측 정리 | v1.8.7: 실패행 심층 진단)
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 //
 // QSM_Lens_Items — 23컬럼 (A~W) / 마진계산기ver3 구조 기반
@@ -37,7 +37,7 @@ const SHEET_ID  = '__SHEET_ID_REMOVED__';   // [루모라]상품관리시트
 // ★ 배포 반영 확인용 버전 문자열. `🩺 시트 확인`이 이 값을 화면에 찍는다.
 //   붙여넣고 저장만 하면 안 바뀐다 — "새 버전"으로 배포해야 이 숫자가 올라간다.
 //   화면에 뜬 값이 아래와 다르면 = 아직 옛 배포. (프로젝트가 2개였던 사고를 이걸로 잡는다)
-const GAS_VERSION = 'v1.8.7';
+const GAS_VERSION = 'v1.8.8';
 const SHEET_TAB = '상품관리';
 
 // ★ 마진 정본 상수 — common/margin.js 의 QM.DEFAULTS 와 반드시 일치시킬 것.
@@ -560,6 +560,9 @@ function lensSave(sheet, items){
   // ★ 기존 행에서 수동 입력값을 ItemCode 기준으로 백업 (브랜드/소싱가/URL 등)
   //    QSM API엔 소싱가·브랜드가 없어 0/공백으로 들어오는데, 통째로 지우면
   //    사용자가 직접 입력한 값이 날아간다 → 빈 값만 기존값으로 채워 보존
+  // ★ 필터가 걸려 있으면 clear/재작성이 숨은 행에서 어긋난다 — 쓰기 전에 해제.
+  _clearSheetFilter(sheet);
+
   const prev = {};
   if(lastRow>1){
     // ★ AC(29)=수수료율(%) 백업 위해 29컬럼까지 읽음
@@ -1675,6 +1678,9 @@ function lensRecalcAllShipFee(ss, startRow, endRow) {
   const table = _loadShipRateTable(ss);
   if (!table.ok) return table;
 
+  // ★ 필터가 걸려 있으면 숨은 행에 I열 쓰기가 조용히 빠진다 — 쓰기 전에 해제.
+  _clearSheetFilter(sheet);
+
   // 처리 구간 (시트 행번호 기준, 데이터는 2행부터)
   const s = Math.max(2, parseInt(startRow, 10) || 2);
   const e = Math.min(lastRow, parseInt(endRow, 10) || lastRow);
@@ -1855,6 +1861,8 @@ function lensReapplyFormulas(ss, startRow, endRow){
   if(from > to) return {ok:false, error:`범위 오류: ${from} > ${to}`};
 
   const t0 = Date.now();
+  // ★ 필터가 걸려 있으면 숨은 행에 수식이 조용히 안 박힌다 — 쓰기 전에 해제한다.
+  const filterCleared = _clearSheetFilter(sheet);
   try{
     _insertFormulas15b(sheet, from, to);
     SpreadsheetApp.flush();
@@ -1862,53 +1870,34 @@ function lensReapplyFormulas(ss, startRow, endRow){
     return {ok:false, error:String(err), from, to};
   }
 
-  /* ★ 자체검증 — **수식을 썼는데도 M(총원가)이 빈 행**을 찾아, 그 셀에 수식이
-     실제로 들어있는지(getFormula)와 입력 G의 타입/값을 함께 보고한다.
-     "1028행 복구 완료"라고 했는데 시트엔 381행이 빈 채였다. 계산 결과(getValue)만
-     봐선 "수식이 없다"인지 "수식은 있는데 ''로 평가된다"인지 구분이 안 된다.
-       · hasFormula=false → 애초에 안 써졌다 (setFormulas가 이 행을 건너뜀)
-       · hasFormula=true & mVal='' → 수식은 있는데 입력이 에러를 낸다 (IFERROR가 '' 반환) */
+  /* ★ 자체검증 — 수식을 썼는데도 M(총원가)이 빈 행을 센다.
+     "복구 완료"라는 건수가 아니라 **실제로 시트에 남았는지**를 확인하는 안전망이다.
+     (필터 숨김·보호 셀 등으로 쓰기가 조용히 빠지면 여기서 잡힌다) */
   const nn  = to - from + 1;
-  const gV  = sheet.getRange(from, 7,  nn, 1).getValues();     // G 소싱가 (원시 타입)
-  const mVal= sheet.getRange(from, 13, nn, 1).getValues();     // M 총원가 계산결과
-  const mFx = sheet.getRange(from, 13, nn, 1).getFormulas();   // M 총원가 수식 텍스트
+  const gV  = sheet.getRange(from, 7,  nn, 1).getValues();   // G 소싱가
+  const mVal= sheet.getRange(from, 13, nn, 1).getValues();   // M 총원가 결과
   let emptyM = 0; const samples = [];
   for (let k=0;k<nn;k++){
-    const g=gV[k][0], mv=mVal[k][0], mf=String(mFx[k][0]||'');
+    const g=gV[k][0], mv=mVal[k][0];
     const gHas = (typeof g==='number') ? g>0 : String(g).trim()!=='';
     if (gHas && (mv===''||mv==null)) {
       emptyM++;
-      if (samples.length<3) {
-        // ★ 실패 행의 A~AC 전체에서 수식이 든 셀만 뽑는다 — ARRAYFORMULA가 흘러들어왔는지 확인.
-        var rowFx = sheet.getRange(from+k, 1, 1, 29).getFormulas()[0];
-        var fxCells = [];
-        var colL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-        for (var ci=0; ci<rowFx.length; ci++){
-          if (rowFx[ci]) {
-            var cn = ci<26 ? colL[ci] : 'A'+colL[ci-26];
-            fxCells.push(cn+':'+String(rowFx[ci]).slice(0,50));
-          }
-        }
-        // ★ 쓰기 테스트 — 이 M셀에 직접 setFormula가 먹히나 (거부되면 보호/스필 셀)
-        var wtOk = false;
-        try {
-          sheet.getRange(from+k, 13).setFormula('=99+1');
-          SpreadsheetApp.flush();
-          wtOk = (sheet.getRange(from+k, 13).getFormula() === '=99+1');
-          sheet.getRange(from+k, 13).setFormula('');   // 원복
-          SpreadsheetApp.flush();
-        } catch(e){ wtOk = 'ERR:'+String(e).slice(0,40); }
-        samples.push({
-          row: from+k, gType: typeof g, gVal: g,
-          hasFormula: !!mf, writeTest: wtOk,
-          rowFormulas: fxCells.length ? fxCells : '(행에 수식 없음)'
-        });
-      }
+      if (samples.length<3) samples.push({ row: from+k, gVal: g });
     }
   }
 
   return {ok:true, from, to, rows:to-from+1, lastRow, elapsedMs:Date.now()-t0,
-          verify:{ emptyM, samples }};
+          filterCleared, verify:{ emptyM, samples }};
+}
+
+// ── 필터 자동 해제 ──────────────────────────────────────────────
+//  ★ 시트에 활성 필터가 걸려 행이 숨겨져 있으면, 그 숨은 행에는 setValues/setFormulas가
+//    **에러 없이 조용히 안 박힌다.** 실제로 브랜드명(B열) 필터 때문에 마진 수식 복구가
+//    381행을 통째로 빠뜨렸다(에러 0, ARRAYFORMULA 아님, 직접 쓰기도 거부 — 필터 숨김 증상).
+//  대량 쓰기(수식 복구·배대지 재계산·전체 저장) 직전에 필터를 걷어 이 함정을 원천 차단한다.
+function _clearSheetFilter(sheet){
+  try{ const f = sheet.getFilter(); if(f){ f.remove(); return true; } }catch(e){}
+  return false;
 }
 
 // ── 수식 삽입 헬퍼 v1.5b ─────────────────────────────────────────
