@@ -1,5 +1,5 @@
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// Q10 Auto + QLens 통합 Google Apps Script v1.8.6 (수식복구 자체검증: getFormula 되읽기 | v1.8.5: 연결시트 표시 + 재계산 자체검증)
+// Q10 Auto + QLens 통합 Google Apps Script v1.8.7 (수식복구 실패행의 전체 수식 진단 | v1.8.6: getFormula 되읽기)
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 //
 // QSM_Lens_Items — 23컬럼 (A~W) / 마진계산기ver3 구조 기반
@@ -37,7 +37,7 @@ const SHEET_ID  = '__SHEET_ID_REMOVED__';   // [루모라]상품관리시트
 // ★ 배포 반영 확인용 버전 문자열. `🩺 시트 확인`이 이 값을 화면에 찍는다.
 //   붙여넣고 저장만 하면 안 바뀐다 — "새 버전"으로 배포해야 이 숫자가 올라간다.
 //   화면에 뜬 값이 아래와 다르면 = 아직 옛 배포. (프로젝트가 2개였던 사고를 이걸로 잡는다)
-const GAS_VERSION = 'v1.8.6';
+const GAS_VERSION = 'v1.8.7';
 const SHEET_TAB = '상품관리';
 
 // ★ 마진 정본 상수 — common/margin.js 의 QM.DEFAULTS 와 반드시 일치시킬 것.
@@ -1878,10 +1878,32 @@ function lensReapplyFormulas(ss, startRow, endRow){
     const gHas = (typeof g==='number') ? g>0 : String(g).trim()!=='';
     if (gHas && (mv===''||mv==null)) {
       emptyM++;
-      if (samples.length<3) samples.push({
-        row: from+k, gType: typeof g, gVal: g,
-        hasFormula: !!mf, formula: mf.slice(0,70)
-      });
+      if (samples.length<3) {
+        // ★ 실패 행의 A~AC 전체에서 수식이 든 셀만 뽑는다 — ARRAYFORMULA가 흘러들어왔는지 확인.
+        var rowFx = sheet.getRange(from+k, 1, 1, 29).getFormulas()[0];
+        var fxCells = [];
+        var colL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        for (var ci=0; ci<rowFx.length; ci++){
+          if (rowFx[ci]) {
+            var cn = ci<26 ? colL[ci] : 'A'+colL[ci-26];
+            fxCells.push(cn+':'+String(rowFx[ci]).slice(0,50));
+          }
+        }
+        // ★ 쓰기 테스트 — 이 M셀에 직접 setFormula가 먹히나 (거부되면 보호/스필 셀)
+        var wtOk = false;
+        try {
+          sheet.getRange(from+k, 13).setFormula('=99+1');
+          SpreadsheetApp.flush();
+          wtOk = (sheet.getRange(from+k, 13).getFormula() === '=99+1');
+          sheet.getRange(from+k, 13).setFormula('');   // 원복
+          SpreadsheetApp.flush();
+        } catch(e){ wtOk = 'ERR:'+String(e).slice(0,40); }
+        samples.push({
+          row: from+k, gType: typeof g, gVal: g,
+          hasFormula: !!mf, writeTest: wtOk,
+          rowFormulas: fxCells.length ? fxCells : '(행에 수식 없음)'
+        });
+      }
     }
   }
 
