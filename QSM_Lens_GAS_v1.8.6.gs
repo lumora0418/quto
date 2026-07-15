@@ -1,5 +1,5 @@
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// Q10 Auto + QLens 통합 Google Apps Script v1.8.5 (연결시트 표시 + 재계산 자체검증 | v1.8.4: 📖 사용설명서 시트 + 소싱시트 폐지)
+// Q10 Auto + QLens 통합 Google Apps Script v1.8.6 (수식복구 자체검증: getFormula 되읽기 | v1.8.5: 연결시트 표시 + 재계산 자체검증)
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 //
 // QSM_Lens_Items — 23컬럼 (A~W) / 마진계산기ver3 구조 기반
@@ -37,7 +37,7 @@ const SHEET_ID  = '__SHEET_ID_REMOVED__';   // [루모라]상품관리시트
 // ★ 배포 반영 확인용 버전 문자열. `🩺 시트 확인`이 이 값을 화면에 찍는다.
 //   붙여넣고 저장만 하면 안 바뀐다 — "새 버전"으로 배포해야 이 숫자가 올라간다.
 //   화면에 뜬 값이 아래와 다르면 = 아직 옛 배포. (프로젝트가 2개였던 사고를 이걸로 잡는다)
-const GAS_VERSION = 'v1.8.5';
+const GAS_VERSION = 'v1.8.6';
 const SHEET_TAB = '상품관리';
 
 // ★ 마진 정본 상수 — common/margin.js 의 QM.DEFAULTS 와 반드시 일치시킬 것.
@@ -1861,7 +1861,32 @@ function lensReapplyFormulas(ss, startRow, endRow){
   }catch(err){
     return {ok:false, error:String(err), from, to};
   }
-  return {ok:true, from, to, rows:to-from+1, lastRow, elapsedMs:Date.now()-t0};
+
+  /* ★ 자체검증 — **수식을 썼는데도 M(총원가)이 빈 행**을 찾아, 그 셀에 수식이
+     실제로 들어있는지(getFormula)와 입력 G의 타입/값을 함께 보고한다.
+     "1028행 복구 완료"라고 했는데 시트엔 381행이 빈 채였다. 계산 결과(getValue)만
+     봐선 "수식이 없다"인지 "수식은 있는데 ''로 평가된다"인지 구분이 안 된다.
+       · hasFormula=false → 애초에 안 써졌다 (setFormulas가 이 행을 건너뜀)
+       · hasFormula=true & mVal='' → 수식은 있는데 입력이 에러를 낸다 (IFERROR가 '' 반환) */
+  const nn  = to - from + 1;
+  const gV  = sheet.getRange(from, 7,  nn, 1).getValues();     // G 소싱가 (원시 타입)
+  const mVal= sheet.getRange(from, 13, nn, 1).getValues();     // M 총원가 계산결과
+  const mFx = sheet.getRange(from, 13, nn, 1).getFormulas();   // M 총원가 수식 텍스트
+  let emptyM = 0; const samples = [];
+  for (let k=0;k<nn;k++){
+    const g=gV[k][0], mv=mVal[k][0], mf=String(mFx[k][0]||'');
+    const gHas = (typeof g==='number') ? g>0 : String(g).trim()!=='';
+    if (gHas && (mv===''||mv==null)) {
+      emptyM++;
+      if (samples.length<3) samples.push({
+        row: from+k, gType: typeof g, gVal: g,
+        hasFormula: !!mf, formula: mf.slice(0,70)
+      });
+    }
+  }
+
+  return {ok:true, from, to, rows:to-from+1, lastRow, elapsedMs:Date.now()-t0,
+          verify:{ emptyM, samples }};
 }
 
 // ── 수식 삽입 헬퍼 v1.5b ─────────────────────────────────────────
