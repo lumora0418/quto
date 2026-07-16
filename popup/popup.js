@@ -12821,7 +12821,7 @@ async function callAI(prompt, apiKey, ai, maxTokens = 1500) {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method:'POST',
       headers:{'Content-Type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-haiku-4-5-20251001',max_tokens:maxTokens,messages:[{role:'user',content:prompt}]})
+      body:JSON.stringify({model:'claude-sonnet-5',max_tokens:maxTokens,thinking:{type:'disabled'},messages:[{role:'user',content:prompt}]})
     });
     const d = await res.json();
     if (d.error) throw new Error(`Claude ${res.status}: ${d.error.message} (type: ${d.error.type||'?'})`);
@@ -12913,7 +12913,7 @@ async function callAI(prompt, apiKey, ai, maxTokens = 1500) {
         'X-Title': 'Q10 Auto'
       },
       body: JSON.stringify({
-        model: 'anthropic/claude-haiku-4-5-20251001',
+        model: 'anthropic/claude-sonnet-5',
         max_tokens: maxTokens,
         messages: [{ role: 'user', content: prompt }]
       })
@@ -13204,7 +13204,7 @@ async function callAIWithImages(prompt, apiKey, ai, images, maxTokens = 2000) {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'Content-Type':'application/json', 'x-api-key':apiKey, 'anthropic-version':'2023-06-01', 'anthropic-dangerous-direct-browser-access':'true' },
-      body: JSON.stringify({ model:'claude-haiku-4-5-20251001', max_tokens:maxTokens, messages:[{ role:'user', content }] })
+      body: JSON.stringify({ model:'claude-sonnet-5', max_tokens:maxTokens, thinking:{type:'disabled'}, messages:[{ role:'user', content }] })
     });
     const d = await res.json();
     if (d.error) throw new Error(`Claude ${res.status}: ${d.error.message} (type: ${d.error.type||'?'})`);
@@ -13312,7 +13312,7 @@ async function callAIWithImages(prompt, apiKey, ai, images, maxTokens = 2000) {
         'X-Title': 'Q10 Auto'
       },
       body: JSON.stringify({
-        model: 'anthropic/claude-haiku-4-5-20251001',
+        model: 'anthropic/claude-sonnet-5',
         max_tokens: maxTokens,
         messages: [{ role: 'user', content }]
       })
@@ -16469,8 +16469,9 @@ async function translateWithClaude(text, apiKey) {
       'anthropic-dangerous-direct-browser-access': 'true'
     },
     body: JSON.stringify({
-      model: 'claude-haiku-4-5-20251001',
+      model: 'claude-sonnet-5',
       max_tokens: 300,
+      thinking: { type: 'disabled' },
       messages: [{
         role: 'user',
         content: _buildJaTitleTranslatePrompt(text)
@@ -16545,7 +16546,7 @@ async function generateKeywordsWithAI(koTitle, jaTitle, apiKey, ai) {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-      body: JSON.stringify({ model: 'claude-haiku-4-5-20251001', max_tokens: 200, messages: [{ role: 'user', content: prompt }] })
+      body: JSON.stringify({ model: 'claude-sonnet-5', max_tokens: 200, thinking: { type: 'disabled' }, messages: [{ role: 'user', content: prompt }] })
     });
     const data = await res.json();
     result = data.content?.[0]?.text?.trim() || '';

@@ -1233,8 +1233,9 @@ ${userText}
           'anthropic-dangerous-direct-browser-access': 'true'
         },
         body: JSON.stringify({
-          model: 'claude-haiku-4-5-20251001',
+          model: 'claude-sonnet-5',
           max_tokens: 4096,
+          thinking: { type: 'disabled' },
           messages: [{ role: 'user', content: prompt }]
         })
       });
@@ -1278,9 +1279,8 @@ ${userText}
           'X-Title': 'Q10 Auto'
         },
         body: JSON.stringify({
-          model: 'anthropic/claude-haiku-4-5-20251001',
+          model: 'anthropic/claude-sonnet-5',
           messages: [{ role: 'user', content: prompt }],
-          temperature: 0.7,
           max_tokens: 4096
         })
       });
