@@ -3233,6 +3233,7 @@ function bindAll() {
   // 📋 Ctrl+V 클립보드 이미지 붙여넣기 (document 레벨 — 텍스트 입력창은 핸들러 내부에서 제외)
   document.addEventListener('paste', _onAiHtmlPaste);
   document.getElementById('btnConfirmDetailToRegister')?.addEventListener('click', _confirmDetailToRegister);
+  document.getElementById('btnAiTextEdit')?.addEventListener('click', _toggleAiTextEdit);   // ✏️ ③ 텍스트 인라인 수정 토글
   // (v5.3: '디자인 먼저' 점프 버튼/배너 제거 — content 탭에서 디자인+빌더 One-Page 통합)
   document.getElementById('btnAiPriceSettings')?.addEventListener('click', () => { try { switchTab('register'); toast('💰 등록 탭의 마진 계산기에서 가격을 설정하세요', ''); } catch (e) {} });
   // 🎨 디자인 생성하기 — 사용자가 상세페이지 확인·수정 후 직접 눌러 디자인탭으로 이동
@@ -4227,6 +4228,7 @@ function _renderRegDetailPreview() {
   } catch (e) { console.warn('[Q10-SEO] 키워드 주입 오류:', e.message); }
 }
 function _confirmDetailToRegister() {
+  if (_aiTextEditOn) { try { _setAiTextEditMode(false); } catch (_) {} }   // ✏️ ③ 수정 미완료 상태로 확정 시 편집 텍스트 먼저 반영
   const out = document.getElementById('aiHtmlResult');
   const html = (out && out.innerHTML && out.innerHTML.length > 30) ? out.innerHTML : (S.product?.html || '');
   if (!html || html.length < 30) { toast('먼저 ③ 일본어 변환까지 완료하세요', 'err'); return; }
@@ -4380,6 +4382,13 @@ ${reviewCtx || '(없음 — 상품 스펙만으로 작성)'}
     }
 
     busy(true);
+    // ✏️ ③ 재생성 시 텍스트 수정 모드가 켜져 있으면 초기화(내용이 교체되므로 편집 상태 리셋 — 별도 sync 불필요)
+    if (_aiTextEditOn && out) {
+      _aiTextEditOn = false;
+      out.removeAttribute('contenteditable'); out.style.outline = '';
+      const teBtn = document.getElementById('btnAiTextEdit');
+      if (teBtn) { teBtn.textContent = '✏️ 텍스트 수정'; teBtn.classList.remove('btn-green'); teBtn.classList.add('btn-ghost'); }
+    }
     if (out) { out.style.display = 'block'; out.innerHTML = `<div style="padding:16px;color:#999;font-size:12px">⏳ AI가 ${lang === 'ja' ? '일본어로 번역' : '한국어 상세페이지를 생성'} 중...</div>`; }
 
     let result = await callAI(prompt, apiKey, ai, lang === 'ja' ? 8000 : 4000);
@@ -4415,6 +4424,7 @@ ${reviewCtx || '(없음 — 상품 스펙만으로 작성)'}
       }
     } catch (e) { console.warn('[Q10-SEO] 키워드 추출 오류:', e.message); }
     _bindAiImagePlaceholders();   // 이미지칸 클릭 업로드 바인딩
+    { const teBtn = document.getElementById('btnAiTextEdit'); if (teBtn) teBtn.style.display = ''; }   // ✏️ ③ 텍스트 수정 버튼 노출
     busy(false);
     // ★ v5.0: 일본어 변환 완료 시에만 [등록 탭 이동] 버튼 활성화 (게이팅)
     const btnConfirm = document.getElementById('btnConfirmDetailToRegister');
@@ -4566,6 +4576,51 @@ function _hasAiDetailHtml() {
   const cands = [p.html, p.htmlJa, p.htmlKo, p.htmlDetail];
   return cands.some(h => typeof h === 'string' && h.trim().length > 30);
 }
+
+// ✏️ ③ 상세 텍스트 인라인 수정 — 상호배타 2모드(이미지 편집 ↔ 텍스트 편집, 동시 ON 금지).
+//   ON:  aiHtmlResult=contenteditable, 이미지/래퍼/슬롯을 원자화(contenteditable=false)+클릭 차단(pointer-events:none) → 글자만 편집
+//   OFF: contenteditable 해제 + 이미지 클릭(pointer-events) 복구 + _syncAiHtmlToProduct() 1회로 편집 텍스트를 S.product.html(+htmlKo)에 반영
+//   ⚠️ OFF에서 _bindAiImagePlaceholders를 재호출하지 않는다 — 기존 리스너가 살아 있어 중복 바인딩(클릭 1회에 업로드창 2번)을 유발하므로, pointer-events만 되돌린다.
+let _aiTextEditOn = false;
+function _lockAiImagesForText(out, lock) {
+  if (!out) return;
+  out.querySelectorAll('.q10-img-wrap, .img-slot, .img-placeholder, img').forEach(el => {
+    if (lock) {
+      el.setAttribute('contenteditable', 'false');   // 텍스트 커서가 이미지 내부로 침투 못 함(구조 오염 방지)
+      el.dataset._teCursor = el.style.cursor || '';
+      el.style.cursor = 'default';
+      el.style.pointerEvents = 'none';                // 텍스트 모드 동안 클릭 업로드/삭제 일시 차단(리스너는 유지)
+    } else {
+      el.removeAttribute('contenteditable');
+      el.style.pointerEvents = '';                    // 기존 리스너 그대로 재활성화
+      if ('_teCursor' in el.dataset) { el.style.cursor = el.dataset._teCursor; delete el.dataset._teCursor; }
+    }
+  });
+}
+function _setAiTextEditMode(on) {
+  const out = document.getElementById('aiHtmlResult');
+  const btn = document.getElementById('btnAiTextEdit');
+  if (!out) return;
+  if (on) {
+    const hasText = out.innerHTML && out.innerHTML.replace(/<[^>]+>/g, '').trim().length > 0;
+    if (!hasText) { toast('먼저 상세페이지를 생성하세요', 'err'); return; }
+    _aiTextEditOn = true;
+    _lockAiImagesForText(out, true);
+    out.setAttribute('contenteditable', 'true');
+    out.style.outline = '2px dashed var(--blue)';
+    if (btn) { btn.textContent = '✅ 수정 완료'; btn.classList.remove('btn-ghost'); btn.classList.add('btn-green'); }
+    toast('✏️ 텍스트 수정 모드 — 글자를 직접 고친 뒤 [수정 완료]를 누르세요 (이미지는 잠김)', 'ok');
+  } else {
+    _aiTextEditOn = false;
+    out.removeAttribute('contenteditable');
+    out.style.outline = '';
+    _lockAiImagesForText(out, false);
+    _syncAiHtmlToProduct();   // ★ 편집 텍스트를 S.product.html(+htmlKo)에 반영 (기존 클린 직렬화 재사용)
+    if (btn) { btn.textContent = '✏️ 텍스트 수정'; btn.classList.remove('btn-green'); btn.classList.add('btn-ghost'); }
+    toast('✅ 텍스트 수정 반영 완료', 'ok');
+  }
+}
+function _toggleAiTextEdit() { _setAiTextEditMode(!_aiTextEditOn); }
 
 function _placeAiImage(dataUrl, resized) {
   const t = _aiUploadTarget;
@@ -4972,6 +5027,8 @@ async function applyEditorToQsm() {
 }
 
 function switchTab(name) {
+  // ✏️ ③ 텍스트 수정 모드가 켜진 채 탭 이동 → 자동 반영(OFF 경로 실행=_syncAiHtmlToProduct) → 미리보기 stale/유실 차단
+  if (_aiTextEditOn) { try { _setAiTextEditMode(false); } catch (_) {} }
   // 'translate'/'design' → 통합 'content' 탭으로 라우팅
   if (name === 'translate' || name === 'design') {
     document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === 'content'));
