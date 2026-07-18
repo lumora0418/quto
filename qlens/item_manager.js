@@ -5336,7 +5336,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       console.log('[QLens] 미저장 변경분 복원:', _dirty.size, '개', [..._dirty]);
     }
     applyFilter(); updateSummary();
-    toast(`캐시된 상품 목록 로드${_dirty.size ? ` (미저장 변경 ${_dirty.size}개)` : ''}`, 'info');
+    // ⚠️ v5.12.0: 미저장 임시저장분 복원 시 배너로 명확히 안내 (로컬 캐시일 뿐 시트 반영 아님 — 착각 방지)
+    if (_dirty.size > 0) {
+      document.getElementById('draftBanner')?.classList.add('show');
+      toast(`⚠️ 임시 저장분 ${_dirty.size}개 복원 — [💾 저장]으로 시트·QSM에 반영하세요`, 'info');
+    } else {
+      toast('캐시된 상품 목록 로드', 'info');
+    }
 
     // ★ 기획세트가 있는데 구성품 목록(_bundlesMap)이 비어 있으면 시트에서 다시 로드
     //   (개수만 뜨고 구성품 목록이 사라지던 문제 방지)
@@ -5380,6 +5386,22 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btnSheetLoad').addEventListener('click', loadFromSheet);
   document.getElementById('btnSheetSave').addEventListener('click', saveToSheet);
   document.getElementById('btnSavePush')?.addEventListener('click', saveAndPushDirty);
+  // ⚙️ 더보기 드롭다운 토글 (v5.12.0 — 유틸 버튼 격리)
+  const _moreBtn = document.getElementById('btnMoreMenu');
+  const _moreDrop = document.getElementById('moreDropdown');
+  if (_moreBtn && _moreDrop) {
+    _moreBtn.addEventListener('click', (e) => { e.stopPropagation(); _moreDrop.classList.toggle('open'); });
+    _moreDrop.addEventListener('click', () => _moreDrop.classList.remove('open'));   // 항목 클릭 시 닫힘
+    document.addEventListener('click', (e) => { if (!e.target.closest('.more-wrap')) _moreDrop.classList.remove('open'); });
+  }
+  // ⚠️ 임시저장 배너 닫기
+  document.getElementById('draftBannerDismiss')?.addEventListener('click', () => {
+    document.getElementById('draftBanner')?.classList.remove('show');
+  });
+  // ⚠️ 미저장 변경 있으면 탭 닫기/이동 시 네이티브 경고 (v5.12.0 — 임시저장은 로컬 캐시로 보존됨)
+  window.addEventListener('beforeunload', (e) => {
+    if (_dirty && _dirty.size > 0) { e.preventDefault(); e.returnValue = ''; }
+  });
   document.getElementById('btnOpenSheet')?.addEventListener('click', openSpreadsheet);
   document.getElementById('btnShipGroups')?.addEventListener('click', showDeliveryGroups);
   document.getElementById('btnRecalcShip')?.addEventListener('click', recalcAllShipFee);

@@ -462,6 +462,15 @@
     ::-webkit-scrollbar{width:5px;height:5px}
     ::-webkit-scrollbar-track{background:var(--bg)}
     ::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+
+    /* ⚙️ 더보기 드롭다운 (v5.12.0 — 상단 버튼 단순화) */
+    .more-wrap{position:relative;display:inline-block}
+    .more-dropdown{display:none;position:absolute;top:100%;right:0;margin-top:5px;flex-direction:column;gap:4px;background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:7px;box-shadow:0 10px 30px rgba(0,0,0,.45);z-index:200;min-width:210px}
+    .more-dropdown.open{display:flex}
+    .more-dropdown .btn-hdr{width:100%;justify-content:flex-start;margin:0}
+    /* 미저장 변경 임시저장 안내 배너 */
+    .draft-banner{display:none;align-items:center;gap:8px;background:rgba(255,122,47,.12);border:1px solid var(--orange);color:var(--text);font-size:12px;font-weight:600;padding:8px 12px;border-radius:8px;margin:8px 0}
+    .draft-banner.show{display:flex}
   </style>
 </head>
 <body>
@@ -469,25 +478,32 @@
 <div class="hdr">
   <a class="hdr-logo" href="index.html"><div class="hdr-logo-icon">🔍</div>QLens</a>
   <div class="hdr-r">
-    <button class="btn-hdr primary" id="btnAutoSync" title="QSM 상품 + 브랜드명 + 배송비를 한 번에 동기화하고 시트에 저장합니다">🔄 전체 자동 동기화</button>
+    <!-- ★ 주 버튼 2개 (v5.12.0 — 상단 단순화) -->
+    <button class="btn-hdr primary" id="btnAutoSync" title="QSM 상품 + 브랜드명 + 배송비를 한 번에 동기화하고 시트에 저장합니다">🔄 전체 동기화</button>
     <button class="btn-hdr" id="btnLoad" style="display:none">📦 QSM 상품 불러오기</button>
     <button class="btn-hdr" id="btnLoadPrices" title="RequestFileDownload로 전체 상품 가격+배송비 일괄 수집" style="display:none">💰 가격 일괄 동기화</button>
     <button class="btn-hdr" id="btnSyncShipFees" title="각 상품의 ShippingNo를 조회하여 그룹 매핑표에서 실제 고객배송비를 자동으로 가져옵니다" style="display:none">📮 배송비 동기화</button>
     <button class="btn-hdr sheet" id="btnSheetLoad" style="display:none">📥 시트 불러오기</button>
-    <button class="btn-hdr" id="btnShipGroups" title="QSM 셀러센터에 등록된 배송비 그룹(ShippingNo·배송비) 목록을 조회합니다">🚚 배송비 조회</button>
-    <button class="btn-hdr" id="btnDiagSheet" title="지금 확장(GAS 웹앱)이 실제로 읽고 쓰는 스프레드시트 이름을 확인합니다. Apps Script의 배포 버전이 옛것이면 편집기의 SHEET_ID와 다른 시트를 보고 있을 수 있습니다 — 그 상태로 재계산을 돌리면 엉뚱한 시트가 바뀝니다. 시트 작업 전에 먼저 누르세요.">🩺 시트 확인</button>
-    <button class="btn-hdr" id="btnRecalcShip" title="모든 상품의 배대지비용(I열)을 무게×ShipRates 요율표로 일괄 재계산합니다. 큐토 등록 시 박힌 복합비용을 무게기준으로 통일 → 큐렌즈·시트 마진율 일치.">🧮 배대지 재계산</button>
-    <button class="btn-hdr" id="btnMigrateWeight" title="옛 기본무게(0.5kg)가 그대로 남은 행만 새 기본값(1kg)으로 갱신합니다. 손으로 입력한 무게(0.8/1.5/2.5kg 등)는 보존됩니다. 실행 전 대상 건수를 미리 보여줍니다.">⚖️ 무게 기본값 갱신</button>
-    <button class="btn-hdr" id="btnRefreshShipConfig" title="유류할증 단가(시트 ShipRates!B1)와 원가환율(F1)을 시트에서 다시 읽어옵니다. 단가의 정본은 시트 하나이며, 확장은 읽어서 캐시만 합니다. 매월 1일 시트 B1을 갱신한 뒤 이 버튼을 누르세요.">🔄 유류할증 갱신</button>
-    <button class="btn-hdr" id="btnReapplyFormulas" title="Items 시트의 마진 계산 수식(수수료·총원가·추천가·이익·마진율)을 전 행에 다시 채웁니다. 수식이 빠져 마진율이 빈칸인 행을 복구합니다. 입력값(소싱가·무게·배송사·판매가)은 건드리지 않으며, 여러 번 실행해도 안전합니다.">🧾 마진 수식 복구</button>
-    <button class="btn-hdr" id="btnSyncFeeRate" title="정산 CSV(sellingreport)를 올려 상품별 실제 수수료율을 자동 입력합니다. 평상시 주문의 서비스수수료÷상품결제금으로 계산">📊 정산CSV 수수료율</button>
+    <button class="btn-hdr primary" id="btnSavePush" title="화면에서 수정한 등록가(¥)를 QSM에 반영 + 시트에 저장. 가져오기 없음 → 내 수정값 유지. (인라인 수정은 더 이상 자동저장 안 됨)">💾 저장</button>
+    <!-- ⚙️ 더보기 — 기존 유틸 버튼을 삭제 없이 드롭다운으로 격리 (기능 동일, 위치만 이동) -->
+    <div class="more-wrap">
+      <button class="btn-hdr" id="btnMoreMenu" title="기타 도구 (배송비 조회·시트 확인·배대지 재계산·무게 갱신·유류할증·마진 수식·정산CSV·양식·CSV·시트)">⚙️ 더보기 ▾</button>
+      <div class="more-dropdown" id="moreDropdown">
+        <button class="btn-hdr" id="btnShipGroups" title="QSM 셀러센터에 등록된 배송비 그룹(ShippingNo·배송비) 목록을 조회합니다">🚚 배송비 조회</button>
+        <button class="btn-hdr" id="btnDiagSheet" title="지금 확장(GAS 웹앱)이 실제로 읽고 쓰는 스프레드시트 이름을 확인합니다. Apps Script의 배포 버전이 옛것이면 편집기의 SHEET_ID와 다른 시트를 보고 있을 수 있습니다 — 그 상태로 재계산을 돌리면 엉뚱한 시트가 바뀝니다. 시트 작업 전에 먼저 누르세요.">🩺 시트 확인</button>
+        <button class="btn-hdr" id="btnRecalcShip" title="모든 상품의 배대지비용(I열)을 무게×ShipRates 요율표로 일괄 재계산합니다. 큐토 등록 시 박힌 복합비용을 무게기준으로 통일 → 큐렌즈·시트 마진율 일치.">🧮 배대지 재계산</button>
+        <button class="btn-hdr" id="btnMigrateWeight" title="옛 기본무게(0.5kg)가 그대로 남은 행만 새 기본값(1kg)으로 갱신합니다. 손으로 입력한 무게(0.8/1.5/2.5kg 등)는 보존됩니다. 실행 전 대상 건수를 미리 보여줍니다.">⚖️ 무게 기본값 갱신</button>
+        <button class="btn-hdr" id="btnRefreshShipConfig" title="유류할증 단가(시트 ShipRates!B1)와 원가환율(F1)을 시트에서 다시 읽어옵니다. 단가의 정본은 시트 하나이며, 확장은 읽어서 캐시만 합니다. 매월 1일 시트 B1을 갱신한 뒤 이 버튼을 누르세요.">🔄 유류할증 갱신</button>
+        <button class="btn-hdr" id="btnReapplyFormulas" title="Items 시트의 마진 계산 수식(수수료·총원가·추천가·이익·마진율)을 전 행에 다시 채웁니다. 수식이 빠져 마진율이 빈칸인 행을 복구합니다. 입력값(소싱가·무게·배송사·판매가)은 건드리지 않으며, 여러 번 실행해도 안전합니다.">🧾 마진 수식 복구</button>
+        <button class="btn-hdr" id="btnSyncFeeRate" title="정산 CSV(sellingreport)를 올려 상품별 실제 수수료율을 자동 입력합니다. 평상시 주문의 서비스수수료÷상품결제금으로 계산">📊 정산CSV 수수료율</button>
+        <button class="btn-hdr sheet" id="btnExportCsv" title="현재 상품을 ItemCode 포함 CSV 양식으로 내보냅니다. 엑셀에서 소싱가만 채워 다시 가져오면 ItemCode로 100% 정확 매칭됩니다">📥 양식 내보내기</button>
+        <button class="btn-hdr sheet" id="btnImportCsv" title="기존 마진계산기/상품관리 엑셀을 CSV로 저장해 올리면, 판매자관리코드/한국어상품명 또는 ItemCode로 매칭해 소싱처·링크·소싱가를 채웁니다">📤 CSV 가져오기</button>
+        <button class="btn-hdr sheet" id="btnSheetSave">📤 시트에 저장</button>
+        <button class="btn-hdr sheet" id="btnOpenSheet" title="연결된 Google 스프레드시트를 새 탭으로 엽니다">📊 스프레드시트 열기</button>
+      </div>
+    </div>
     <input type="file" id="feeRateFileInput" accept=".csv" style="display:none">
-    <button class="btn-hdr sheet" id="btnExportCsv" title="현재 상품을 ItemCode 포함 CSV 양식으로 내보냅니다. 엑셀에서 소싱가만 채워 다시 가져오면 ItemCode로 100% 정확 매칭됩니다">📥 양식 내보내기</button>
-    <button class="btn-hdr sheet" id="btnImportCsv" title="기존 마진계산기/상품관리 엑셀을 CSV로 저장해 올리면, 판매자관리코드/한국어상품명 또는 ItemCode로 매칭해 소싱처·링크·소싱가를 채웁니다">📤 CSV 가져오기</button>
     <input type="file" id="csvImportInput" accept=".csv" style="display:none">
-    <button class="btn-hdr primary" id="btnSavePush" title="화면에서 수정한 등록가(¥)를 QSM에 반영 + 시트에 저장. 가져오기 없음 → 내 수정값 유지. (인라인 수정은 더 이상 자동저장 안 됨)">💾 저장+QSM반영</button>
-    <button class="btn-hdr sheet" id="btnSheetSave">📤 시트에 저장</button>
-    <button class="btn-hdr sheet" id="btnOpenSheet" title="연결된 Google 스프레드시트를 새 탭으로 엽니다">📊 스프레드시트 열기</button>
     <!-- ★ Undo/Redo 버튼 (v1.8.9) -->
     <button class="btn-hdr btn-undo" id="btnUndo" disabled title="↶ 되돌리기 — Ctrl+Z">↶ 되돌리기<span class="undo-count"></span></button>
     <button class="btn-hdr btn-undo" id="btnRedo" disabled title="↷ 다시하기 — Ctrl+Shift+Z">↷</button>
@@ -496,6 +512,12 @@
 </div>
 
 <div class="page">
+
+  <!-- ⚠️ 임시저장 복원 안내 (v5.12.0) — 로컬 캐시일 뿐 시트 반영 아님 -->
+  <div class="draft-banner" id="draftBanner">
+    <span>⚠️ 임시 저장분입니다 (로컬 캐시). <b>[💾 저장]</b>을 눌러야 시트·QSM에 실제로 반영됩니다.</span>
+    <button class="btn-hdr" id="draftBannerDismiss" style="margin-left:auto;padding:3px 9px;font-size:11px">닫기</button>
+  </div>
 
   <!-- 시트 연결 상태 -->
   <div class="sheet-status" id="sheetStatus">
