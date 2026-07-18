@@ -4480,34 +4480,63 @@ async function _callShippingEdit(it, shippingNo) {
   return res;
 }
 
+/* ★ AddSRcode1(추가배송)엔 반드시 type:'F'(요금 있는) 그룹만 넣는다.
+   it.shippingNo는 GetItemDetailInfo가 준 "메인" 그룹이라 type:'X'(무료·fee 0)일 수 있고,
+   그걸 AddSRcode1로 넘기면 Qoo10 백엔드가 추가배송 테이블에서 못 찾아 null-ref(.NET)를 던진다.
+   → want(고객배송비¥)>0일 때만, F그룹 중 배송사(QS.normCarrier) 매칭 → 요금 일치로 확정. */
+function _pickAddShipGroup(it, groups) {
+  const all = groups || [];
+  const fGroups = all.filter(g => String(g.ShippingType || '').toUpperCase() === 'F');
+  const want = Math.round(+it.customerShipJpy || 0);
+
+  // 무료/0 → 추가배송(F) 대상 아님 (의도적, 정상 스킵)
+  if (want <= 0) return { group: null, skip: true, reason: '고객배송비 ¥0(무료) — 추가배송(F그룹) 미적용' };
+  if (!fGroups.length) return { group: null, reason: '셀러 배송그룹에 추가배송(F타입)이 하나도 없음' };
+
+  // ① 선택된 shippingNo가 F타입이면 존중 (드롭다운 직접 선택). X타입이면 무시하고 아래에서 재도출.
+  if (it.shippingNo) {
+    const g = fGroups.find(g => String(g.ShippingNo) === String(it.shippingNo));
+    if (g) return { group: g };
+  }
+  // ② 배송사 정규화(QS.normCarrier — STEP2-3 정본) 매칭으로 후보 좁힌 뒤 요금 일치로 확정
+  let cands = fGroups;
+  const nc = (typeof QS !== 'undefined' && QS.normCarrier) ? QS.normCarrier : null;
+  const wantCarrier = (nc && it.carrier) ? nc(it.carrier) : '';
+  if (wantCarrier) {
+    const byCarrier = fGroups.filter(g => nc(g.transcName || g.ShippingName || '') === wantCarrier);
+    if (byCarrier.length) cands = byCarrier;   // 배송사 매칭되는 F그룹으로 좁힘 (안 되면 전체 F에서 요금매칭)
+  }
+  const byFee = cands.find(g => Math.round(+g.ShippingFee || 0) === want);
+  if (byFee) return { group: byFee };
+  if (cands.length === 1) return { group: cands[0] };   // 배송사 매칭 후 후보 유일 → 그것
+  return { group: null, reason: `배송사=${it.carrier || '?'}${wantCarrier ? `(${wantCarrier})` : ''} · ¥${want}에 맞는 추가배송(F) 그룹 없음/모호(F후보 ${cands.length}개)` };
+}
+
 async function pushShippingForItems(items) {
   const targets = items.filter(it => it.code && (it.shippingNo || +it.customerShipJpy >= 0));
   if (!targets.length) return { ok: false, reason: 'no-target' };
 
   const groups = _deliveryGroups.length ? _deliveryGroups : await fetchDeliveryGroups();
 
-  let okN = 0, fail = 0;
+  let okN = 0, fail = 0, skipped = 0;
   for (const it of targets) {
-    // ★ 드롭다운으로 선택한 ShippingNo 우선, 없으면 배송비(¥) 일치 그룹 자동 매칭
-    let shippingNo = it.shippingNo;
-    let feeLabel = it.customerShipJpy;
-    if (!shippingNo) {
-      const want = Math.round(+it.customerShipJpy || 0);
-      const match = groups.find(g => Math.round(+g.ShippingFee || 0) === want);
-      if (!match) {
-        console.warn(`[QLens-Ship] ${it.code} 배송비 ¥${want}에 맞는 배송 그룹 없음 → [🚚 배송비 조회] 후 드롭다운에서 직접 선택하세요`);
-        fail++; continue;
-      }
-      shippingNo = match.ShippingNo; feeLabel = match.ShippingFee;
+    // ★ AddSRcode1은 type:'F' 그룹만 — it.shippingNo(메인·X타입 가능)를 그대로 쓰지 않는다
+    const { group, skip, reason } = _pickAddShipGroup(it, groups);
+    if (!group) {
+      if (skip) { skipped++; log(`⏭️ 배송비 반영 스킵 ${it.code}: ${reason}`, 'info'); }
+      else { fail++; log(`⚠️ 배송비 반영 실패 ${it.code}: ${reason}`, 'warn'); }
+      continue;
     }
+    const shippingNo = group.ShippingNo;
+    const feeLabel = Math.round(+group.ShippingFee || 0);
     const res = await _callShippingEdit(it, shippingNo);
-    console.log(`[QLens-Ship] ${it.code} → ShippingNo ${shippingNo}(¥${feeLabel}) 최종 응답:`, JSON.stringify(res)?.slice(0, 400));
+    console.log(`[QLens-Ship] ${it.code} → ShippingNo ${shippingNo}(¥${feeLabel}·${group.ShippingType}) 최종 응답:`, JSON.stringify(res)?.slice(0, 400));
     if (res?.ok) { okN++; it.shippingNo = shippingNo; }
     else { fail++; log(`⚠️ 배송비 반영 실패 ${it.code}: ${res?.msg || res?.error || res?._raw}`, 'warn'); }
     await new Promise(r => setTimeout(r, 200));
   }
-  if (okN) log(`📮 QSM 배송비 반영 ${okN}개 성공${fail ? ` / ${fail}개 실패` : ''}`, 'ok');
-  return { ok: okN > 0, okN, fail };
+  if (okN || skipped || fail) log(`📮 QSM 배송비 반영 ${okN}개 성공${fail ? ` / ${fail}개 실패` : ''}${skipped ? ` / ${skipped}개 스킵` : ''}`, fail ? 'warn' : 'ok');
+  return { ok: okN > 0, okN, fail, skipped };
 }
 
 // ★ v1.9.29: 셀러 배송 그룹(배송비 템플릿) 목록 조회 — 공용. 조회 성공 시 캐시 + 드롭다운 갱신
