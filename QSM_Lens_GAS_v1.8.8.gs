@@ -37,7 +37,7 @@ const SHEET_ID  = '__SHEET_ID_REMOVED__';   // [루모라]상품관리시트
 // ★ 배포 반영 확인용 버전 문자열. `🩺 시트 확인`이 이 값을 화면에 찍는다.
 //   붙여넣고 저장만 하면 안 바뀐다 — "새 버전"으로 배포해야 이 숫자가 올라간다.
 //   화면에 뜬 값이 아래와 다르면 = 아직 옛 배포. (프로젝트가 2개였던 사고를 이걸로 잡는다)
-const GAS_VERSION = 'v1.8.8';
+const GAS_VERSION = 'v1.9.0';
 const SHEET_TAB = '상품관리';
 
 // ★ 마진 정본 상수 — common/margin.js 의 QM.DEFAULTS 와 반드시 일치시킬 것.
@@ -396,6 +396,9 @@ function doPost_lens(e){
   // ★ 정산 관리 (v1.6.2) ──────────────────────
   if(action==='LENS_SETTLE_LOAD')      return _resp(lensSettleLoad(ss, data.month||''));
   if(action==='LENS_SETTLE_SAVE_ORDER')return _resp(lensSettleSaveOrder(ss, data.orders||[]));
+  // ★ 일일정산 2단계 (v1.9.0): 1단계 가주문 즉시기록 → 2단계 정산CSV 대조 확정
+  if(action==='LENS_DSETTLE_ADD')      return _resp(lensDailySettleAdd(ss, data.orders||[]));
+  if(action==='LENS_DSETTLE_RECONCILE')return _resp(lensDailySettleReconcile(ss, data.rows||[]));
   if(action==='LENS_TAX_LOAD')         return _resp(lensTaxLoad(ss));
   if(action==='LENS_TAX_SAVE')         return _resp(lensTaxSave(ss, data.invoice||{}));
   if(action==='LENS_TAX_DELETE')       return _resp(lensTaxDelete(ss, data.id||''));
@@ -2553,6 +2556,84 @@ function lensSettleSaveOrder(ss, orders) {
     });
     return { ok:true, added, updated };
   } catch (e) { return { ok:false, error:'손익 저장 실패: '+e.message }; }
+}
+
+/* ════════════════════════════════════════════════════════
+   일일정산 (2단계 정산) v1.9.0
+   - 1단계: 주문 감지 시 '가주문' 즉시기록 (주문번호 UNIQUE)
+   - 2단계: 정산CSV로 주문번호 매칭 → 실정산/할인/수수료/정산일자/원가/마진/오차 갱신 + '확정'
+   - 마진·오차 등 계산값은 확장(QM 정본)이 넘겨준 값을 그대로 저장(GAS는 공식 무관)
+   ════════════════════════════════════════════════════════ */
+var DSETTLE_HEADERS = ['구매일','주문번호','상품명','수량','옵션정보','표시결제금액(¥)','실정산금액(¥)',
+  '판매자할인(¥)','Qoo10할인(¥)','실수수료(¥)','정산일자','상태','오차(¥)','배송비(¥)','구입원가(₩)','마진(₩)','등록일시'];
+function _dailySettleSheet(ss){
+  let s = ss.getSheetByName('일일정산');
+  if(!s){
+    s = ss.insertSheet('일일정산');
+    s.appendRow(DSETTLE_HEADERS);
+    s.getRange(1,1,1,DSETTLE_HEADERS.length).setBackground('#22223a').setFontColor('#fff').setFontWeight('bold');
+    s.setFrozenRows(1);
+  }
+  return s;
+}
+// 주문번호(B열) → {행번호, 표시결제금액(F열)} 맵
+function _dsettleOrderMap(s){
+  const last = s.getLastRow(), map = {};
+  if(last>1){
+    const v = s.getRange(2,2,last-1,5).getValues();   // B..F: 주문번호,상품명,수량,옵션정보,표시결제금액
+    v.forEach((r,i)=>{ if(r[0]) map[String(r[0]).trim()] = { row:i+2, display:+r[4]||0 }; });
+  }
+  return map;
+}
+// ── 1단계: 가주문 즉시기록 (주문번호 UNIQUE — 이미 있으면 skip) ──
+function lensDailySettleAdd(ss, orders){
+  try{
+    const s = _dailySettleSheet(ss);
+    _clearSheetFilter(s);   // ★ 대량쓰기 전 필터 해제 (숨은 행 쓰기 누락 방지)
+    const map = _dsettleOrderMap(s);
+    const now = new Date().toLocaleString('ko-KR');
+    let added=0, skipped=0;
+    (orders||[]).forEach(o=>{
+      const key = String(o.orderNo||'').trim();
+      if(!key){ skipped++; return; }
+      if(map[key]){ skipped++; return; }   // 중복 방지
+      s.appendRow([ o.buyDate||'', key, o.goodsName||'', +o.qty||0, o.option||'',
+        +o.displayAmt||0, '', '', '', '', '', '가주문', '', '', '', '', now ]);
+      map[key] = { row:s.getLastRow(), display:+o.displayAmt||0 }; added++;
+    });
+    return { ok:true, added, skipped };
+  }catch(e){ return { ok:false, error:'일일정산 기록 실패: '+e.message }; }
+}
+// ── 2단계: 정산CSV 대조 확정 ──
+//   rows[i] = { orderNo, settleAmt, sellerDiscount, qoo10Discount, realFee, settleDate, errorYen, shipFee, costKrw, marginKrw }
+//   (계산값은 확장이 QM 정본으로 산출해 전달)
+function lensDailySettleReconcile(ss, rows){
+  try{
+    const s = _dailySettleSheet(ss);
+    _clearSheetFilter(s);
+    const map = _dsettleOrderMap(s);
+    let confirmed=0; const unmatched=[];
+    (rows||[]).forEach(r=>{
+      const key = String(r.orderNo||'').trim();
+      if(!key) return;
+      const m = map[key];
+      if(!m){ unmatched.push(key); return; }   // 가주문에 없는 정산건 → 별도 보고
+      const row = m.row;
+      const errorYen = (+m.display||0) - (+r.productPay||0);   // 오차 = 표시결제금액(1단계) − CSV 상품결제금
+      _setCell(s,row,7 ,+r.settleAmt||0);       // G 실정산금액
+      _setCell(s,row,8 ,+r.sellerDiscount||0);  // H 판매자할인
+      _setCell(s,row,9 ,+r.qoo10Discount||0);   // I Qoo10할인
+      _setCell(s,row,10,+r.realFee||0);         // J 실수수료
+      _setCell(s,row,11,r.settleDate||'');      // K 정산일자
+      _setCell(s,row,12,'확정');                 // L 상태
+      _setCell(s,row,13,errorYen);              // M 오차 (표시가 vs 상품결제금 불일치)
+      _setCell(s,row,14,+r.shipFee||0);         // N 배송비(배대지¥ 참고)
+      _setCell(s,row,15,+r.costKrw||0);         // O 구입원가(₩)
+      _setCell(s,row,16,+r.marginKrw||0);       // P 마진(₩)
+      confirmed++;
+    });
+    return { ok:true, confirmed, unmatched };
+  }catch(e){ return { ok:false, error:'일일정산 대조 실패: '+e.message }; }
 }
 
 // ── 정산 로드 (월 필터 + 요약) ──

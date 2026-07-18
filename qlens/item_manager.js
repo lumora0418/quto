@@ -4961,11 +4961,67 @@ async function syncFeeRatesFromSettlement(file) {
       }
     });
 
-    if (!applied) { toast('매칭되는 상품이 없습니다 (상품코드 불일치)', 'err'); return; }
-    renderTable();
-    await _saveLocalCache();
-    log(`📊 정산 CSV 수수료율 반영 ${applied}개:\n  ${detail.join('\n  ')}${applied>detail.length?`\n  …외 ${applied-detail.length}개`:''}`, 'ok');
-    toast(`✅ ${applied}개 상품 수수료율 자동 반영 (정산 실측). 💾 저장+QSM반영으로 시트 저장`, 'ok');
+    if (applied) {
+      renderTable();
+      await _saveLocalCache();
+      log(`📊 정산 CSV 수수료율 반영 ${applied}개:\n  ${detail.join('\n  ')}${applied>detail.length?`\n  …외 ${applied-detail.length}개`:''}`, 'ok');
+    }
+
+    // ── ★ 2단계 일일정산 대조·확정 (주문번호 매칭) — 기존 CSV 파이프라인 확장 (건2) ──
+    //   실정산/할인/수수료/정산일자는 CSV 직접값. 구입원가·마진은 QM 정본으로 계산, 오차는 GAS가 시트 표시가와 대조.
+    let dsettleMsg = '';
+    const needR = ['주문번호', '정산금액', '상품결제금'];
+    if (needR.every(n => idx[n] !== undefined) && _webhookUrl) {
+      const rr0 = getRates();
+      const reconRows = rows.slice(1).map(rr => {
+        if (rr.length < header.length - 2) return null;
+        const orderNo = (rr[idx['주문번호']] || '').trim();
+        if (!orderNo) return null;
+        const code = (rr[idx['상품코드']] || '').trim();
+        const it = allProducts.find(p => String(p.code) === code);
+        const settleAmt = numOf(rr, '정산금액');
+        let costKrw = 0, marginKrw = 0, shipFee = 0;
+        if (it) {   // 상품 매칭 시에만 QM 정본으로 원가·마진 계산 (미매칭이면 비움)
+          const ri = rateFor(it, rr0);
+          const s = QM.normalize(Object.assign({}, costInputs(), {
+            sourcePriceKrw: it.sourcePrice || 0,
+            intlShipKrw:    shipJpyToKrw(it.shipFee || 0),
+            custShipJpy:    it.customerShipJpy || 0,
+            exchangeRate:   rr0.exchangeRate,
+            feeRatePct:     ri.qFeeRate,
+          }));
+          const C = QM.totalCostKrw(s);
+          costKrw   = Math.round(C);
+          marginKrw = Math.round(settleAmt * rr0.exchangeRate + QM.vatRefundKrw(s) - C);   // 실정산₩+부가세환급−총원가
+          shipFee   = Math.round(+it.shipFee || 0);   // 배대지¥ (참고표시)
+        }
+        return {
+          orderNo, settleAmt,
+          sellerDiscount: numOf(rr, '판매자할인금액'),
+          qoo10Discount:  numOf(rr, 'Qoo10할인금액'),
+          realFee:        numOf(rr, 'Qoo10서비스수수료'),
+          settleDate: (((idx['정산완료일'] !== undefined && rr[idx['정산완료일']]) ||
+                        (idx['정산예정일'] !== undefined && rr[idx['정산예정일']]) || '') + '').trim(),
+          productPay: numOf(rr, '상품결제금'),
+          shipFee, costKrw, marginKrw,
+        };
+      }).filter(Boolean);
+      if (reconRows.length) {
+        try {
+          const res = await postToWebhook('LENS_DSETTLE_RECONCILE', { rows: reconRows });
+          if (res && res.ok) {
+            const um = res.unmatched || [];
+            dsettleMsg = ` / 🧾 정산확정 ${res.confirmed}건${um.length ? ` · 미매칭 ${um.length}건` : ''}`;
+            log(`🧾 일일정산 대조: 확정 ${res.confirmed}건${um.length ? `\n  ⚠️ 미매칭(가주문 없음) ${um.length}건: ${um.slice(0,15).join(', ')}${um.length>15?' …':''}` : ''}`, um.length ? 'warn' : 'ok');
+          } else {
+            log(`일일정산 대조 실패: ${(res && res.error) || '응답 오류'}`, 'err');
+          }
+        } catch (e) { log('일일정산 대조 오류: ' + e.message, 'err'); }
+      }
+    }
+
+    if (!applied && !dsettleMsg) { toast('매칭되는 상품·주문이 없습니다 (상품코드/주문번호 불일치)', 'err'); return; }
+    toast(`✅ 정산 CSV 반영${applied ? ` — 수수료율 ${applied}개` : ''}${dsettleMsg}${applied ? ' · 💾 저장+QSM반영 필요' : ''}`, 'ok');
   } catch (e) {
     toast('정산 CSV 처리 실패: ' + e.message, 'err');
     console.error(e);
