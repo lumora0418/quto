@@ -400,6 +400,7 @@ function doPost_lens(e){
   if(action==='LENS_DSETTLE_ADD')      return _resp(lensDailySettleAdd(ss, data.orders||[]));
   if(action==='LENS_DSETTLE_RECONCILE')return _resp(lensDailySettleReconcile(ss, data.rows||[]));
   if(action==='LENS_DSETTLE_BACKFILL') return _resp(lensDailySettleBackfill(ss, data.rows||[]));
+  if(action==='LENS_DSETTLE_SUMMARY')  return _resp(lensDailySettleSummary(ss, data.year, data.month));
   if(action==='LENS_TAX_LOAD')         return _resp(lensTaxLoad(ss));
   if(action==='LENS_TAX_SAVE')         return _resp(lensTaxSave(ss, data.invoice||{}));
   if(action==='LENS_TAX_DELETE')       return _resp(lensTaxDelete(ss, data.id||''));
@@ -2681,6 +2682,56 @@ function lensDailySettleBackfill(ss, rows){
     }
     return { ok:true, inserted, confirmed, skipped, marginNA };
   }catch(e){ return { ok:false, error:'소급 채우기 실패: '+e.message }; }
+}
+
+// ── 년/월 정산액 조회 (건B): 정산일자 기준, 상태='확정'만 집계 ──
+//   year만 → 월별 12개 + yearTotal / year+month → 일별 + monthTotal
+//   avgMarginRate = 총마진₩ / 총구입원가₩ × 100 (금액 가중, 단순 산술평균 아님)
+function lensDailySettleSummary(ss, year, month){
+  try{
+    const s = _dailySettleSheet(ss);
+    const last = s.getLastRow();
+    const vals = last >= 2 ? s.getRange(2,1,last-1,DSETTLE_HEADERS.length).getValues() : [];
+    const Y = +year, M = month ? +month : 0;
+    const parseDate = v => {
+      if(v instanceof Date) return v;
+      const m = String(v||'').match(/(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})/);
+      return m ? new Date(+m[1], +m[2]-1, +m[3]) : null;
+    };
+    const num = v => (typeof v === 'number' && isFinite(v)) ? v : (v!=='' && isFinite(+v) ? +v : null);
+    const acc = () => ({ orderCount:0, totalSettleJpy:0, totalDiscountJpy:0, totalFeeJpy:0, totalMarginKrw:0, _cost:0 });
+    const fin = a => ({ orderCount:a.orderCount, totalSettleJpy:a.totalSettleJpy, totalDiscountJpy:a.totalDiscountJpy,
+      totalFeeJpy:a.totalFeeJpy, totalMarginKrw:a.totalMarginKrw, avgMarginRate: a._cost>0 ? Math.round(a.totalMarginKrw/a._cost*1000)/10 : 0 });
+    const add = (a, settle, sd, qd, fee, cost, margin) => {
+      a.orderCount++; a.totalSettleJpy += settle; a.totalDiscountJpy += sd+qd; a.totalFeeJpy += fee; a.totalMarginKrw += (margin||0);
+      if(cost!==null && margin!==null) a._cost += cost;
+    };
+
+    if(M){
+      const dim = new Date(Y, M, 0).getDate();
+      const days = []; for(let d=1; d<=dim; d++) days.push({ day:d, orderCount:0, totalSettleJpy:0, totalMarginKrw:0 });
+      const tot = acc();
+      vals.forEach(r=>{
+        if(String(r[11]||'').trim() !== '확정') return;                // L 상태
+        const dt = parseDate(r[10]); if(!dt || dt.getFullYear()!==Y || dt.getMonth()+1!==M) return;   // K 정산일자
+        const settle=num(r[6])||0, sd=num(r[7])||0, qd=num(r[8])||0, fee=num(r[9])||0, cost=num(r[14]), margin=num(r[15]);
+        const b = days[dt.getDate()-1]; b.orderCount++; b.totalSettleJpy += settle; b.totalMarginKrw += (margin||0);
+        add(tot, settle, sd, qd, fee, cost, margin);
+      });
+      return { ok:true, year:Y, month:M, days, monthTotal: fin(tot) };
+    } else {
+      const months = []; for(let m=1;m<=12;m++) months.push(Object.assign({month:m}, acc()));
+      const ytot = acc();
+      vals.forEach(r=>{
+        if(String(r[11]||'').trim() !== '확정') return;
+        const dt = parseDate(r[10]); if(!dt || dt.getFullYear()!==Y) return;
+        const settle=num(r[6])||0, sd=num(r[7])||0, qd=num(r[8])||0, fee=num(r[9])||0, cost=num(r[14]), margin=num(r[15]);
+        add(months[dt.getMonth()], settle, sd, qd, fee, cost, margin);
+        add(ytot, settle, sd, qd, fee, cost, margin);
+      });
+      return { ok:true, year:Y, months: months.map(m => Object.assign({month:m.month}, fin(m))), yearTotal: fin(ytot) };
+    }
+  }catch(e){ return { ok:false, error:'정산 요약 실패: '+e.message }; }
 }
 
 // ── 정산 로드 (월 필터 + 요약) ──

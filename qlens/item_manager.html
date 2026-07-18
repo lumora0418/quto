@@ -497,6 +497,7 @@
         <button class="btn-hdr" id="btnReapplyFormulas" title="Items 시트의 마진 계산 수식(수수료·총원가·추천가·이익·마진율)을 전 행에 다시 채웁니다. 수식이 빠져 마진율이 빈칸인 행을 복구합니다. 입력값(소싱가·무게·배송사·판매가)은 건드리지 않으며, 여러 번 실행해도 안전합니다.">🧾 마진 수식 복구</button>
         <button class="btn-hdr" id="btnSyncFeeRate" title="정산 CSV(sellingreport)를 올려 상품별 실제 수수료율을 자동 입력합니다. 평상시 주문의 서비스수수료÷상품결제금으로 계산">📊 정산CSV 수수료율</button>
         <button class="btn-hdr" id="btnBackfillSettle" title="개업일~현재의 과거 정산CSV(sellingreport)를 올려 '일일정산' 시트에 소급 반영합니다 (가주문 없이 확정 삽입, 이미 있는 주문은 확정/스킵)">📆 과거 정산 소급</button>
+        <button class="btn-hdr" id="btnSettleSummary" title="일일정산 시트를 연/월 기준으로 집계해 총 정산액·마진·평균마진율을 조회합니다 (확정건만)">📊 정산 조회</button>
         <button class="btn-hdr sheet" id="btnExportCsv" title="현재 상품을 ItemCode 포함 CSV 양식으로 내보냅니다. 엑셀에서 소싱가만 채워 다시 가져오면 ItemCode로 100% 정확 매칭됩니다">📥 양식 내보내기</button>
         <button class="btn-hdr sheet" id="btnImportCsv" title="기존 마진계산기/상품관리 엑셀을 CSV로 저장해 올리면, 판매자관리코드/한국어상품명 또는 ItemCode로 매칭해 소싱처·링크·소싱가를 채웁니다">📤 CSV 가져오기</button>
         <button class="btn-hdr sheet" id="btnSheetSave">📤 시트에 저장</button>
@@ -768,6 +769,17 @@
     <div class="modal-btns">
       <button class="modal-btn ghost" id="modalCancel">취소</button>
       <button class="modal-btn confirm" id="modalOk">적용</button>
+    </div>
+  </div>
+</div>
+
+<!-- 📊 정산 조회 모달 (건B) -->
+<div class="modal-backdrop" id="settleSummaryModal">
+  <div class="modal-box" style="max-width:740px">
+    <div class="modal-title">📊 정산 조회 (일일정산 · 확정건 기준)</div>
+    <div class="modal-body" id="settleSummaryBody" style="max-height:70vh;overflow:auto"></div>
+    <div class="modal-btns">
+      <button class="modal-btn ghost" id="settleSummaryClose">닫기</button>
     </div>
   </div>
 </div>

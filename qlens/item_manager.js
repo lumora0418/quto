@@ -4991,6 +4991,67 @@ async function backfillPastSettlement(file) {
   } catch (e) { hideOv?.(); toast('과거 정산 소급 실패: ' + e.message, 'err'); console.error(e); }
 }
 
+/* 📊 건B: 년/월 정산액 조회 (일일정산 확정건 집계) — 간단 테이블+CSS바, 차트 라이브러리 미도입 */
+const _fmtJpy = n => '¥' + Math.round(+n || 0).toLocaleString();
+const _fmtKrw = n => '₩' + Math.round(+n || 0).toLocaleString();
+async function openSettleSummary() {
+  const modal = document.getElementById('settleSummaryModal');
+  const body = document.getElementById('settleSummaryBody');
+  if (!modal || !body) return;
+  if (!_webhookUrl) { toast('시트 webhook 미설정', 'err'); return; }
+  const nowY = new Date().getFullYear();
+  const years = [nowY, nowY - 1, nowY - 2];
+  body.innerHTML = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px">
+      <label style="font-size:12px;color:var(--text2)">연도</label>
+      <select id="settleYearSel" style="font-size:12px;padding:3px 8px;background:var(--bg2);border:1px solid var(--border);border-radius:6px;color:var(--text)">
+        ${years.map(y => `<option value="${y}">${y}년</option>`).join('')}
+      </select>
+      <button class="btn-hdr" id="settleQueryBtn" style="padding:4px 12px">조회</button>
+    </div>
+    <div id="settleResult" style="font-size:12px;color:var(--text2)">조회 중...</div>`;
+  modal.classList.add('show');
+  document.getElementById('settleQueryBtn').onclick = () => _loadYearSummary(parseInt(document.getElementById('settleYearSel').value, 10));
+  _loadYearSummary(nowY);   // 최초 자동 조회(올해)
+}
+async function _loadYearSummary(year) {
+  const el = document.getElementById('settleResult');
+  if (!el) return;
+  el.innerHTML = '조회 중...';
+  try {
+    const res = await postToWebhook('LENS_DSETTLE_SUMMARY', { year }, 30000);
+    if (!res || !res.ok) { el.innerHTML = `조회 실패: ${(res && res.error) || '응답 오류'}`; return; }
+    const months = res.months || [], t = res.yearTotal || {};
+    const maxS = Math.max(1, ...months.map(m => m.totalSettleJpy));
+    const th = h => `<th style="text-align:left;padding:5px 7px;border-bottom:1px solid var(--border);color:var(--text3);white-space:nowrap">${h}</th>`;
+    const td = (v, extra) => `<td style="padding:5px 7px;border-bottom:1px solid var(--border);${extra || ''}">${v}</td>`;
+    el.innerHTML = `<div style="margin-bottom:10px;font-weight:700;color:var(--text)">${year}년 합계 — 주문 ${t.orderCount || 0}건 · 정산 ${_fmtJpy(t.totalSettleJpy)} · 마진 ${_fmtKrw(t.totalMarginKrw)} · 평균마진율 ${t.avgMarginRate || 0}%</div>
+      <table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>${['월', '건수', '총정산(¥)', '총마진(₩)', '평균마진율', '비중'].map(th).join('')}</tr></thead>
+      <tbody>${months.map(m => `<tr class="settle-month-row" data-month="${m.month}" style="cursor:pointer">
+        ${td(m.month + '월', 'color:var(--blue);font-weight:700')}${td(m.orderCount)}${td(_fmtJpy(m.totalSettleJpy), 'text-align:right')}${td(_fmtKrw(m.totalMarginKrw), 'text-align:right')}${td((m.avgMarginRate || 0) + '%', 'text-align:right')}
+        ${td(`<div style="height:8px;background:var(--blue);border-radius:4px;width:${Math.round(m.totalSettleJpy / maxS * 100)}%;min-width:1px"></div>`, 'width:90px')}
+      </tr>`).join('')}</tbody></table>
+      <div style="font-size:10px;color:var(--text3);margin-top:6px">월 행을 클릭하면 일별 상세로 드릴다운합니다.</div>`;
+    el.querySelectorAll('.settle-month-row').forEach(tr => { tr.onclick = () => _loadMonthSummary(year, parseInt(tr.dataset.month, 10)); });
+  } catch (e) { el.innerHTML = '조회 오류: ' + e.message; }
+}
+async function _loadMonthSummary(year, month) {
+  const el = document.getElementById('settleResult');
+  if (!el) return;
+  el.innerHTML = '일별 조회 중...';
+  try {
+    const res = await postToWebhook('LENS_DSETTLE_SUMMARY', { year, month }, 30000);
+    if (!res || !res.ok) { el.innerHTML = `조회 실패: ${(res && res.error) || '응답 오류'}`; return; }
+    const days = (res.days || []).filter(d => d.orderCount > 0), t = res.monthTotal || {};
+    const maxS = Math.max(1, ...days.map(d => d.totalSettleJpy));
+    const th = h => `<th style="text-align:left;padding:5px 7px;border-bottom:1px solid var(--border);color:var(--text3);white-space:nowrap">${h}</th>`;
+    const td = (v, extra) => `<td style="padding:5px 7px;border-bottom:1px solid var(--border);${extra || ''}">${v}</td>`;
+    el.innerHTML = `<div style="margin-bottom:8px"><button class="btn-hdr" id="settleBackBtn" style="padding:3px 10px">← ${year}년 월별</button></div>
+      <div style="margin-bottom:10px;font-weight:700;color:var(--text)">${year}년 ${month}월 — 주문 ${t.orderCount || 0}건 · 정산 ${_fmtJpy(t.totalSettleJpy)} · 마진 ${_fmtKrw(t.totalMarginKrw)} · 평균마진율 ${t.avgMarginRate || 0}%<br><span style="font-weight:400;color:var(--text3);font-size:11px">수수료 ${_fmtJpy(t.totalFeeJpy)} · 할인 ${_fmtJpy(t.totalDiscountJpy)}</span></div>
+      ${days.length ? `<table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>${['일', '건수', '정산(¥)', '마진(₩)', '비중'].map(th).join('')}</tr></thead><tbody>${days.map(d => `<tr>${td(d.day + '일')}${td(d.orderCount)}${td(_fmtJpy(d.totalSettleJpy), 'text-align:right')}${td(_fmtKrw(d.totalMarginKrw), 'text-align:right')}${td(`<div style="height:8px;background:var(--green);border-radius:4px;width:${Math.round(d.totalSettleJpy / maxS * 100)}%;min-width:1px"></div>`, 'width:90px')}</tr>`).join('')}</tbody></table>` : '<div style="color:var(--text3)">해당 월 확정 주문이 없습니다.</div>'}`;
+    document.getElementById('settleBackBtn').onclick = () => _loadYearSummary(year);
+  } catch (e) { el.innerHTML = '조회 오류: ' + e.message; }
+}
+
 async function syncFeeRatesFromSettlement(file) {
   try {
     const text = await file.text();
@@ -5517,6 +5578,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (f) backfillPastSettlement(f);
     e.target.value = '';
   });
+  // 📊 건B: 정산 조회
+  document.getElementById('btnSettleSummary')?.addEventListener('click', openSettleSummary);
+  document.getElementById('settleSummaryClose')?.addEventListener('click', () => document.getElementById('settleSummaryModal')?.classList.remove('show'));
 
   // 📥 양식 내보내기 (ItemCode 포함 CSV 다운로드)
   document.getElementById('btnExportCsv')?.addEventListener('click', exportCurrentToCsv);
