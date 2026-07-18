@@ -1,5 +1,5 @@
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// Q10 Auto + QLens 통합 Google Apps Script v1.8.8 (대량 쓰기 전 필터 자동 해제 + 진단 계측 정리 | v1.8.7: 실패행 심층 진단)
+// Q10 Auto + QLens 통합 Google Apps Script v1.9.0 (일일정산 2단계 정산: 가주문 즉시기록 LENS_DSETTLE_ADD + CSV 대조 확정 LENS_DSETTLE_RECONCILE | v1.8.8: 대량 쓰기 전 필터 자동 해제)
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 //
 // QSM_Lens_Items — 23컬럼 (A~W) / 마진계산기ver3 구조 기반
@@ -399,6 +399,7 @@ function doPost_lens(e){
   // ★ 일일정산 2단계 (v1.9.0): 1단계 가주문 즉시기록 → 2단계 정산CSV 대조 확정
   if(action==='LENS_DSETTLE_ADD')      return _resp(lensDailySettleAdd(ss, data.orders||[]));
   if(action==='LENS_DSETTLE_RECONCILE')return _resp(lensDailySettleReconcile(ss, data.rows||[]));
+  if(action==='LENS_DSETTLE_BACKFILL') return _resp(lensDailySettleBackfill(ss, data.rows||[]));
   if(action==='LENS_TAX_LOAD')         return _resp(lensTaxLoad(ss));
   if(action==='LENS_TAX_SAVE')         return _resp(lensTaxSave(ss, data.invoice||{}));
   if(action==='LENS_TAX_DELETE')       return _resp(lensTaxDelete(ss, data.id||''));
@@ -2576,12 +2577,12 @@ function _dailySettleSheet(ss){
   }
   return s;
 }
-// 주문번호(B열) → {행번호, 표시결제금액(F열)} 맵
+// 주문번호(B열) → {행번호, 표시결제금액(F열), 상태(L열)} 맵
 function _dsettleOrderMap(s){
   const last = s.getLastRow(), map = {};
   if(last>1){
-    const v = s.getRange(2,2,last-1,5).getValues();   // B..F: 주문번호,상품명,수량,옵션정보,표시결제금액
-    v.forEach((r,i)=>{ if(r[0]) map[String(r[0]).trim()] = { row:i+2, display:+r[4]||0 }; });
+    const v = s.getRange(2,2,last-1,11).getValues();   // B..L: 주문번호..상태
+    v.forEach((r,i)=>{ if(r[0]) map[String(r[0]).trim()] = { row:i+2, display:+r[4]||0, status:String(r[10]||'').trim() }; });
   }
   return map;
 }
@@ -2634,6 +2635,52 @@ function lensDailySettleReconcile(ss, rows){
     });
     return { ok:true, confirmed, unmatched };
   }catch(e){ return { ok:false, error:'일일정산 대조 실패: '+e.message }; }
+}
+
+// ── 과거 CSV 소급 (건A): 미존재=확정 삽입 / 기존 가주문=확정 갱신 / 이미 확정=스킵 ──
+//   rows[i] = { orderNo, buyDate, goodsName, qty, option, settleAmt, sellerDiscount,
+//               qoo10Discount, realFee, settleDate, productPay, shipFee, costKrw, marginKrw, marginNA }
+//   상품 미매칭/소싱가 없음(marginNA=true) → 구입원가·마진 컬럼에 '마진계산불가' 문자열(조용한 스킵 없음)
+function lensDailySettleBackfill(ss, rows){
+  try{
+    const s = _dailySettleSheet(ss);
+    _clearSheetFilter(s);   // ★ 대량쓰기 전 필터 해제
+    const map = _dsettleOrderMap(s);
+    const now = new Date().toLocaleString('ko-KR');
+    let inserted=0, confirmed=0, skipped=0, marginNA=0;
+    const inserts = [];
+    (rows||[]).forEach(r=>{
+      const key = String(r.orderNo||'').trim();
+      if(!key) return;
+      const na = !!r.marginNA;
+      if(na) marginNA++;
+      const costCell   = na ? '마진계산불가' : (+r.costKrw||0);
+      const marginCell = na ? '마진계산불가' : (+r.marginKrw||0);
+      const m = map[key];
+      if(m){
+        if(m.status === '확정'){ skipped++; return; }   // 이미 확정 → 스킵
+        // 기존 가주문 → 확정 갱신 (오차 = 시트 표시결제금액 − CSV 상품결제금)
+        const row = m.row, errorYen = (+m.display||0) - (+r.productPay||0);
+        _setCell(s,row,7 ,+r.settleAmt||0);      _setCell(s,row,8 ,+r.sellerDiscount||0);
+        _setCell(s,row,9 ,+r.qoo10Discount||0);  _setCell(s,row,10,+r.realFee||0);
+        _setCell(s,row,11,r.settleDate||'');     _setCell(s,row,12,'확정');
+        _setCell(s,row,13,errorYen);             _setCell(s,row,14,+r.shipFee||0);
+        _setCell(s,row,15,costCell);             _setCell(s,row,16,marginCell);
+        confirmed++;
+      } else {
+        // 미존재 → 신규 확정 삽입 (표시결제금액=상품결제금 → 오차 0)
+        inserts.push([ r.buyDate||'', key, r.goodsName||'', +r.qty||0, r.option||'',
+          +r.productPay||0, +r.settleAmt||0, +r.sellerDiscount||0, +r.qoo10Discount||0,
+          +r.realFee||0, r.settleDate||'', '확정', 0, +r.shipFee||0, costCell, marginCell, now ]);
+        map[key] = { row:-1, display:+r.productPay||0, status:'확정' };   // 같은 CSV 내 중복 방지
+        inserted++;
+      }
+    });
+    if(inserts.length){   // ★ 삽입은 setValues 1회 배치 (append 루프 N+1 회피)
+      s.getRange(s.getLastRow()+1, 1, inserts.length, DSETTLE_HEADERS.length).setValues(inserts);
+    }
+    return { ok:true, inserted, confirmed, skipped, marginNA };
+  }catch(e){ return { ok:false, error:'소급 채우기 실패: '+e.message }; }
 }
 
 // ── 정산 로드 (월 필터 + 요약) ──

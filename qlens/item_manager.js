@@ -4918,6 +4918,79 @@ function exportCurrentToCsv() {
   toast(`📥 ${allProducts.length}개 양식 다운로드 — 엑셀에서 소싱가만 채워 [📤 CSV 가져오기]로 다시 올리세요`, 'ok');
 }
 
+/* ── 정산 CSV 한 행 → 일일정산 payload (건2 대조·건A 소급 공용 헬퍼, 사본 금지) ──
+   실정산/할인/수수료/정산일자 = CSV 직접값. 구입원가·마진 = QM 정본.
+   상품 미매칭/소싱가 없음 → marginNA=true (구입원가·마진은 GAS가 '마진계산불가'로 기록). */
+function _buildSettleRowFromCsv(rr, idx, header, rr0, numOf) {
+  if (rr.length < header.length - 2) return null;
+  const gv = (name) => (idx[name] !== undefined && rr[idx[name]] != null) ? String(rr[idx[name]]).trim() : '';
+  const orderNo = gv('주문번호');
+  if (!orderNo) return null;
+  const code = gv('상품코드');
+  const it = allProducts.find(p => String(p.code) === code);
+  const settleAmt = numOf(rr, '정산금액');
+  let costKrw = null, marginKrw = null, shipFee = 0, marginNA = false;
+  if (it && +it.sourcePrice > 0) {   // 상품 매칭 + 소싱가 있을 때만 QM 정본 계산
+    const ri = rateFor(it, rr0);
+    const s = QM.normalize(Object.assign({}, costInputs(), {
+      sourcePriceKrw: it.sourcePrice || 0,
+      intlShipKrw:    shipJpyToKrw(it.shipFee || 0),
+      custShipJpy:    it.customerShipJpy || 0,
+      exchangeRate:   rr0.exchangeRate,
+      feeRatePct:     ri.qFeeRate,
+    }));
+    const C = QM.totalCostKrw(s);
+    costKrw   = Math.round(C);
+    marginKrw = Math.round(settleAmt * rr0.exchangeRate + QM.vatRefundKrw(s) - C);   // 실정산₩+부가세환급−총원가
+    shipFee   = Math.round(+it.shipFee || 0);
+  } else {
+    marginNA = true;   // 상품 미매칭/소싱가 없음 → 마진계산불가 (조용한 스킵 금지)
+  }
+  return {
+    orderNo,
+    buyDate:   gv('구매자결제일').slice(0, 10),
+    goodsName: gv('상품명'),
+    qty:       parseInt(gv('수량'), 10) || 1,
+    option:    gv('옵션정보'),
+    settleAmt,
+    sellerDiscount: numOf(rr, '판매자할인금액'),
+    qoo10Discount:  numOf(rr, 'Qoo10할인금액'),
+    realFee:        numOf(rr, 'Qoo10서비스수수료'),
+    settleDate: (gv('정산완료일') || gv('정산예정일')),
+    productPay: numOf(rr, '상품결제금'),
+    shipFee, costKrw, marginKrw, marginNA,
+  };
+}
+
+/* 📆 건A: 과거 정산 CSV 소급 — 가주문 매칭 없이 확정 삽입 (기존 가주문은 확정 갱신, 이미 확정은 스킵) */
+async function backfillPastSettlement(file) {
+  try {
+    const text = await file.text();
+    const rows = _parseSettlementCSV(text);
+    if (rows.length < 2) { toast('정산 CSV에 데이터가 없습니다', 'err'); return; }
+    const header = rows[0].map(h => h.trim());
+    const idx = {}; header.forEach((h, i) => idx[h] = i);
+    const need = ['주문번호', '정산금액', '상품결제금'];
+    const missing = need.filter(n => idx[n] === undefined);
+    if (missing.length) { toast(`정산 CSV 형식 오류 — 누락 컬럼: ${missing.join(', ')}`, 'err'); return; }
+    if (!_webhookUrl) { toast('시트 webhook 미설정', 'err'); return; }
+    const numOf = (r, name) => { const v = (r[idx[name]] || '').replace(/[",¥\s]/g, ''); return parseFloat(v) || 0; };
+    const rr0 = getRates();
+    const rows2 = rows.slice(1).map(rr => _buildSettleRowFromCsv(rr, idx, header, rr0, numOf)).filter(Boolean);
+    if (!rows2.length) { toast('소급할 주문이 없습니다', 'err'); return; }
+    if (!confirm(`과거 정산 ${rows2.length}건을 '일일정산' 시트에 소급 반영합니다.\n(이미 있는 주문번호는 확정 처리/스킵)\n\n계속할까요?`)) return;
+    showOv?.('과거 정산 소급', `${rows2.length}건 처리 중...`, 40);
+    const res = await postToWebhook('LENS_DSETTLE_BACKFILL', { rows: rows2 }, 60000);
+    hideOv?.();
+    if (res && res.ok) {
+      log(`📆 과거 정산 소급: 삽입 ${res.inserted} / 가주문확정 ${res.confirmed} / 스킵(이미확정) ${res.skipped}${res.marginNA ? ` / 마진계산불가 ${res.marginNA}` : ''}`, res.marginNA ? 'warn' : 'ok');
+      toast(`✅ 소급 완료 — 삽입 ${res.inserted}·확정 ${res.confirmed}·스킵 ${res.skipped}${res.marginNA ? `·마진불가 ${res.marginNA}` : ''}`, 'ok');
+    } else {
+      toast(`소급 실패: ${(res && res.error) || '응답 오류'}`, 'err');
+    }
+  } catch (e) { hideOv?.(); toast('과거 정산 소급 실패: ' + e.message, 'err'); console.error(e); }
+}
+
 async function syncFeeRatesFromSettlement(file) {
   try {
     const text = await file.text();
@@ -4973,39 +5046,7 @@ async function syncFeeRatesFromSettlement(file) {
     const needR = ['주문번호', '정산금액', '상품결제금'];
     if (needR.every(n => idx[n] !== undefined) && _webhookUrl) {
       const rr0 = getRates();
-      const reconRows = rows.slice(1).map(rr => {
-        if (rr.length < header.length - 2) return null;
-        const orderNo = (rr[idx['주문번호']] || '').trim();
-        if (!orderNo) return null;
-        const code = (rr[idx['상품코드']] || '').trim();
-        const it = allProducts.find(p => String(p.code) === code);
-        const settleAmt = numOf(rr, '정산금액');
-        let costKrw = 0, marginKrw = 0, shipFee = 0;
-        if (it) {   // 상품 매칭 시에만 QM 정본으로 원가·마진 계산 (미매칭이면 비움)
-          const ri = rateFor(it, rr0);
-          const s = QM.normalize(Object.assign({}, costInputs(), {
-            sourcePriceKrw: it.sourcePrice || 0,
-            intlShipKrw:    shipJpyToKrw(it.shipFee || 0),
-            custShipJpy:    it.customerShipJpy || 0,
-            exchangeRate:   rr0.exchangeRate,
-            feeRatePct:     ri.qFeeRate,
-          }));
-          const C = QM.totalCostKrw(s);
-          costKrw   = Math.round(C);
-          marginKrw = Math.round(settleAmt * rr0.exchangeRate + QM.vatRefundKrw(s) - C);   // 실정산₩+부가세환급−총원가
-          shipFee   = Math.round(+it.shipFee || 0);   // 배대지¥ (참고표시)
-        }
-        return {
-          orderNo, settleAmt,
-          sellerDiscount: numOf(rr, '판매자할인금액'),
-          qoo10Discount:  numOf(rr, 'Qoo10할인금액'),
-          realFee:        numOf(rr, 'Qoo10서비스수수료'),
-          settleDate: (((idx['정산완료일'] !== undefined && rr[idx['정산완료일']]) ||
-                        (idx['정산예정일'] !== undefined && rr[idx['정산예정일']]) || '') + '').trim(),
-          productPay: numOf(rr, '상품결제금'),
-          shipFee, costKrw, marginKrw,
-        };
-      }).filter(Boolean);
+      const reconRows = rows.slice(1).map(rr => _buildSettleRowFromCsv(rr, idx, header, rr0, numOf)).filter(Boolean);
       if (reconRows.length) {
         try {
           const res = await postToWebhook('LENS_DSETTLE_RECONCILE', { rows: reconRows });
@@ -5467,6 +5508,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('feeRateFileInput')?.addEventListener('change', e => {
     const f = e.target.files[0];
     if (f) syncFeeRatesFromSettlement(f);
+    e.target.value = '';
+  });
+  // 📆 건A: 과거 정산 소급
+  document.getElementById('btnBackfillSettle')?.addEventListener('click', () => document.getElementById('backfillFileInput')?.click());
+  document.getElementById('backfillFileInput')?.addEventListener('change', e => {
+    const f = e.target.files[0];
+    if (f) backfillPastSettlement(f);
     e.target.value = '';
   });
 
