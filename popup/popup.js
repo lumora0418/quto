@@ -4871,7 +4871,7 @@ function _renderOrdersTable(orders) {
     if (/done|complete|deliver|발송/i.test(ss)) return '✅ 발송완료';
     return ss || String(o._stat || '-');
   };
-  const cols = ['주문번호', '상품명', '결제금액', '배송상태', '구매자명', '소싱처', '발송 처리'];
+  const cols = ['주문번호', '상품명', '수량', '결제금액', '배송상태', '구매자명', '소싱처', '발송 처리'];
   const th = c => `<th style="position:sticky;top:0;background:var(--bg2);padding:7px 8px;border-bottom:1px solid var(--border);font-size:10px;white-space:nowrap;text-align:left;color:var(--text2)">${c}</th>`;
   const td = (v, extra) => `<td style="padding:6px 8px;border-bottom:1px solid var(--border);font-size:11px;white-space:nowrap;${extra || ''}">${v}</td>`;
   // 키 패턴 자동 탐색 — 케이싱/표기 무관. exact 후보 먼저, 없으면 부분일치.
@@ -4884,9 +4884,14 @@ function _renderOrdersTable(orders) {
     }
     return '';
   };
+  let _qtyFieldDetected = false;   // ★ 건1: 수량 필드 실검출 여부 — 전부 fallback 1이면 경고(진짜 1과 구분)
   const rows = orders.slice(0, 200).map(o => {
     const orderNo = esc(pick(o, ['OrderNo', 'orderNo', 'packNo', 'ordNo'], ['orderno', 'packno', 'ordno']) || '');
     const name = esc(pick(o, ['GoodsName', 'ItemTitle', 'itemTitle', 'goodsName', 'ItemName', 'goodsNm', 'itemNm'], ['itemtitle', 'goodsnm', 'goodsname', 'itemname', 'title', 'prdnm']) || '-');
+    // ★ 건1: 주문 수량 — 다후보 pick. 미검출 시 fallback 1(단, 아래 경고로 fallback임을 드러냄)
+    const qtyRaw = pick(o, ['OrderQty', 'orderQty', 'Qty', 'qty', 'GoodsQty', 'goodsQty', 'ItemQty', 'itemQty', 'BuyQty', 'buyQty', 'ordQty', 'OrderCnt', 'orderCnt'], ['orderqty', 'goodsqty', 'itemqty', 'buyqty', 'ordqty', 'ordercnt']);
+    if (qtyRaw !== '' && qtyRaw != null) _qtyFieldDetected = true;
+    const qty = (qtyRaw === '' || qtyRaw == null) ? 1 : (parseInt(qtyRaw, 10) || 1);
     const price = +(pick(o, ['OrderPrice', 'orderPrice', 'paymentAmt', 'settleAmt', 'price', 'sellPrice', 'payAmt'], ['orderprice', 'paymentamt', 'settleamt', 'payamt', 'amount']) || 0);
     const buyer = esc(pick(o, ['BuyerName', 'buyerName', 'buyer', 'receiverName', 'ReceiverName', 'Receiver', 'OrdererName', 'ordererName', 'buyerNm', 'receiverNm'], ['buyername', 'buyernm', 'receivername', 'receivernm', 'orderer']) || '-');
     // ★ 항목3: ItemCode로 시트 소싱URL 매칭 → '발주가기' 링크
@@ -4912,8 +4917,12 @@ function _renderOrdersTable(orders) {
     } else {
       shipCell = '<span style="color:var(--text3);font-size:10px">-</span>';
     }
-    return `<tr>${td(orderNo, 'font-family:var(--font-mono)')}${td(`<span style="display:inline-block;max-width:160px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom">${name}</span>`)}${td('¥' + price.toLocaleString(), 'color:var(--green);font-weight:700;text-align:right')}${td(statTxt(o))}${td(buyer)}${td(srcCell)}${td(shipCell)}</tr>`;
+    return `<tr>${td(orderNo, 'font-family:var(--font-mono)')}${td(`<span style="display:inline-block;max-width:160px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom">${name}</span>`)}${td(String(qty), 'text-align:center;font-weight:700')}${td('¥' + price.toLocaleString(), 'color:var(--green);font-weight:700;text-align:right')}${td(statTxt(o))}${td(buyer)}${td(srcCell)}${td(shipCell)}</tr>`;
   }).join('');
+  // ★ 건1: 수량 필드를 한 건도 못 찾았으면(전부 fallback 1) 경고 — 실제 필드명 확정용
+  if (orders.length && !_qtyFieldDetected) {
+    console.warn('[Q10-Orders] ⚠️ 수량 필드 미검출 — 전 주문 수량이 fallback 1로 표시됨. 위 [🔬 첫 주문 키] 로그로 실제 필드명을 확인해 pick 후보에 추가 필요');
+  }
   wrapEl.innerHTML = `<table style="border-collapse:collapse;width:100%;min-width:max-content;background:var(--bg2);color:var(--text)"><thead><tr>${cols.map(th).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
   // ★ 발송 워크플로 — 이벤트 위임(컨테이너에 1회 부착, 재렌더에도 유실 없음). 두 단계 버튼 모두 처리.
   if (!wrapEl._shipDelegBound) {
