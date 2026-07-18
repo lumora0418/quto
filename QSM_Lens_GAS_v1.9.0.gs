@@ -1,5 +1,5 @@
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// Q10 Auto + QLens 통합 Google Apps Script v1.9.0 (일일정산 2단계 정산: 가주문 즉시기록 LENS_DSETTLE_ADD + CSV 대조 확정 LENS_DSETTLE_RECONCILE | v1.8.8: 대량 쓰기 전 필터 자동 해제)
+// Q10 Auto + QLens 통합 Google Apps Script v1.9.0 (일일정산: 가주문 즉시기록 ADD · CSV 대조 확정 RECONCILE · 과거 소급 BACKFILL · 년월 조회 SUMMARY | v1.8.8: 대량 쓰기 전 필터 자동 해제)
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 //
 // QSM_Lens_Items — 23컬럼 (A~W) / 마진계산기ver3 구조 기반
