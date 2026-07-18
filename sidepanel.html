@@ -2743,6 +2743,14 @@
     <button class="btn btn-blue btn-sm" id="btnOrdersMirror" style="flex:2">🔄 QSM 주문 불러오기</button>
     <button class="btn btn-ghost btn-sm" id="btnOrdersOpen" style="flex:1" title="QSM 주문 페이지 열기">↗ QSM 열기</button>
   </div>
+  <!-- 🔔 건3: 신규 주문 실시간 알림 폴링 -->
+  <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:11px;color:var(--text2);background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:7px 10px">
+    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap"><input type="checkbox" id="orderPollEnabled"> 🔔 실시간 알림</label>
+    <select id="orderPollInterval" style="font-size:11px;padding:2px 6px;background:var(--bg2);border:1px solid var(--border);border-radius:5px;color:var(--text)">
+      <option value="5">5분</option><option value="10">10분</option><option value="15">15분</option><option value="30">30분</option>
+    </select>
+    <span style="color:var(--text3);font-size:10px;margin-left:auto">백그라운드 감지 → 알림+가주문 기록</span>
+  </div>
   <div id="ordersStatus" style="font-size:11px;color:var(--text3);margin-bottom:6px">QSM 주문 관리 탭을 연 뒤 [불러오기]를 누르세요.</div>
   <div id="ordersTableWrap" style="overflow:auto;max-height:62vh;border:1px solid var(--border);border-radius:8px;color:var(--text)"><div id="qsm-orders-container" style="color:var(--text)"></div></div>
 </div>

@@ -22,6 +22,9 @@ chrome.runtime.onInstalled.addListener(() => {
 
   // 📊 QSM Analytics 일별 보존기간 체크 알람
   _setupAnalyticsRetentionAlarm();
+
+  // 🔔 건3: 신규 주문 실시간 알림 폴링 알람
+  _setupOrderPollAlarm();
 });
 
 // 시작 시에도 사이드패널 동작 유지
@@ -29,6 +32,7 @@ chrome.runtime.onStartup.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
   _setupFuelSurchargeAlarm();       // 알람 재등록 (Chrome 재시작 시 알람이 사라질 수 있음)
   _setupAnalyticsRetentionAlarm();  // QSM Analytics 보존기간 체크 알람
+  _setupOrderPollAlarm();           // 🔔 건3: 주문 폴링 알람 재등록
 });
 
 // 🔄 v4 마이그레이션: 구 masterSheetUrl → 통합 sheetsWebhookUrl
@@ -163,7 +167,145 @@ chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === 'q10_analytics_retention') {
     _checkAnalyticsRetention();
   }
+
+  // ── 🔔 건3: 신규 주문 폴링 알람 ──
+  if (alarm.name === 'q10_order_poll') {
+    _pollNewOrders();
+  }
 });
+
+/* ═══════════════════════════════════════════════════════════
+   🔔 건3: 신규 주문 실시간 알림 (chrome.alarms 폴링 + chrome.notifications)
+   - 주기마다 QSM 주문(stat 1·2·3) 조회 → 스냅샷 비교 → 신규 발견 시
+     ⓐ 데스크톱 알림  ⓑ 건2 1단계 가주문 즉시기록(LENS_DSETTLE_ADD)
+   - cert key 없음/만료(-110/-130) → 스킵 + 6시간 1회 안내 알림 (조용한 실패 없음)
+   ═══════════════════════════════════════════════════════════ */
+function _setupOrderPollAlarm() {
+  chrome.storage.local.get(['q10_orderPoll'], d => {
+    const cfg = d.q10_orderPoll || { enabled: true, intervalMin: 10 };
+    if (!d.q10_orderPoll) chrome.storage.local.set({ q10_orderPoll: cfg });   // 최초 기본값 시딩
+    chrome.alarms.clear('q10_order_poll', () => {
+      if (cfg.enabled) {
+        const p = Math.max(5, Math.min(60, +cfg.intervalMin || 10));
+        chrome.alarms.create('q10_order_poll', { periodInMinutes: p, delayInMinutes: 1 });
+      }
+    });
+  });
+}
+
+// QSM QAPI 직접 호출 (SW 내부용 — QSM_API_CALL 핸들러와 동일 규격)
+async function _qsmApiFetch(method, params, version, certKey) {
+  const url = `https://api.qoo10.jp/GMKT.INC.Front.QAPIService/ebayjapan.qapi/${method}`;
+  const body = new URLSearchParams({ returnType: 'application/json', ...(params || {}) }).toString();
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'GiosisCertificationKey': certKey, 'QAPIVersion': String(version || '1.0') },
+    body,
+  });
+  const text = await r.text();
+  let result; try { result = JSON.parse(text); } catch { result = { _raw: text.slice(0, 500) }; }
+  const code = result.ResultCode ?? result.resultCode;
+  return { ok: code === 0 || code === '0', code, msg: result.ResultMsg || result.resultMsg, result: result.ResultObject || result.resultObject };
+}
+
+// 필드 자동 탐색 (건1의 pick과 동일 규격)
+function _pollPick(o, exact, contains) {
+  for (const k of exact) { if (o[k] != null && o[k] !== '') return o[k]; }
+  const keys = Object.keys(o);
+  for (const pat of (contains || [])) {
+    const hit = keys.find(k => { const lk = k.toLowerCase(); return lk.includes(pat) && o[k] != null && o[k] !== '' && typeof o[k] !== 'object'; });
+    if (hit) return o[hit];
+  }
+  return '';
+}
+
+function _pollAuthNotifyOnce(last) {
+  const now = Date.now();
+  if (last && now - last < 6 * 3600 * 1000) return;   // 6시간 1회만
+  chrome.storage.local.set({ q10_pollAuthNotified: now });
+  try {
+    chrome.notifications.create('q10-poll-auth-' + now, {
+      type: 'basic', iconUrl: chrome.runtime.getURL('assets/icons/q10-128.png'),
+      title: '🔔 QSM 인증 필요', message: '신규 주문 자동 알림을 위해 확장을 열어 QSM에 재인증해 주세요.', priority: 2,
+    }, () => { if (chrome.runtime.lastError) {} });
+  } catch (e) {}
+}
+
+async function _pollNewOrders() {
+  try {
+    const d = await chrome.storage.local.get(['q10_orderPoll', 'qsmCertKey', 'lensSheetsWebhookUrl', 'q10_order_snapshot', 'q10_pollAuthNotified']);
+    const cfg = d.q10_orderPoll || { enabled: true };
+    if (!cfg.enabled) return;
+    const certKey = d.qsmCertKey;
+    if (!certKey) { _pollAuthNotifyOnce(d.q10_pollAuthNotified); return; }
+
+    // 최근 3일 (신규 주문은 항상 최근) — yyyyMMdd
+    const fmt = t => new Date(t).toISOString().slice(0, 10).replace(/-/g, '');
+    const ed = fmt(Date.now()), sd = fmt(Date.now() - 3 * 864e5);
+    let collected = [], authFail = false;
+    for (const st of [1, 2, 3]) {
+      const res = await _qsmApiFetch('ShippingBasic.GetShippingInfo_v2', { search_Sdate: sd, search_Edate: ed, ShippingStat: st }, '1.0', certKey);
+      if (res.code === -110 || res.code === -130) { authFail = true; break; }   // 인증 만료
+      if (res.ok && Array.isArray(res.result)) collected = collected.concat(res.result);
+    }
+    if (authFail) { _pollAuthNotifyOnce(d.q10_pollAuthNotified); return; }
+
+    // 주문번호로 중복 제거
+    const byNo = {};
+    collected.forEach(o => {
+      const no = String(_pollPick(o, ['OrderNo', 'orderNo', 'packNo', 'ordNo'], ['orderno', 'packno', 'ordno']) || '').trim();
+      if (no) byNo[no] = o;
+    });
+    const allNos = Object.keys(byNo);
+    if (!allNos.length) return;
+
+    const snapArr = Array.isArray(d.q10_order_snapshot) ? d.q10_order_snapshot : [];
+    const snap = new Set(snapArr);
+    const isFirstRun = snap.size === 0;
+    const newNos = allNos.filter(no => !snap.has(no));
+    // 스냅샷 갱신 (최근 3000개 유지)
+    const merged = Array.from(new Set(snapArr.concat(allNos))).slice(-3000);
+    await chrome.storage.local.set({ q10_order_snapshot: merged });
+
+    // ★ 최초 실행이면 기존 주문을 신규로 오인하지 않도록 스냅샷만 시딩하고 종료
+    if (isFirstRun || !newNos.length) return;
+
+    // ⓐ 데스크톱 알림
+    const names = newNos.slice(0, 3)
+      .map(no => String(_pollPick(byNo[no], ['GoodsName', 'ItemTitle', 'itemTitle', 'goodsName', 'ItemName'], ['goodsname', 'itemname', 'title']) || '').slice(0, 20))
+      .filter(Boolean);
+    try {
+      chrome.notifications.create('q10-new-order-' + Date.now(), {
+        type: 'basic', iconUrl: chrome.runtime.getURL('assets/icons/q10-128.png'),
+        title: `🎉 신규 주문 ${newNos.length}건`,
+        message: (names.join(', ') || '새 주문이 도착했습니다') + (newNos.length > names.length ? ` 외 ${newNos.length - names.length}건` : ''),
+        priority: 2,
+      }, () => { if (chrome.runtime.lastError) {} });
+    } catch (e) {}
+
+    // ⓑ 건2 1단계: 가주문 즉시기록 (LENS_DSETTLE_ADD)
+    if (d.lensSheetsWebhookUrl) {
+      const orders = newNos.map(no => {
+        const o = byNo[no];
+        return {
+          orderNo: no,
+          buyDate:   String(_pollPick(o, ['OrderDate', 'orderDate', 'PaymentDate', 'paymentDate'], ['orderdate', 'paymentdate', 'regdate']) || '').slice(0, 10),
+          goodsName: String(_pollPick(o, ['GoodsName', 'ItemTitle', 'itemTitle', 'goodsName', 'ItemName'], ['goodsname', 'itemname', 'title']) || ''),
+          qty:       +_pollPick(o, ['OrderQty', 'orderQty', 'Qty', 'qty', 'GoodsQty', 'ItemQty'], ['orderqty', 'goodsqty', 'itemqty', 'qty']) || 1,
+          option:    String(_pollPick(o, ['OptionInfo', 'optionInfo', 'Option', 'option'], ['optioninfo', 'option']) || ''),
+          displayAmt: +_pollPick(o, ['OrderPrice', 'orderPrice', 'paymentAmt', 'settleAmt', 'payAmt'], ['orderprice', 'paymentamt', 'payamt', 'amount']) || 0,
+        };
+      });
+      try {
+        await fetch(d.lensSheetsWebhookUrl, {
+          method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'LENS_DSETTLE_ADD', orders }), redirect: 'follow',
+        });
+      } catch (e) { console.warn('[Q10-Poll] 가주문 기록 실패:', e.message); }
+    }
+    console.log('[Q10-Poll] 신규 주문', newNos.length, '건 감지 → 알림 + 가주문 기록');
+  } catch (e) { console.warn('[Q10-Poll] 폴링 오류:', e.message); }
+}
 
 // ═══════════════════════════════════════
 //  📊 QSM Analytics 보존기간 체크 알람
@@ -431,6 +573,19 @@ async function _uploadToDrive(token, blob, fileName, folderId) {
 
 // 메시지 핸들러 - CORS 없이 외부 API 호출
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+
+  // 🔔 건3: 신규 주문 폴링 설정 변경 → 알람 재구성
+  if (msg.type === 'Q10_ORDER_POLL_CONFIG') {
+    const cfg = msg.cfg || {};
+    chrome.alarms.clear('q10_order_poll', () => {
+      if (cfg.enabled) {
+        const p = Math.max(5, Math.min(60, +cfg.intervalMin || 10));
+        chrome.alarms.create('q10_order_poll', { periodInMinutes: p, delayInMinutes: 1 });
+      }
+    });
+    sendResponse({ ok: true });
+    return true;
+  }
 
   // ═══════════════════════════════════════
   //  🎈 플로팅 미니 스캐너 위젯 → 사이드패널 열기

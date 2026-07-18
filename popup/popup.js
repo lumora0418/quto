@@ -3267,6 +3267,26 @@ function bindAll() {
 
   // 🟦 v4.2.0: 큐렌즈 주문관리 / 상품수정 (QSM 분리형)
   document.getElementById('btnOrdersMirror')?.addEventListener('click', mirrorQsmOrders);
+  // 🔔 건3: 신규 주문 실시간 알림 폴링 설정 (on/off + 주기) — 변경 시 SW 알람 재구성
+  (function () {
+    const cb = document.getElementById('orderPollEnabled');
+    const sel = document.getElementById('orderPollInterval');
+    if (!cb || !sel) return;
+    chrome.storage.local.get(['q10_orderPoll'], d => {
+      if (chrome.runtime.lastError) return;
+      const cfg = d.q10_orderPoll || { enabled: true, intervalMin: 10 };
+      cb.checked = !!cfg.enabled;
+      sel.value = String(cfg.intervalMin || 10);
+    });
+    const apply = () => {
+      const cfg = { enabled: cb.checked, intervalMin: parseInt(sel.value, 10) || 10 };
+      chrome.storage.local.set({ q10_orderPoll: cfg });
+      chrome.runtime.sendMessage({ type: 'Q10_ORDER_POLL_CONFIG', cfg }, () => { if (chrome.runtime.lastError) {} });
+      toast(cfg.enabled ? `🔔 실시간 알림 켬 (${cfg.intervalMin}분 주기)` : '🔔 실시간 알림 끔', 'ok');
+    };
+    cb.addEventListener('change', apply);
+    sel.addEventListener('change', apply);
+  })();
   document.getElementById('btnOrdersOpen')?.addEventListener('click', () => chrome.tabs.create({ url: 'https://qsm.qoo10.jp/GMKT.INC.GSM.Web/Order/ShippingProcess.aspx' }));
   document.getElementById('btnEditorApply')?.addEventListener('click', applyEditorToQsm);
   document.getElementById('btnEditorOpen')?.addEventListener('click', () => chrome.tabs.create({ url: 'https://qsm.qoo10.jp/GMKT.INC.GSM.Web/Popup/Items/GoodsManage.aspx' }));
