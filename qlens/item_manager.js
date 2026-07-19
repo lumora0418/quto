@@ -4962,13 +4962,24 @@ function _buildSettleRowFromCsv(rr, idx, header, rr0, numOf) {
   };
 }
 
-/* 📆 건A: 과거 정산 CSV 소급 — 가주문 매칭 없이 확정 삽입 (기존 가주문은 확정 갱신, 이미 확정은 스킵) */
-async function backfillPastSettlement(file) {
+/* ── 1-3: 다중 정산 CSV 파일 → 헤더 1개 + 전체 데이터행 concat (같은 sellingreport 포맷 전제) ── */
+async function _readSettlementFiles(files) {
+  const arr = Array.from(files || []);
+  let header = null; const dataRows = [];
+  for (const f of arr) {
+    const rows = _parseSettlementCSV(await f.text());
+    if (rows.length < 2) continue;
+    if (!header) header = rows[0].map(h => h.trim());
+    dataRows.push(...rows.slice(1));   // 파일 간 주문번호 중복은 GAS UNIQUE(_dsettleOrderMap)로 자동 방어
+  }
+  return { header, dataRows, fileCount: arr.length };
+}
+
+/* 📆 건A: 과거 정산 CSV 소급 — 가주문 매칭 없이 확정 삽입 (기존 가주문은 확정 갱신, 이미 확정은 스킵). 1-3: 다중 파일 지원 */
+async function backfillPastSettlement(files) {
   try {
-    const text = await file.text();
-    const rows = _parseSettlementCSV(text);
-    if (rows.length < 2) { toast('정산 CSV에 데이터가 없습니다', 'err'); return; }
-    const header = rows[0].map(h => h.trim());
+    const { header, dataRows, fileCount } = await _readSettlementFiles(files);
+    if (!header || !dataRows.length) { toast('정산 CSV에 데이터가 없습니다', 'err'); return; }
     const idx = {}; header.forEach((h, i) => idx[h] = i);
     const need = ['주문번호', '정산금액', '상품결제금'];
     const missing = need.filter(n => idx[n] === undefined);
@@ -4976,9 +4987,9 @@ async function backfillPastSettlement(file) {
     if (!_webhookUrl) { toast('시트 webhook 미설정', 'err'); return; }
     const numOf = (r, name) => { const v = (r[idx[name]] || '').replace(/[",¥\s]/g, ''); return parseFloat(v) || 0; };
     const rr0 = getRates();
-    const rows2 = rows.slice(1).map(rr => _buildSettleRowFromCsv(rr, idx, header, rr0, numOf)).filter(Boolean);
+    const rows2 = dataRows.map(rr => _buildSettleRowFromCsv(rr, idx, header, rr0, numOf)).filter(Boolean);
     if (!rows2.length) { toast('소급할 주문이 없습니다', 'err'); return; }
-    if (!confirm(`과거 정산 ${rows2.length}건을 '일일정산' 시트에 소급 반영합니다.\n(이미 있는 주문번호는 확정 처리/스킵)\n\n계속할까요?`)) return;
+    if (!confirm(`파일 ${fileCount}개 · 과거 정산 ${rows2.length}건을 '일일정산' 시트에 소급 반영합니다.\n(이미 있는 주문번호는 확정 처리/스킵)\n\n계속할까요?`)) return;
     showOv?.('과거 정산 소급', `${rows2.length}건 처리 중...`, 40);
     const res = await postToWebhook('LENS_DSETTLE_BACKFILL', { rows: rows2 }, 60000);
     hideOv?.();
@@ -5052,12 +5063,10 @@ async function _loadMonthSummary(year, month) {
   } catch (e) { el.innerHTML = '조회 오류: ' + e.message; }
 }
 
-async function syncFeeRatesFromSettlement(file) {
+async function syncFeeRatesFromSettlement(files) {
   try {
-    const text = await file.text();
-    const rows = _parseSettlementCSV(text);
-    if (rows.length < 2) { toast('정산 CSV에 데이터가 없습니다', 'err'); return; }
-    const header = rows[0].map(h => h.trim());
+    const { header, dataRows } = await _readSettlementFiles(files);   // 1-3: 다중 파일 지원
+    if (!header || !dataRows.length) { toast('정산 CSV에 데이터가 없습니다', 'err'); return; }
     const idx = {};
     header.forEach((h, i) => idx[h] = i);
     const need = ['상품코드', '상품결제금', 'Qoo10서비스수수료'];
@@ -5067,7 +5076,7 @@ async function syncFeeRatesFromSettlement(file) {
 
     // 상품코드별 평상시(N) 수수료율 수집
     const byCode = {};
-    rows.slice(1).forEach(r => {
+    dataRows.forEach(r => {
       if (r.length < header.length - 2) return;
       const mega = (r[idx['메가할인상품']] || '').trim();
       if (mega === 'Y') return;  // 메가 제외
@@ -5107,7 +5116,7 @@ async function syncFeeRatesFromSettlement(file) {
     const needR = ['주문번호', '정산금액', '상품결제금'];
     if (needR.every(n => idx[n] !== undefined) && _webhookUrl) {
       const rr0 = getRates();
-      const reconRows = rows.slice(1).map(rr => _buildSettleRowFromCsv(rr, idx, header, rr0, numOf)).filter(Boolean);
+      const reconRows = dataRows.map(rr => _buildSettleRowFromCsv(rr, idx, header, rr0, numOf)).filter(Boolean);
       if (reconRows.length) {
         try {
           const res = await postToWebhook('LENS_DSETTLE_RECONCILE', { rows: reconRows });
@@ -5567,15 +5576,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   // ★ v1.9.29: 정산 CSV로 상품별 수수료율 자동 매핑
   document.getElementById('btnSyncFeeRate')?.addEventListener('click', () => document.getElementById('feeRateFileInput')?.click());
   document.getElementById('feeRateFileInput')?.addEventListener('change', e => {
-    const f = e.target.files[0];
-    if (f) syncFeeRatesFromSettlement(f);
+    if (e.target.files && e.target.files.length) syncFeeRatesFromSettlement(e.target.files);   // 1-3: 다중 파일
     e.target.value = '';
   });
-  // 📆 건A: 과거 정산 소급
+  // 📆 건A: 과거 정산 소급 (1-3: 다중 파일)
   document.getElementById('btnBackfillSettle')?.addEventListener('click', () => document.getElementById('backfillFileInput')?.click());
   document.getElementById('backfillFileInput')?.addEventListener('change', e => {
-    const f = e.target.files[0];
-    if (f) backfillPastSettlement(f);
+    if (e.target.files && e.target.files.length) backfillPastSettlement(e.target.files);
     e.target.value = '';
   });
   // 📊 건B: 정산 조회
