@@ -4958,6 +4958,7 @@ function _buildSettleRowFromCsv(rr, idx, header, rr0, numOf) {
     realFee:        numOf(rr, 'Qoo10서비스수수료'),
     settleDate: (gv('정산완료일') || gv('정산예정일')),
     productPay: numOf(rr, '상품결제금'),
+    itemCode: code,   // 1-1: 마진계산불가 행을 상품과 잇는 키 (시트 O열)
     shipFee, costKrw, marginKrw, marginNA,
   };
 }

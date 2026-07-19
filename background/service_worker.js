@@ -294,6 +294,8 @@ async function _pollNewOrders() {
           qty:       +_pollPick(o, ['OrderQty', 'orderQty', 'Qty', 'qty', 'GoodsQty', 'ItemQty'], ['orderqty', 'goodsqty', 'itemqty', 'qty']) || 1,
           option:    String(_pollPick(o, ['OptionInfo', 'optionInfo', 'Option', 'option'], ['optioninfo', 'option']) || ''),
           displayAmt: +_pollPick(o, ['OrderPrice', 'orderPrice', 'paymentAmt', 'settleAmt', 'payAmt'], ['orderprice', 'paymentamt', 'payamt', 'amount']) || 0,
+          // 1-1: 시트 O열 상품코드 — 마진계산불가 행을 상품과 잇는 키
+          itemCode:  String(_pollPick(o, ['ItemCode', 'itemCode', 'GoodsCode', 'goodsCode', 'ItemNo'], ['itemcode', 'goodscode', 'itemno']) || ''),
         };
       });
       try {

@@ -2566,8 +2566,11 @@ function lensSettleSaveOrder(ss, orders) {
    - 2단계: 정산CSV로 주문번호 매칭 → 실정산/할인/수수료/정산일자/원가/마진/오차 갱신 + '확정'
    - 마진·오차 등 계산값은 확장(QM 정본)이 넘겨준 값을 그대로 저장(GAS는 공식 무관)
    ════════════════════════════════════════════════════════ */
+// ★ O열 '상품코드'(1-1): 마진계산불가 행을 어느 상품인지 특정하는 키. 이게 없으면 소싱가를
+//   Items 시트에 되돌려 반영할 수 없고, 불가원인(Items 미존재 vs 소싱가 빈값)도 구분 못 한다.
 var DSETTLE_HEADERS = ['구매일','주문번호','상품명','수량','옵션정보','표시결제금액(¥)','실정산금액(¥)',
-  '판매자할인(¥)','Qoo10할인(¥)','실수수료(¥)','정산일자','상태','오차(¥)','배송비(¥)','구입원가(₩)','마진(₩)','등록일시'];
+  '판매자할인(¥)','Qoo10할인(¥)','실수수료(¥)','정산일자','상태','오차(¥)','배송비(¥)','상품코드','구입원가(₩)','마진(₩)','등록일시'];
+var DSETTLE_COL_CODE = 15, DSETTLE_COL_COST = 16, DSETTLE_COL_MARGIN = 17;   // 1-based
 function _dailySettleSheet(ss){
   let s = ss.getSheetByName('일일정산');
   if(!s){
@@ -2575,8 +2578,23 @@ function _dailySettleSheet(ss){
     s.appendRow(DSETTLE_HEADERS);
     s.getRange(1,1,1,DSETTLE_HEADERS.length).setBackground('#22223a').setFontColor('#fff').setFontWeight('bold');
     s.setFrozenRows(1);
+    return s;
   }
+  _dsettleMigrateCodeCol(s);
   return s;
+}
+// ── 1-1 마이그레이션: 구(17열) 시트에 '상품코드' 열을 O열로 삽입 (멱등) ──
+//   구 레이아웃은 O=구입원가. 헤더로 판별해 1회만 삽입하고, 기존 원가/마진 값은 오른쪽으로 밀려 보존된다.
+function _dsettleMigrateCodeCol(s){
+  const width = s.getLastColumn();
+  if(width < 15) return;                                    // 헤더조차 없는 빈 시트
+  const hdr = s.getRange(1,1,1,width).getValues()[0].map(h=>String(h||'').trim());
+  if(hdr[DSETTLE_COL_CODE-1] === '상품코드') return;          // 이미 이관됨
+  if(hdr.indexOf('상품코드') !== -1) return;                  // 다른 위치에 있으면 손대지 않음(수동 확인 대상)
+  _clearSheetFilter(s);                                     // 필터 걸린 채 열 삽입 방지
+  s.insertColumnBefore(DSETTLE_COL_CODE);
+  s.getRange(1,DSETTLE_COL_CODE).setValue('상품코드')
+    .setBackground('#22223a').setFontColor('#fff').setFontWeight('bold');
 }
 // 주문번호(B열) → {행번호, 표시결제금액(F열), 상태(L열)} 맵
 function _dsettleOrderMap(s){
@@ -2600,7 +2618,7 @@ function lensDailySettleAdd(ss, orders){
       if(!key){ skipped++; return; }
       if(map[key]){ skipped++; return; }   // 중복 방지
       s.appendRow([ o.buyDate||'', key, o.goodsName||'', +o.qty||0, o.option||'',
-        +o.displayAmt||0, '', '', '', '', '', '가주문', '', '', '', '', now ]);
+        +o.displayAmt||0, '', '', '', '', '', '가주문', '', '', String(o.itemCode||''), '', '', now ]);
       map[key] = { row:s.getLastRow(), display:+o.displayAmt||0 }; added++;
     });
     return { ok:true, added, skipped };
@@ -2630,8 +2648,9 @@ function lensDailySettleReconcile(ss, rows){
       _setCell(s,row,12,'확정');                 // L 상태
       _setCell(s,row,13,errorYen);              // M 오차 (표시가 vs 상품결제금 불일치)
       _setCell(s,row,14,+r.shipFee||0);         // N 배송비(배대지¥ 참고)
-      _setCell(s,row,15,+r.costKrw||0);         // O 구입원가(₩)
-      _setCell(s,row,16,+r.marginKrw||0);       // P 마진(₩)
+      if(r.itemCode) _setCell(s,row,DSETTLE_COL_CODE,String(r.itemCode));   // O 상품코드(있을 때만 — 기존 값 지우지 않음)
+      _setCell(s,row,DSETTLE_COL_COST  ,+r.costKrw||0);     // P 구입원가(₩)
+      _setCell(s,row,DSETTLE_COL_MARGIN,+r.marginKrw||0);   // Q 마진(₩)
       confirmed++;
     });
     return { ok:true, confirmed, unmatched };
@@ -2666,13 +2685,16 @@ function lensDailySettleBackfill(ss, rows){
         _setCell(s,row,9 ,+r.qoo10Discount||0);  _setCell(s,row,10,+r.realFee||0);
         _setCell(s,row,11,r.settleDate||'');     _setCell(s,row,12,'확정');
         _setCell(s,row,13,errorYen);             _setCell(s,row,14,+r.shipFee||0);
-        _setCell(s,row,15,costCell);             _setCell(s,row,16,marginCell);
+        if(r.itemCode) _setCell(s,row,DSETTLE_COL_CODE,String(r.itemCode));
+        _setCell(s,row,DSETTLE_COL_COST,costCell);
+        _setCell(s,row,DSETTLE_COL_MARGIN,marginCell);
         confirmed++;
       } else {
         // 미존재 → 신규 확정 삽입 (표시결제금액=상품결제금 → 오차 0)
         inserts.push([ r.buyDate||'', key, r.goodsName||'', +r.qty||0, r.option||'',
           +r.productPay||0, +r.settleAmt||0, +r.sellerDiscount||0, +r.qoo10Discount||0,
-          +r.realFee||0, r.settleDate||'', '확정', 0, +r.shipFee||0, costCell, marginCell, now ]);
+          +r.realFee||0, r.settleDate||'', '확정', 0, +r.shipFee||0,
+          String(r.itemCode||''), costCell, marginCell, now ]);
         map[key] = { row:-1, display:+r.productPay||0, status:'확정' };   // 같은 CSV 내 중복 방지
         inserted++;
       }
@@ -2718,7 +2740,7 @@ function lensDailySettleSummary(ss, year, month){
       vals.forEach(r=>{
         if(String(r[11]||'').trim() !== '확정') return;                // L 상태
         const dt = parseDate(r[10]); if(!dt || dt.getFullYear()!==Y || dt.getMonth()+1!==M) return;   // K 정산일자
-        const settle=num(r[6])||0, sd=num(r[7])||0, qd=num(r[8])||0, fee=num(r[9])||0, cost=num(r[14]), margin=num(r[15]);
+        const settle=num(r[6])||0, sd=num(r[7])||0, qd=num(r[8])||0, fee=num(r[9])||0, cost=num(r[DSETTLE_COL_COST-1]), margin=num(r[DSETTLE_COL_MARGIN-1]);
         add(days[dt.getDate()-1], settle, sd, qd, fee, cost, margin);
         add(tot, settle, sd, qd, fee, cost, margin);
       });
@@ -2729,7 +2751,7 @@ function lensDailySettleSummary(ss, year, month){
       vals.forEach(r=>{
         if(String(r[11]||'').trim() !== '확정') return;
         const dt = parseDate(r[10]); if(!dt || dt.getFullYear()!==Y) return;
-        const settle=num(r[6])||0, sd=num(r[7])||0, qd=num(r[8])||0, fee=num(r[9])||0, cost=num(r[14]), margin=num(r[15]);
+        const settle=num(r[6])||0, sd=num(r[7])||0, qd=num(r[8])||0, fee=num(r[9])||0, cost=num(r[DSETTLE_COL_COST-1]), margin=num(r[DSETTLE_COL_MARGIN-1]);
         add(months[dt.getMonth()], settle, sd, qd, fee, cost, margin);
         add(ytot, settle, sd, qd, fee, cost, margin);
       });
