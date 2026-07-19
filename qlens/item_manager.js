@@ -5006,6 +5006,11 @@ async function backfillPastSettlement(files) {
 /* 📊 건B: 년/월 정산액 조회 (일일정산 확정건 집계) — 간단 테이블+CSS바, 차트 라이브러리 미도입 */
 const _fmtJpy = n => '¥' + Math.round(+n || 0).toLocaleString();
 const _fmtKrw = n => '₩' + Math.round(+n || 0).toLocaleString();
+/* 시트에서 온 값(상품명·옵션 등)을 innerHTML에 넣기 전 이스케이프. 기존엔 함수 안에 지역 esc가
+   흩어져 있어 새 UI마다 빠뜨리기 쉬웠다. */
+const _escapeHtml = s => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 async function openSettleSummary() {
   const modal = document.getElementById('settleSummaryModal');
   const body = document.getElementById('settleSummaryBody');
@@ -5019,11 +5024,122 @@ async function openSettleSummary() {
         ${years.map(y => `<option value="${y}">${y}년</option>`).join('')}
       </select>
       <button class="btn-hdr" id="settleQueryBtn" style="padding:4px 12px">조회</button>
+      <button class="btn-hdr" id="settleNaBtn" style="padding:4px 12px;margin-left:auto">🧩 마진계산불가 정리</button>
     </div>
     <div id="settleResult" style="font-size:12px;color:var(--text2)">조회 중...</div>`;
   modal.classList.add('show');
   document.getElementById('settleQueryBtn').onclick = () => _loadYearSummary(parseInt(document.getElementById('settleYearSel').value, 10));
+  document.getElementById('settleNaBtn').onclick = () => _loadNaList();
   _loadYearSummary(nowY);   // 최초 자동 조회(올해)
+}
+
+/* ══ 1-1b: 마진계산불가 정리 ═══════════════════════════════════════════════
+   조회(LENS_DSETTLE_NA_LIST) → 소싱가 입력(QSI 컴포넌트) → 반영(LENS_DSETTLE_NA_APPLY).
+   ★ 입력 UI는 common/sourcing_input.js(QSI)에 있다. CSV 대량 리스팅 기능이 같은 걸 쓴다 —
+     여기에 입력폼을 다시 그리지 말 것.
+   불가원인별로 요구 입력이 다르다:
+     NO_CODE         상품코드 자체가 없음 → 입력으로 못 푼다. 정산 CSV BACKFILL 재실행 안내.
+     NOT_IN_ITEMS    Items에 없음 → 소싱가 + 무게 + 배송사 전부 입력(정본 배송사 정보 없음).
+     NO_SOURCE_PRICE Items엔 있음   → 소싱가만. 무게·배송사·배대지는 시트 값을 쓴다.
+   ═════════════════════════════════════════════════════════════════════════ */
+const _NA_CAUSE_LABEL = {
+  NO_CODE:         { t: '상품코드 없음',   c: 'var(--text3)', d: '정산 CSV를 [📆 과거 정산 소급]으로 다시 올리면 상품코드가 채워집니다.' },
+  NOT_IN_ITEMS:    { t: 'Items에 없음',    c: 'var(--orange)', d: '정본 배송사 정보 없음 — 소싱가·무게·배송사를 모두 입력해야 합니다.' },
+  NO_SOURCE_PRICE: { t: '소싱가 없음',     c: 'var(--blue)',   d: '소싱가만 입력하면 됩니다(무게·배송사는 시트 값 사용).' },
+};
+let _naCtrls = [];   // {row, orderNo, itemCode, cause, ctrl}
+async function _loadNaList() {
+  const el = document.getElementById('settleResult');
+  if (!el) return;
+  el.innerHTML = '마진계산불가 조회 중...';
+  _naCtrls.forEach(x => x.ctrl && x.ctrl.destroy());
+  _naCtrls = [];
+  try {
+    const res = await postToWebhook('LENS_DSETTLE_NA_LIST', {}, 30000);
+    if (!res || !res.ok) { el.innerHTML = `조회 실패: ${(res && res.error) || '응답 오류'}`; return; }
+    const items = res.items || [], c = res.counts || {};
+    if (!items.length) {
+      el.innerHTML = `<div style="margin-bottom:8px"><button class="btn-hdr" id="naBackBtn" style="padding:3px 10px">← 정산 조회</button></div>
+        <div style="color:var(--green)">✅ 마진계산불가 행이 없습니다.</div>`;
+      document.getElementById('naBackBtn').onclick = () => _loadYearSummary(new Date().getFullYear());
+      return;
+    }
+    el.innerHTML = `<div style="margin-bottom:8px"><button class="btn-hdr" id="naBackBtn" style="padding:3px 10px">← 정산 조회</button></div>
+      <div style="margin-bottom:10px;font-weight:700;color:var(--text)">마진계산불가 ${items.length}건
+        <span style="font-weight:400;font-size:11px;color:var(--text3)"> — 소싱가 없음 ${c.NO_SOURCE_PRICE || 0} · Items에 없음 ${c.NOT_IN_ITEMS || 0} · 상품코드 없음 ${c.NO_CODE || 0}</span></div>
+      <div id="naRows" style="display:flex;flex-direction:column;gap:8px"></div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:12px">
+        <button class="btn-hdr" id="naApplyBtn" style="padding:5px 14px">💾 입력한 건 반영</button>
+        <span id="naApplyHint" style="font-size:11px;color:var(--text3)">입력이 완료된 건만 반영됩니다.</span>
+      </div>`;
+    document.getElementById('naBackBtn').onclick = () => _loadYearSummary(new Date().getFullYear());
+    const host = document.getElementById('naRows');
+    const rr0 = getRates();
+
+    items.forEach(it => {
+      const meta = _NA_CAUSE_LABEL[it.cause] || { t: it.cause, c: 'var(--text3)', d: '' };
+      const card = document.createElement('div');
+      card.style.cssText = 'padding:8px;background:var(--bg2);border:1px solid var(--border);border-radius:6px';
+      card.innerHTML = `<div style="display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;margin-bottom:6px">
+          <span style="font-size:10px;padding:1px 6px;border-radius:3px;background:var(--bg4);color:${meta.c}">${meta.t}</span>
+          <b style="font-size:12px;color:var(--text)">${_escapeHtml(it.goodsName || '(상품명 없음)')}</b>
+          <span style="font-size:10px;color:var(--text3)">${_escapeHtml(it.orderNo)} · ${_escapeHtml(it.settleDate || '')} · 실정산 ${_fmtJpy(it.settleAmt)}${it.itemCode ? ' · ' + _escapeHtml(it.itemCode) : ''}</span>
+        </div>
+        <div style="font-size:10px;color:var(--text3);margin-bottom:6px">${_escapeHtml(meta.d)}</div>
+        <div class="na-input"></div>`;
+      host.appendChild(card);
+
+      if (it.cause === 'NO_CODE') return;   // 입력으로 해결 불가 — 안내만
+      const known = it.known || {};
+      const needAll = it.cause === 'NOT_IN_ITEMS';
+      const ctrl = QSI.create(card.querySelector('.na-input'), {
+        compact: true,
+        need: { weight: needAll, carrier: needAll },
+        initial: { sourcePriceKrw: known.sourcePrice || 0, weightKg: known.weight || QM.DEFAULTS.weightKg, carrier: known.carrier || '' },
+        // ★ Items에 있는 상품은 시트 I열(유류할증 포함)을 쓰므로 mode='known'.
+        //   여기서 derive로 바꾸면 유류할증이 이중계상된다.
+        ship: needAll ? undefined : { mode: 'known', shipFeeJpy: shipKrwToJpy(known.shipFee || 0) || 0 },
+        settleAmtJpy: it.settleAmt,
+        custShipJpy: 0,
+        feeRatePct: rr0.qFeeRate,
+        costInputs: costInputs,
+      });
+      _naCtrls.push({ row: it.row, orderNo: it.orderNo, itemCode: it.itemCode, cause: it.cause, ctrl });
+    });
+
+    document.getElementById('naApplyBtn').onclick = _applyNaRows;
+  } catch (e) { el.innerHTML = '조회 오류: ' + e.message; }
+}
+
+async function _applyNaRows() {
+  const ready = _naCtrls.filter(x => x.ctrl && x.ctrl.getState().ok);
+  if (!ready.length) { toast('입력이 완료된 건이 없습니다', 'err'); return; }
+  const rows = ready.map(x => {
+    const st = x.ctrl.getState();
+    return {
+      row: x.row, orderNo: x.orderNo, itemCode: x.itemCode,
+      costKrw: st.calc.costKrw, marginKrw: st.calc.marginKrw,
+      sourcePriceKrw: st.sourcePriceKrw,
+      weightKg: x.cause === 'NOT_IN_ITEMS' ? st.weightKg : 0,
+      carrier:  x.cause === 'NOT_IN_ITEMS' ? st.carrier  : '',
+    };
+  });
+  if (!confirm(`${rows.length}건의 구입원가·마진을 '일일정산' 시트에 반영합니다.\n소싱가는 Items 시트에도 함께 갱신됩니다.\n\n계속할까요?`)) return;
+  showOv?.('마진계산불가 반영', `${rows.length}건 처리 중...`, 40);
+  try {
+    const res = await postToWebhook('LENS_DSETTLE_NA_APPLY', { rows }, 60000);
+    hideOv?.();
+    if (res && res.ok) {
+      const warn = [];
+      if (res.mismatched?.length)   warn.push(`행 불일치 ${res.mismatched.length}건(시트가 변경됨 — 다시 조회하세요)`);
+      if (res.itemsMissing?.length) warn.push(`Items 미존재 ${res.itemsMissing.length}종(정산 행만 반영)`);
+      log(`🧩 마진계산불가 반영: 정산 ${res.updated}건 · Items 소싱가 ${res.itemsUpdated}건${warn.length ? ' / ' + warn.join(' / ') : ''}`, warn.length ? 'warn' : 'ok');
+      toast(`✅ 반영 완료 — 정산 ${res.updated}건 · Items ${res.itemsUpdated}건`, 'ok');
+      _loadNaList();   // 남은 건 재조회
+    } else {
+      toast(`반영 실패: ${(res && res.error) || '응답 오류'}`, 'err');
+    }
+  } catch (e) { hideOv?.(); toast('반영 실패: ' + e.message, 'err'); console.error(e); }
 }
 /* 1-2: 마진율 표기 공통 — 원가를 아는 행이 없으면(totalCostKrw=0) 실제 0%가 아니라 '마진계산불가' */
 function _fmtMarginRate(o) {

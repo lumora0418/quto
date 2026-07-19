@@ -401,6 +401,8 @@ function doPost_lens(e){
   if(action==='LENS_DSETTLE_RECONCILE')return _resp(lensDailySettleReconcile(ss, data.rows||[]));
   if(action==='LENS_DSETTLE_BACKFILL') return _resp(lensDailySettleBackfill(ss, data.rows||[]));
   if(action==='LENS_DSETTLE_SUMMARY')  return _resp(lensDailySettleSummary(ss, data.year, data.month));
+  if(action==='LENS_DSETTLE_NA_LIST')  return _resp(lensDsettleNaList(ss));                      // 1-1b 마진계산불가 조회
+  if(action==='LENS_DSETTLE_NA_APPLY') return _resp(lensDsettleNaApply(ss, data.rows||[]));      // 1-1b 소싱가 입력 → 재계산 반영
   if(action==='LENS_TAX_LOAD')         return _resp(lensTaxLoad(ss));
   if(action==='LENS_TAX_SAVE')         return _resp(lensTaxSave(ss, data.invoice||{}));
   if(action==='LENS_TAX_DELETE')       return _resp(lensTaxDelete(ss, data.id||''));
@@ -2758,6 +2760,92 @@ function lensDailySettleSummary(ss, year, month){
       return { ok:true, year:Y, months: months.map(m => Object.assign({month:m.month}, fin(m))), yearTotal: fin(ytot) };
     }
   }catch(e){ return { ok:false, error:'정산 요약 실패: '+e.message }; }
+}
+
+/* ══ 1-1b: 마진계산불가 정리 ══════════════════════════════════════════════
+   조회(NA_LIST) → 확장이 QM 정본으로 계산 → 기록(NA_APPLY).
+   GAS는 여기서도 공식을 모른다 — 계산값은 확장이 넘겨준 것을 그대로 저장한다.
+   불가원인 3종을 구분해 돌려준다(뭉뚱그리면 사용자가 뭘 입력해야 할지 알 수 없음):
+     NO_CODE       상품코드 자체가 없음(1-1a 마이그레이션 전 행) → BACKFILL 재실행으로 채워야 함
+     NOT_IN_ITEMS  코드는 있으나 Items에 없는 상품 → 소싱가+무게+배송사를 전부 받아야 함
+     NO_SOURCE_PRICE Items엔 있으나 소싱가가 빈값 → 소싱가만 받으면 됨(무게·배송사는 시트 값 사용)
+   ═════════════════════════════════════════════════════════════════════ */
+function _dsettleItemsMap(ss){
+  const it = ss.getSheetByName('QSM_Lens_Items');
+  const map = {};
+  if(!it) return map;
+  const last = it.getLastRow();
+  if(last < 2) return map;
+  // A=코드 G=소싱가 H=무게 J=배송사 → A..J 한 번에 읽어 N+1 회피
+  it.getRange(2,1,last-1,10).getValues().forEach((r,i)=>{
+    const code = String(r[0]||'').trim();
+    if(code) map[code] = { row:i+2, sourcePrice:+r[6]||0, weight:+r[7]||0, carrier:String(r[9]||'').trim() };
+  });
+  return map;
+}
+function lensDsettleNaList(ss){
+  try{
+    const s = _dailySettleSheet(ss);
+    const last = s.getLastRow();
+    if(last < 2) return { ok:true, items:[], counts:{} };
+    const vals = s.getRange(2,1,last-1,DSETTLE_HEADERS.length).getValues();
+    const imap = _dsettleItemsMap(ss);
+    const items = [], counts = { NO_CODE:0, NOT_IN_ITEMS:0, NO_SOURCE_PRICE:0 };
+    vals.forEach((r,i)=>{
+      if(String(r[DSETTLE_COL_COST-1]||'').trim() !== '마진계산불가') return;
+      const code = String(r[DSETTLE_COL_CODE-1]||'').trim();
+      const hit  = code ? imap[code] : null;
+      let cause;
+      if(!code)                    cause = 'NO_CODE';
+      else if(!hit)                cause = 'NOT_IN_ITEMS';
+      else if(!(hit.sourcePrice>0))cause = 'NO_SOURCE_PRICE';
+      else                         cause = 'NO_SOURCE_PRICE';   // Items엔 값이 생겼는데 시트가 안 고쳐진 경우도 여기로(재계산하면 풀림)
+      counts[cause]++;
+      items.push({
+        row: i+2, orderNo: String(r[1]||'').trim(), goodsName: String(r[2]||''),
+        qty: +r[3]||0, option: String(r[4]||''), settleAmt: +r[6]||0,
+        settleDate: (r[10] instanceof Date) ? Utilities.formatDate(r[10], 'Asia/Seoul', 'yyyy-MM-dd') : String(r[10]||''),
+        itemCode: code, cause,
+        known: hit ? { sourcePrice:hit.sourcePrice, weight:hit.weight, carrier:hit.carrier } : null,
+      });
+    });
+    return { ok:true, items, counts };
+  }catch(e){ return { ok:false, error:'마진계산불가 조회 실패: '+e.message }; }
+}
+// rows[i] = { row, orderNo, costKrw, marginKrw, itemCode?, sourcePriceKrw?, weightKg?, carrier? }
+//   costKrw/marginKrw = 확장이 QM으로 산출한 값. sourcePriceKrw가 있으면 Items G열에도 반영.
+function lensDsettleNaApply(ss, rows){
+  try{
+    const s = _dailySettleSheet(ss);
+    _clearSheetFilter(s);
+    const it = ss.getSheetByName('QSM_Lens_Items');
+    const imap = _dsettleItemsMap(ss);
+    let updated=0, itemsUpdated=0; const mismatched=[], itemsMissing=[];
+    (rows||[]).forEach(r=>{
+      const row = +r.row||0;
+      if(row < 2) return;
+      // ★ 행 대조: 조회 이후 시트가 바뀌었으면 엉뚱한 행을 덮어쓴다. 주문번호가 다르면 건너뛴다.
+      const actual = String(s.getRange(row,2).getValue()||'').trim();
+      if(actual !== String(r.orderNo||'').trim()){ mismatched.push({row, expected:r.orderNo, actual}); return; }
+      _setCell(s,row,DSETTLE_COL_COST  ,+r.costKrw||0);
+      _setCell(s,row,DSETTLE_COL_MARGIN,+r.marginKrw||0);
+      if(r.itemCode) _setCell(s,row,DSETTLE_COL_CODE,String(r.itemCode));
+      updated++;
+      // Items 반영 — 있는 상품만. 없는 상품을 새로 만들지는 않는다(Items 신규등록은 별도 경로).
+      const code = String(r.itemCode||'').trim(), sp = +r.sourcePriceKrw||0;
+      if(code && sp>0 && it){
+        const hit = imap[code];
+        if(hit){
+          it.getRange(hit.row,7).setValue(sp);                                  // G 소싱가
+          if(+r.weightKg>0) it.getRange(hit.row,8).setValue(+r.weightKg);       // H 무게
+          if(r.carrier)     it.getRange(hit.row,10).setValue(String(r.carrier));// J 배송사
+          it.getRange(hit.row,25).setValue(new Date().toLocaleString('ko-KR')); // Y 갱신시각
+          itemsUpdated++;
+        } else if(itemsMissing.indexOf(code)===-1){ itemsMissing.push(code); }
+      }
+    });
+    return { ok:true, updated, itemsUpdated, mismatched, itemsMissing };
+  }catch(e){ return { ok:false, error:'마진계산불가 반영 실패: '+e.message }; }
 }
 
 // ── 정산 로드 (월 필터 + 요약) ──
