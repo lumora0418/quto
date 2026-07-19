@@ -5024,6 +5024,12 @@ async function openSettleSummary() {
   document.getElementById('settleQueryBtn').onclick = () => _loadYearSummary(parseInt(document.getElementById('settleYearSel').value, 10));
   _loadYearSummary(nowY);   // 최초 자동 조회(올해)
 }
+/* 1-2: 마진율 표기 공통 — 원가를 아는 행이 없으면(totalCostKrw=0) 실제 0%가 아니라 '마진계산불가' */
+function _fmtMarginRate(o) {
+  if (!o || !(o.totalCostKrw > 0)) return `<span style="color:var(--text3)" title="구입원가를 아는 주문이 없어 마진율을 계산할 수 없습니다">—</span>`;
+  const v = o.avgMarginRate || 0;
+  return `<span style="color:${v < 0 ? 'var(--red)' : 'var(--text)'}">${v}%</span>`;
+}
 async function _loadYearSummary(year) {
   const el = document.getElementById('settleResult');
   if (!el) return;
@@ -5035,10 +5041,10 @@ async function _loadYearSummary(year) {
     const maxS = Math.max(1, ...months.map(m => m.totalSettleJpy));
     const th = h => `<th style="text-align:left;padding:5px 7px;border-bottom:1px solid var(--border);color:var(--text3);white-space:nowrap">${h}</th>`;
     const td = (v, extra) => `<td style="padding:5px 7px;border-bottom:1px solid var(--border);${extra || ''}">${v}</td>`;
-    el.innerHTML = `<div style="margin-bottom:10px;font-weight:700;color:var(--text)">${year}년 합계 — 주문 ${t.orderCount || 0}건 · 정산 ${_fmtJpy(t.totalSettleJpy)} · 마진 ${_fmtKrw(t.totalMarginKrw)} · 평균마진율 ${t.avgMarginRate || 0}%</div>
+    el.innerHTML = `<div style="margin-bottom:10px;font-weight:700;color:var(--text)">${year}년 합계 — 주문 ${t.orderCount || 0}건 · 정산 ${_fmtJpy(t.totalSettleJpy)} · 마진 ${_fmtKrw(t.totalMarginKrw)} · 평균마진율 ${_fmtMarginRate(t)}</div>
       <table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>${['월', '건수', '총정산(¥)', '총마진(₩)', '평균마진율', '비중'].map(th).join('')}</tr></thead>
       <tbody>${months.map(m => `<tr class="settle-month-row" data-month="${m.month}" style="cursor:pointer">
-        ${td(m.month + '월', 'color:var(--blue);font-weight:700')}${td(m.orderCount)}${td(_fmtJpy(m.totalSettleJpy), 'text-align:right')}${td(_fmtKrw(m.totalMarginKrw), 'text-align:right')}${td((m.avgMarginRate || 0) + '%', 'text-align:right')}
+        ${td(m.month + '월', 'color:var(--blue);font-weight:700')}${td(m.orderCount)}${td(_fmtJpy(m.totalSettleJpy), 'text-align:right')}${td(_fmtKrw(m.totalMarginKrw), 'text-align:right')}${td(_fmtMarginRate(m), 'text-align:right')}
         ${td(`<div style="height:8px;background:var(--blue);border-radius:4px;width:${Math.round(m.totalSettleJpy / maxS * 100)}%;min-width:1px"></div>`, 'width:90px')}
       </tr>`).join('')}</tbody></table>
       <div style="font-size:10px;color:var(--text3);margin-top:6px">월 행을 클릭하면 일별 상세로 드릴다운합니다.</div>`;
@@ -5057,8 +5063,8 @@ async function _loadMonthSummary(year, month) {
     const th = h => `<th style="text-align:left;padding:5px 7px;border-bottom:1px solid var(--border);color:var(--text3);white-space:nowrap">${h}</th>`;
     const td = (v, extra) => `<td style="padding:5px 7px;border-bottom:1px solid var(--border);${extra || ''}">${v}</td>`;
     el.innerHTML = `<div style="margin-bottom:8px"><button class="btn-hdr" id="settleBackBtn" style="padding:3px 10px">← ${year}년 월별</button></div>
-      <div style="margin-bottom:10px;font-weight:700;color:var(--text)">${year}년 ${month}월 — 주문 ${t.orderCount || 0}건 · 정산 ${_fmtJpy(t.totalSettleJpy)} · 마진 ${_fmtKrw(t.totalMarginKrw)} · 평균마진율 ${t.avgMarginRate || 0}%<br><span style="font-weight:400;color:var(--text3);font-size:11px">수수료 ${_fmtJpy(t.totalFeeJpy)} · 할인 ${_fmtJpy(t.totalDiscountJpy)}</span></div>
-      ${days.length ? `<table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>${['일', '건수', '정산(¥)', '마진(₩)', '비중'].map(th).join('')}</tr></thead><tbody>${days.map(d => `<tr>${td(d.day + '일')}${td(d.orderCount)}${td(_fmtJpy(d.totalSettleJpy), 'text-align:right')}${td(_fmtKrw(d.totalMarginKrw), 'text-align:right')}${td(`<div style="height:8px;background:var(--green);border-radius:4px;width:${Math.round(d.totalSettleJpy / maxS * 100)}%;min-width:1px"></div>`, 'width:90px')}</tr>`).join('')}</tbody></table>` : '<div style="color:var(--text3)">해당 월 확정 주문이 없습니다.</div>'}`;
+      <div style="margin-bottom:10px;font-weight:700;color:var(--text)">${year}년 ${month}월 — 주문 ${t.orderCount || 0}건 · 정산 ${_fmtJpy(t.totalSettleJpy)} · 마진 ${_fmtKrw(t.totalMarginKrw)} · 평균마진율 ${_fmtMarginRate(t)}<br><span style="font-weight:400;color:var(--text3);font-size:11px">수수료 ${_fmtJpy(t.totalFeeJpy)} · 할인 ${_fmtJpy(t.totalDiscountJpy)}</span></div>
+      ${days.length ? `<table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>${['일', '건수', '정산(¥)', '마진(₩)', '마진율', '비중'].map(th).join('')}</tr></thead><tbody>${days.map(d => `<tr>${td(d.day + '일')}${td(d.orderCount)}${td(_fmtJpy(d.totalSettleJpy), 'text-align:right')}${td(_fmtKrw(d.totalMarginKrw), 'text-align:right')}${td(_fmtMarginRate(d), 'text-align:right')}${td(`<div style="height:8px;background:var(--green);border-radius:4px;width:${Math.round(d.totalSettleJpy / maxS * 100)}%;min-width:1px"></div>`, 'width:90px')}</tr>`).join('')}</tbody></table>` : '<div style="color:var(--text3)">해당 월 확정 주문이 없습니다.</div>'}`;
     document.getElementById('settleBackBtn').onclick = () => _loadYearSummary(year);
   } catch (e) { el.innerHTML = '조회 오류: ' + e.message; }
 }

@@ -2687,6 +2687,8 @@ function lensDailySettleBackfill(ss, rows){
 // ── 년/월 정산액 조회 (건B): 정산일자 기준, 상태='확정'만 집계 ──
 //   year만 → 월별 12개 + yearTotal / year+month → 일별 + monthTotal
 //   avgMarginRate = 총마진₩ / 총구입원가₩ × 100 (금액 가중, 단순 산술평균 아님)
+//   일/월/년 전부 같은 acc()/fin()을 통과한다 — 마진율 정의를 두 벌로 만들지 말 것.
+//   totalCostKrw = 원가를 아는 행만 누적. 0이면 '마진계산불가'(실제 0% 아님) → UI가 '—'로 구분 표시.
 function lensDailySettleSummary(ss, year, month){
   try{
     const s = _dailySettleSheet(ss);
@@ -2701,7 +2703,8 @@ function lensDailySettleSummary(ss, year, month){
     const num = v => (typeof v === 'number' && isFinite(v)) ? v : (v!=='' && isFinite(+v) ? +v : null);
     const acc = () => ({ orderCount:0, totalSettleJpy:0, totalDiscountJpy:0, totalFeeJpy:0, totalMarginKrw:0, _cost:0 });
     const fin = a => ({ orderCount:a.orderCount, totalSettleJpy:a.totalSettleJpy, totalDiscountJpy:a.totalDiscountJpy,
-      totalFeeJpy:a.totalFeeJpy, totalMarginKrw:a.totalMarginKrw, avgMarginRate: a._cost>0 ? Math.round(a.totalMarginKrw/a._cost*1000)/10 : 0 });
+      totalFeeJpy:a.totalFeeJpy, totalMarginKrw:a.totalMarginKrw, totalCostKrw:a._cost,
+      avgMarginRate: a._cost>0 ? Math.round(a.totalMarginKrw/a._cost*1000)/10 : 0 });
     const add = (a, settle, sd, qd, fee, cost, margin) => {
       a.orderCount++; a.totalSettleJpy += settle; a.totalDiscountJpy += sd+qd; a.totalFeeJpy += fee; a.totalMarginKrw += (margin||0);
       if(cost!==null && margin!==null) a._cost += cost;
@@ -2709,16 +2712,17 @@ function lensDailySettleSummary(ss, year, month){
 
     if(M){
       const dim = new Date(Y, M, 0).getDate();
-      const days = []; for(let d=1; d<=dim; d++) days.push({ day:d, orderCount:0, totalSettleJpy:0, totalMarginKrw:0 });
+      // 1-2: 일별도 월/년과 같은 acc()/fin() 경로 → 마진율 정의(금액 가중)가 한 곳에만 존재
+      const days = []; for(let d=1; d<=dim; d++) days.push(Object.assign({day:d}, acc()));
       const tot = acc();
       vals.forEach(r=>{
         if(String(r[11]||'').trim() !== '확정') return;                // L 상태
         const dt = parseDate(r[10]); if(!dt || dt.getFullYear()!==Y || dt.getMonth()+1!==M) return;   // K 정산일자
         const settle=num(r[6])||0, sd=num(r[7])||0, qd=num(r[8])||0, fee=num(r[9])||0, cost=num(r[14]), margin=num(r[15]);
-        const b = days[dt.getDate()-1]; b.orderCount++; b.totalSettleJpy += settle; b.totalMarginKrw += (margin||0);
+        add(days[dt.getDate()-1], settle, sd, qd, fee, cost, margin);
         add(tot, settle, sd, qd, fee, cost, margin);
       });
-      return { ok:true, year:Y, month:M, days, monthTotal: fin(tot) };
+      return { ok:true, year:Y, month:M, days: days.map(d => Object.assign({day:d.day}, fin(d))), monthTotal: fin(tot) };
     } else {
       const months = []; for(let m=1;m<=12;m++) months.push(Object.assign({month:m}, acc()));
       const ytot = acc();
