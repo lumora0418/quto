@@ -2346,6 +2346,7 @@ function calcPrices(costOverride, optionMinOverride) {
       custShipJpy:       buyerShipFeeJpy,
       exchangeRate:      exchangeRate,
       feeRatePct:        qFeeRate * 100,   // qFeeRate는 소수(0.13) → %
+      shipFeeRatePct:    (typeof QC !== 'undefined' && QC.shipFeeRatePct) ? QC.shipFeeRatePct() : QM.DEFAULTS.shipFeeRatePct,   // ★ 배송비는 다른 요율 (시트 Config!B11)
     };
     // 1. 총원가 (원)  2. 총원가 (엔)
     const totalKrw = QM.totalCostKrw(QM.normalize(_qmIn));
@@ -2537,6 +2538,7 @@ function setCard4(cardNum, r, isNoMargin) {
       fuelSurchargeKrw:  r.fuelSurchargeKrw,
       custShipJpy:       r.buyerShipFeeJpy,
       feeRatePct:        (r.qFeeRate || 0) * 100,  // r.qFeeRate는 소수(0.13) → %
+      shipFeeRatePct:    (typeof QC !== 'undefined' && QC.shipFeeRatePct) ? QC.shipFeeRatePct() : QM.DEFAULTS.shipFeeRatePct,   // ★ 배송비는 다른 요율 (시트 Config!B11)
       exchangeRate:      r.exchangeRate,
     });
     const marginPct = _m.marginPct != null ? _m.marginPct : 0;
@@ -25458,6 +25460,10 @@ async function _loadAdjustRates() {
     megawariSellerRate: +s.megawariSellerRate || 10,   // 메가와리 셀러 부담률 (%)
     megawariEventFee:   +s.megawariEventFee   || 13,   // 메가와리 행사 수수료 (%)
     qFeeRate:           +s.qFeeRate           || 10,   // 평상시 큐텐 수수료 (%)
+    // ★ 배송비 수수료율은 상품 요율과 **다른 값**. SSOT = 시트 Config!B11 → QC.
+    //   calcSettings에 저장하지 않는다 (환율·수수료율과 같은 이유 — 이중출처 금지).
+    shipFeeRate:        (typeof QC !== 'undefined' && QC.shipFeeRatePct)
+                          ? QC.shipFeeRatePct() : QM.DEFAULTS.shipFeeRatePct,
     exchangeRate:       +s.exchangeRate       || QM.DEFAULTS.exchangeRate
   };
 }
@@ -25558,15 +25564,20 @@ function calcEventEconomicsJpy(sourcePriceKrw, intlShipKrw, custShipJpy, eventPr
   const custShip = custShipJpy || 0;
   const grossJpy = eventPriceJpy + custShip;                      // 매출 = 인상 판매가 + 고객배송비
 
+  // ★ 수수료 요율은 2종 — 상품가(qFeeRate)와 고객배송비(shipFeeRate)가 다르다.
+  //   큐렌즈 item_manager.js calcEventEconomics와 글자 그대로 동일하게 유지할 것.
+  const shipFeeRate = (+rates.shipFeeRate > 0) ? +rates.shipFeeRate : QM.DEFAULTS.shipFeeRatePct;
   let settleJpy;
   if (mode === 'megapon') {
-    // ★ 메가포 셀러 실질부담 9.5% 고정 (쿠폰 5% + 포인트 환원 4.5%)
-    settleJpy = grossJpy * (1 - rates.qFeeRate / 100 - 0.095);
+    // ★ 메가포 셀러 실질부담 9.5% 고정 (쿠폰 5% + 포인트 환원 4.5%) — 종전대로 매출 기준
+    settleJpy = eventPriceJpy * (1 - rates.qFeeRate / 100)
+              + custShip      * (1 - shipFeeRate / 100)
+              - grossJpy      * 0.095;
   } else { // megawari
     const custPays = eventPriceJpy * (1 - rates.megawariRate / 100);          // 고객 실지불 상품가(×0.8)
     settleJpy = custPays * (1 - rates.megawariEventFee / 100)                 // − 행사 수수료
               - eventPriceJpy * (rates.megawariSellerRate / 100)              // − 셀러 부담(10%만!)
-              + custShip * (1 - rates.qFeeRate / 100);                        // + 고객배송비 정산분
+              + custShip * (1 - shipFeeRate / 100);                           // + 고객배송비 정산분(배송비 요율)
   }
   const profitJpy = settleJpy - costJpy;
   const marginPct = grossJpy > 0 ? (profitJpy / grossJpy) * 100 : null;
@@ -25686,7 +25697,8 @@ function _applyMegaAdjust(mode) {
             exportDeclCostKrw: _cc.exportFee,
             fuelSurchargeKrw:  _cc.fuelSurchargeKrw,
             custShipJpy:       _cc.buyerShipFeeJpy,
-            feeRatePct: _cc.qFeeRate, exchangeRate: _cc.exchangeRate
+            feeRatePct: _cc.qFeeRate, exchangeRate: _cc.exchangeRate,
+            shipFeeRatePct: (typeof QC !== 'undefined' && QC.shipFeeRatePct) ? QC.shipFeeRatePct() : QM.DEFAULTS.shipFeeRatePct   // ★ 배송비는 다른 요율 (시트 Config!B11)
           });
           if (_ev.marginPct != null) {
             const evColor = _ev.marginPct >= 0 ? 'var(--green)' : 'var(--red)';
@@ -26324,6 +26336,7 @@ async function syncToSpreadsheet(item, _silent = false) {
     fuelSurchargeKrw:  fuelSurchargeKrw,
     custShipJpy:       customerShippingJpy,
     feeRatePct:        qFeeRate,                    // % 정수
+    shipFeeRatePct:    (typeof QC !== 'undefined' && QC.shipFeeRatePct) ? QC.shipFeeRatePct() : QM.DEFAULTS.shipFeeRatePct,   // ★ 배송비는 다른 요율 (시트 Config!B11)
     exchangeRate:      exchangeRate,
   });
   const qFeeKrw = Math.round(_qm.feeJpy * exchangeRate);      // floor(매출¥ × 표기율) → ₩

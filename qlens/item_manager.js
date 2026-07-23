@@ -252,6 +252,9 @@ function getRates() {
     //   큐렌즈 마진과 시트 마진이 안 맞는다(유류할증에서 겪은 이중출처 문제와 같다).
     exchangeRate:       QC.exchangeRate(),
     qFeeRate:           QC.feeRatePct(),
+    // ★ 배송비 수수료율(Config!B11) — 상품 요율과 **다른 값**. 상품별 오버라이드는 없다
+    //   (실측상 카테고리·외부광고와 무관하게 10.0% 고정이었다).
+    shipFeeRate:        QC.shipFeeRatePct(),
     shipFeeJpy:         +document.getElementById('rShipFee').value            || 0,   // ★ 엔화
     marginRate:         +document.getElementById('rMarginRate').value         || 10,   // ★ 평상시 기본 마진율 10%
     megaponRate:        +document.getElementById('rMegaponRate').value        || 9.5,  // ★ 메가포 셀러부담 9.5% 고정
@@ -375,6 +378,7 @@ function costCardJpy(it, r, ri, shipFeeJpy, custShipJpy, eventPrice) {
     custShipJpy:    custShipJpy || 0,
     exchangeRate:   r.exchangeRate,
     feeRatePct:     ri.qFeeRate,
+    shipFeeRatePct: r.shipFeeRate,
   }));
 
   const ex           = s.exchangeRate;                     // 매출 환율 (표시 ¥ 환산 전용)
@@ -384,7 +388,11 @@ function costCardJpy(it, r, ri, shipFeeJpy, custShipJpy, eventPrice) {
   // margin.js에 비용 항목이 추가돼도 내역 합이 총원가와 어긋나지 않는다.
   const packKrw      = totalCostKrw - s.sourcePriceKrw - s.intlShipKrw;
   const grossJpy     = eventPrice > 0 ? eventPrice + s.custShipJpy : 0;
-  const feeJpy       = grossJpy > 0 ? Math.floor(grossJpy * s.feeRatePct / 100) : 0;
+  // ★ 상품가·고객배송비에 서로 다른 요율. 정본 QM.evaluate와 같은 식이어야 한다.
+  const feeJpy       = grossJpy > 0
+    ? Math.round(eventPrice    * s.feeRatePct     / 100)
+    + Math.round(s.custShipJpy * s.shipFeeRatePct / 100)
+    : 0;
 
   const cc = {
     srcJpy:       s.sourcePriceKrw / ex,
@@ -447,6 +455,7 @@ function calcBasePrice(sourcePriceKrw, shipFeeJpy, marginRate, r, custShipJpy) {
     custShipJpy:     custShipJpy || 0,
     exchangeRate:    r.exchangeRate,   // 매출 환산 전용
     feeRatePct:      r.qFeeRate,
+    shipFeeRatePct:  r.shipFeeRate,    // ★ 배송비는 다른 요율 — 역산식이 이 값에 의존한다
     targetMarginPct: (marginRate || r.marginRate),
   }));
   return res.sellJpy;
@@ -504,7 +513,7 @@ function calculateExactMargin(sellingPriceJpy, p) {
 function calcEventEconomics(sourcePriceKrw, shipFeeJpy, custShipJpy, eventPrice, mode, r) {
   if (!eventPrice || eventPrice <= 0 || !sourcePriceKrw) return { profitJpy: null, marginPct: null };
 
-  // ── 평상시: 표준 공식 (¥ 통일 / 수수료 floor / 부가세 제외 / 분모=판매가만) ──
+  // ── 평상시: 표준 공식 (¥ 통일 / 수수료 round·요율 2종 / 부가세 제외 / 분모=판매가만) ──
   if (mode === 'normal') {
     const res = calculateExactMargin(eventPrice, Object.assign({}, costInputs(), {
       sourcePriceKrw,
@@ -512,6 +521,7 @@ function calcEventEconomics(sourcePriceKrw, shipFeeJpy, custShipJpy, eventPrice,
       intlShipKrw:  shipJpyToKrw(shipFeeJpy || r.shipFeeJpy || 0),
       custShipJpy:  custShipJpy || 0,
       feeRatePct:   r.qFeeRate,
+      shipFeeRatePct: r.shipFeeRate,
       exchangeRate: r.exchangeRate,
     }));
     return { profitJpy: res.profitJpy, marginPct: res.marginPct,
@@ -524,14 +534,19 @@ function calcEventEconomics(sourcePriceKrw, shipFeeJpy, custShipJpy, eventPrice,
   const custShip  = custShipJpy || 0;
   const grossJpy  = eventPrice + custShip;                      // 매출 = 판매가 + 고객배송비
 
-  let settleJpy;  // 큐텐에서 받는 정산금 (수수료는 매출 전체 기준 차감)
+  // ★ 수수료는 상품가(qFeeRate)와 고객배송비(shipFeeRate)에 **각각 다른 요율**로 부과된다.
+  //   메가포/메가와리 셀러부담(megaponRate·megawariSellerRate)은 행사 비용이지 수수료가
+  //   아니므로 종전대로 상품가/매출 기준을 유지한다 — 요율 분리만 반영한다.
+  let settleJpy;
   if (mode === 'megapon') {
-    settleJpy = grossJpy * (1 - r.qFeeRate/100 - r.megaponRate/100);
+    settleJpy = eventPrice * (1 - r.qFeeRate/100)
+              + custShip   * (1 - r.shipFeeRate/100)
+              - grossJpy   * (r.megaponRate/100);               // 셀러부담은 종전대로 매출 기준
   } else {
     const custPays = eventPrice * (1 - r.megawariRate/100);     // 고객 실지불 상품가
     settleJpy = custPays * (1 - r.megawariEventFee/100)
               - eventPrice * (r.megawariSellerRate/100)
-              + custShip * (1 - r.qFeeRate/100);                // 고객배송비도 수수료 차감 후 정산
+              + custShip * (1 - r.shipFeeRate/100);             // ★ 배송비는 배송비 요율로
   }
   const profitJpy = settleJpy - costJpy - packJpy;
   const marginPct = grossJpy > 0 ? (profitJpy / grossJpy) * 100 : null;

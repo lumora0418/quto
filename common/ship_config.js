@@ -90,6 +90,7 @@
       costRate:       +res.costRate || 0,         // ShipRates!F1 — 배대지 ¥→₩
       exchangeRate:   +res.exchangeRate || 0,     // Config!B2   — 매출 ¥→₩ (★ 시트가 정본)
       feeRatePct:     +res.feeRatePct || 0,       // Config!B3
+      shipFeeRatePct: +res.shipFeeRatePct || 0,   // Config!B11 — 배송비 수수료율(상품과 다름)
       // ★ **GAS가 실제로 붙어 있는 시트의 정체.** 값이 아니라 신원(identity)이다.
       //   GAS의 SHEET_ID가 테스트시트를 가리킨 채 배포돼, 사장님이 프로덕션을 고치고 있다고
       //   믿으며 몇 시간 동안 테스트시트만 고친 사고가 있었다. 시트는 겉보기가 똑같아서
@@ -167,10 +168,18 @@
     return (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.exchangeRate : 9.7;
   };
 
-  /** 큐텐 수수료율(%) — 시트 Config!B3 */
+  /** 큐텐 수수료율(%) — 시트 Config!B3. 상품가에만 적용된다. */
   QC.feeRatePct = function () {
     if (QC.ready() && _cache.feeRatePct > 0) return _cache.feeRatePct;
     return (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.feeRatePct : 13;
+  };
+
+  /** 배송비 수수료율(%) — 시트 Config!B11.
+   *  ★ 상품 요율(B3)과 **다른 값**이다. 실측 10.0% 고정 (margin.js 상단 주석 참조).
+   *    표본이 4종 금액뿐이라 값이 바뀔 여지가 있어, 재배포 없이 시트에서 고칠 수 있게 뒀다. */
+  QC.shipFeeRatePct = function () {
+    if (QC.ready() && _cache.shipFeeRatePct > 0) return _cache.shipFeeRatePct;
+    return (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.shipFeeRatePct : 10;
   };
 
   function _mismatch(sheetVal, codeVal) {
