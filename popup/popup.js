@@ -4416,6 +4416,15 @@ ${reviewCtx || '(없음 — 상품 스펙만으로 작성)'}
     let result = await callAI(prompt, apiKey, ai, lang === 'ja' ? 8000 : 4000);
     if (!result) throw new Error('AI 응답 없음');
     result = result.replace(/```html/gi, '').replace(/```/g, '').trim();
+    // 🚫 ③층: AI가 규칙을 어기고 영상을 넣어도 여기서 제거한다(프롬프트 금지만 믿지 않는다).
+    //    AI 응답은 재생성 가능하므로 중단이 아니라 제거 — 대신 무엇을 지웠는지 로그로 남긴다.
+    if (typeof QNV !== 'undefined') {
+      const _nv = QNV.stripFromHtml(result);
+      if (_nv.removed.length) {
+        result = _nv.html;
+        log(`🚫 AI 생성물에서 동영상 요소 ${_nv.removed.length}건 제거: ${_nv.removed.join(', ')}`, 'warn');
+      }
+    }
     // 일본어: 보호했던 img src 토큰 복원
     if (lang === 'ja' && imgMap.length) imgMap.forEach((src, i) => { result = result.split(`__Q10IMG${i}__`).join(src); });
 
@@ -24803,7 +24812,77 @@ async function _getQsmCertKey(forceRefresh = false) {
 }
 
 // 범용 QAPI 호출 (자동 인증서 + 1회 재시도)
+/* ══ 🚫 ②층: UI 차단 — 파일 선택 / 드래그앤드롭 / 붙여넣기 ═══════════════════
+   ★ 개별 핸들러를 하나씩 고치지 않고 **document 캡처 단계**에서 일괄 차단한다.
+     파일 입력이 8곳에 흩어져 있어 하나씩 패치하면 새 입력이 생길 때마다 빠뜨린다.
+     캡처 단계는 각 요소의 핸들러보다 먼저 돌기 때문에, 여기서 막으면 아래 로직은
+     영상 파일을 아예 보지 못한다.
+   ⚠️ accept="image/*"에 기대지 말 것 — 힌트일 뿐이고 드롭·붙여넣기로 우회된다.
+   ═══════════════════════════════════════════════════════════════════════════ */
+function _installNoVideoUiGuard() {
+  if (typeof QNV === 'undefined') { console.error('[Q10] QNV 미로드 — 동영상 UI 가드 미설치'); return; }
+
+  const reject = (files, evLabel) => {
+    const list = Array.from(files || []);
+    const bad = list.filter(f => QNV.isVideoFile(f));
+    if (!bad.length) return false;
+    const names = bad.map(f => f.name || f.type || '(이름 없음)').join(', ');
+    showErrorModal('🚫 동영상은 업로드할 수 없습니다 (예외 없음).\n\n'
+      + `차단된 파일: ${names}\n위치: ${evLabel}\n\n`
+      + '제조사 공식 영상·유튜브 영상·직접 제작 영상 등 출처를 불문하고 차단됩니다.');
+    return true;
+  };
+
+  document.addEventListener('change', (e) => {
+    const t = e.target;
+    if (!t || t.type !== 'file' || !t.files || !t.files.length) return;
+    if (reject(t.files, `파일 선택 (#${t.id || t.name || 'file'})`)) {
+      t.value = '';                      // 선택 자체를 무효화
+      e.stopImmediatePropagation();      // 뒤따르는 핸들러가 못 보게
+      e.preventDefault();
+    }
+  }, true);
+
+  document.addEventListener('drop', (e) => {
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    const files = dt.files && dt.files.length ? dt.files
+      : Array.from(dt.items || []).filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
+    if (reject(files, '드래그앤드롭')) { e.stopImmediatePropagation(); e.preventDefault(); }
+    // 영상 URL을 텍스트로 떨어뜨리는 경우도 차단
+    const txt = dt.getData ? (dt.getData('text/uri-list') || dt.getData('text/plain') || '') : '';
+    if (txt && QNV.scanText(txt).hit) {
+      showErrorModal(QNV.blockMessage(QNV.scanText(txt), '드래그앤드롭(URL)'));
+      e.stopImmediatePropagation(); e.preventDefault();
+    }
+  }, true);
+
+  document.addEventListener('paste', (e) => {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    const files = Array.from(cd.items || []).filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
+    if (files.length && reject(files, '붙여넣기')) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+    const txt = cd.getData ? (cd.getData('text/plain') || '') : '';
+    if (txt && QNV.scanText(txt).hit) {
+      showErrorModal(QNV.blockMessage(QNV.scanText(txt), '붙여넣기(URL/HTML)'));
+      e.stopImmediatePropagation(); e.preventDefault();
+    }
+  }, true);
+
+  console.log('[Q10] 🚫 동영상 UI 가드 설치됨 (선택/드롭/붙여넣기)');
+}
+document.addEventListener('DOMContentLoaded', _installNoVideoUiGuard);
+
 async function _qsmCall(method, params = {}, version = '1.0') {
+  // 🚫 ①층: 동영상 절대 차단. SW에서도 다시 검사하지만(마지막 관문), 여기서 먼저 막아야
+  //    사용자에게 "무엇이 왜 막혔는지"를 등록 시도 전에 보여줄 수 있다.
+  try {
+    if (typeof QNV === 'undefined') throw new Error('동영상 차단 모듈(QNV) 미로드 — 안전을 위해 전송을 중단합니다');
+    QNV.assertNoVideo(params, `QSM ${method}`);
+  } catch (e) {
+    showErrorModal(e.message);
+    return { ok: false, blocked: true, code: 'VIDEO_BLOCKED', error: e.message };
+  }
   let certKey = await _getQsmCertKey();
   let res = await new Promise(resolve => {
     chrome.runtime.sendMessage(

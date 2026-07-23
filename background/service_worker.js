@@ -1,5 +1,10 @@
 // Q10 Auto — Background Service Worker
 
+// 🚫 동영상 절대 차단 — 판정 정본(QNV). ①층(API payload 최종 검증)이 여기서 돈다.
+//    popup에서 이미 검사하지만, SW는 **모든** QSM 호출이 반드시 지나는 마지막 관문이라
+//    popup을 거치지 않는 경로(콘텐츠 스크립트·미래의 신규 호출부)까지 덮는다.
+try { importScripts('/common/no_video.js'); } catch (e) { console.error('[Q10] no_video.js 로드 실패', e); }
+
 chrome.runtime.onInstalled.addListener(() => {
   // 설치 시 기본 설정
   chrome.storage.local.get(['settings'], (d) => {
@@ -1573,6 +1578,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     //   시도하다 -10001이 날 수 있어, 빈 SellerCode는 빼서 ItemCode 단독으로 식별되게 함.
     const _params = { ...(params || {}) };
     if (_params.SellerCode === '' || _params.SellerCode == null) delete _params.SellerCode;
+
+    // 🚫 ①층: 나가기 직전 최종 검증. 위반이면 **전송 자체를 하지 않는다.**
+    //    등록은 되돌리기 어려운 외부 동작이라, 일부만 걸러 올리면 뭐가 올라갔는지 알 수 없다.
+    try {
+      if (typeof QNV === 'undefined') throw new Error('동영상 차단 모듈(QNV) 미로드 — 안전을 위해 전송을 중단합니다');
+      QNV.assertNoVideo(_params, `QSM ${method}`);
+    } catch (e) {
+      console.error('[Q10-QSM] 🚫 동영상 차단 —', method, e.detail || e.message);
+      sendResponse({ ok: false, blocked: true, code: 'VIDEO_BLOCKED', error: e.message });
+      return true;
+    }
     const body = new URLSearchParams({
       returnType: 'application/json',
       ..._params
