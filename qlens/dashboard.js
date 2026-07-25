@@ -48,7 +48,7 @@ function today() { return new Date().toISOString().slice(0, 10); }
 
 /* ════════════════════════════════════════
    소싱처 매칭 — 주문현황 → 올리브영 바로가기
-   QSM_Lens_Items 시트(LENS_LOAD)에서
+   📦 상품관리 시트(LENS_LOAD)에서
    code/일본어명/한국어명 → 소싱URL 맵 구성
    ════════════════════════════════════════ */
 let _sourcingMap = null;       // { byCode:{}, byName:{} }

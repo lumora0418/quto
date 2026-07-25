@@ -13,12 +13,12 @@
  *
  * 기능 흐름:
  *  1. 상품 불러오기: QSM API + seller.qoo10.jp 스크래핑으로 상품/가격 수집
- *  2. 시트 불러오기: 기존 Google Sheets의 QSM_Lens_Items 시트에서 소싱처/마진 데이터 머지
+ *  2. 시트 불러오기: 기존 Google Sheets의 📦 상품관리 시트에서 소싱처/마진 데이터 머지
  *  3. 인라인 편집: 소싱처 URL, 소싱가(₩), 배송비(¥), 마진율 — 3초 후 시트 자동저장
  *  4. 자동 계산:   소싱가 → 평상시가(¥) → 메가포/메가와리 자동 계산
  *  5. QSM 적용:    ItemsOrder.SetGoodsPriceQty (가격/수량/종료일)
  *                  ItemsBasic.EditGoodsStatus (1=거래대기/2=거래가능/3=거래폐지)
- *  6. 시트 저장:   QSM_Lens_Items 시트로 백업 (양방향 동기화)
+ *  6. 시트 저장:   📦 상품관리 시트로 백업 (양방향 동기화)
  *
  * v1.8.0 변경사항:
  *  - 배송비 단위: ₩(원화) → ¥(엔화)로 전면 통일 (SHIP_RATES 포함)
@@ -1427,7 +1427,7 @@ async function updateSheetStatus() {
   const url = await loadWebhookUrl();
   if (url) {
     lbl.textContent  = '✅ Google Sheets 연결됨';
-    sub.textContent  = 'Q10 Auto 시트의 [QSM_Lens_Items] 탭에 자동 동기화';
+    sub.textContent  = 'Q10 Auto 시트의 [📦 상품관리] 탭에 자동 동기화';
     btnConn.style.display = 'none';
     ssBar.style.background = 'linear-gradient(90deg, var(--sheet-lt) 0%, var(--bg2) 100%)';
     const d = await storageGet(['lensSheetsId']);
@@ -1596,8 +1596,8 @@ async function diagnoseSheets(loud = false) {
       // ★ 배포 버전(gasVersion)을 함께 찍는다. 옛 배포는 이 필드가 없어 "미상"으로 뜬다 →
       //   그 자체가 "재배포 안 됨"의 신호다. (프로젝트 2개 사고를 한눈에 잡는다)
       const ver = d.gasVersion || '미상(옛 배포)';
-      log(`🩺 연결된 시트 "${d.spreadsheetName}" [GAS ${ver}] — Items:${s.QSM_Lens_Items} / Config:${s.QSM_Lens_Config} / Bundles:${s.QSM_Lens_Bundles} / ShipRates:${s.QSM_Lens_ShipRates}`, 'ok');
-      if (loud) toast(`🩺 ${d.spreadsheetName} · GAS ${ver} · Items ${s.QSM_Lens_Items}행`, d.gasVersion ? 'ok' : 'err');
+      log(`🩺 연결된 시트 "${d.spreadsheetName}" [GAS ${ver}] — Items:${s['📦 상품관리']} / Config:${s['⚙️ 설정']} / Bundles:${s['🎁 기획세트']} / ShipRates:${s['🚚 배송비요율']}`, 'ok');
+      if (loud) toast(`🩺 ${d.spreadsheetName} · GAS ${ver} · Items ${s['📦 상품관리']}행`, d.gasVersion ? 'ok' : 'err');
       return d;
     }
     // LENS_DIAG 자체가 실패 = 구버전 배포 가능성
@@ -1617,12 +1617,12 @@ async function autoSyncAll() {
   try {
     showOv('전체 자동 동기화', '① 상품 → ② 브랜드 → ③ 배송비 → ④ 저장', 2);
 
-    // 0) 연결 진단 — 웹훅이 메인 시트(QSM_Lens_Items)를 보는지 확인
+    // 0) 연결 진단 — 웹훅이 메인 시트(📦 상품관리)를 보는지 확인
     const diag = await diagnoseSheets();
     if (diag && diag.ok && diag.sheets &&
-        (diag.sheets.QSM_Lens_Items === '시트없음')) {
+        (diag.sheets['📦 상품관리'] === '시트없음')) {
       hideOv();
-      alert('⚠️ QSM_Lens_Items 시트가 없습니다\n\n' +
+      alert('⚠️ 📦 상품관리 시트가 없습니다\n\n' +
         `현재 연결된 시트: "${diag.spreadsheetName}"\n\n` +
         '● 해결방법: 먼저 상단 [🔧 시트 자동 세팅]을 한 번 실행해 시트를 생성하세요.');
       if (btn) btn.disabled = false;
@@ -1663,7 +1663,7 @@ async function autoSyncAll() {
   }
 }
 
-// 배대지 요율표(QSM_Lens_AgencyRate)가 비어 있으면 업로드 안내 팝업
+// 배대지 요율표(📋 대행요율)가 비어 있으면 업로드 안내 팝업
 async function checkAgencyRateCsv() {
   try {
     const res = await postToWebhook('LENS_AGENCY_RATE_LOAD');
@@ -1680,7 +1680,7 @@ async function checkAgencyRateCsv() {
 
 async function loadFromSheet() {
   if (!_webhookUrl) { toast('시트 webhook 설정 필요', 'err'); return; }
-  showOv('시트에서 불러오는 중...', 'QSM_Lens_Items 시트 조회', 30);
+  showOv('시트에서 불러오는 중...', '📦 상품관리 시트 조회', 30);
   try {
     const res = await postToWebhook('LENS_LOAD');
     if (!res.ok) throw new Error(res.error || '시트 조회 실패');
@@ -1751,7 +1751,7 @@ async function loadFromSheet() {
 
 /* ══════════════════════════════════════════════════════
    시트 자동 세팅 — LENS_INIT_SHEETS
-   QSM_Lens_Config + QSM_Lens_Items 시트를 수식/서식 포함 자동 생성
+   ⚙️ 설정 + 📦 상품관리 시트를 수식/서식 포함 자동 생성
 ══════════════════════════════════════════════════════ */
 async function initSheets() {
   if (!_webhookUrl) {
@@ -1759,7 +1759,7 @@ async function initSheets() {
     document.getElementById('appsScriptModal').classList.add('show');
     return;
   }
-  showOv('시트 자동 세팅 중...', 'QSM_Lens_Config + QSM_Lens_Items 생성', 30);
+  showOv('시트 자동 세팅 중...', '⚙️ 설정 + 📦 상품관리 생성', 30);
   try {
     const res = await postToWebhook('LENS_INIT_SHEETS');
     console.log('[QLens] LENS_INIT_SHEETS 응답:', res);
@@ -1776,7 +1776,7 @@ async function initSheets() {
     hideOv();
     // sheets 배열이 있으면 표시, 없어도 에러 안 남
     const sheetsList = Array.isArray(res.sheets) ? res.sheets.join(', ')
-                     : 'QSM_Lens_Config, QSM_Lens_Items';
+                     : '⚙️ 설정, 📦 상품관리';
     toast(`✅ ${sheetsList} 세팅 완료`, 'ok');
     log(`시트 세팅 완료: ${sheetsList}`, 'ok');
 
@@ -2566,7 +2566,7 @@ async function loadMarginCalcSheet() {
           '【방법 2】 직접 입력\n' +
           '   → 화면의 소싱가/배송비 입력란에 값을 입력하면 자동 계산됩니다\n\n' +
           '【방법 3】 시트에서 직접 편집\n' +
-          '   → Google Sheets의 QSM_Lens_Items 시트를 열어 행마다 입력';
+          '   → Google Sheets의 📦 상품관리 시트를 열어 행마다 입력';
         alert(msg);
         return;
       }
@@ -2961,7 +2961,7 @@ async function loadProducts() {
       setOv('신규 상품 시트에 자동 저장 중...', 92);
       try {
         await saveToSheet();
-        log('💡 신규 상품이 QSM_Lens_Items 시트에 자동 저장되었습니다. 소싱가/배대지비용을 입력하면 마진이 자동 계산됩니다.', 'ok');
+        log('💡 신규 상품이 📦 상품관리 시트에 자동 저장되었습니다. 소싱가/배대지비용을 입력하면 마진이 자동 계산됩니다.', 'ok');
       } catch(e) {
         log('자동 시트 저장 실패: ' + e.message, 'warn');
       }

@@ -1,8 +1,8 @@
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// Q10 Auto + QLens 통합 Google Apps Script v1.9.2 (총원가 수출신고비 누락 수정 + 국내배송비·포장대행비 시트 단일소스화 Config!B12/B13/B14 | v1.9.1: 배송비 수수료율 이원화 Config!B11 + 수수료 round 통일 · 갈래A | v1.9.0 일일정산: ADD/RECONCILE/BACKFILL/SUMMARY | v1.8.8: 대량 쓰기 전 필터 자동 해제)
+// Q10 Auto + QLens 통합 Google Apps Script v1.9.2 (총원가 수출신고비 누락 수정 + 국내배송비·포장대행비 시트 단일소스화 Config!B12/B13/B14 + 시트 탭 이름 한글화(1회성 마이그레이션 lensRenameSheetsKorean 필요) | v1.9.1: 배송비 수수료율 이원화 Config!B11 + 수수료 round 통일 · 갈래A | v1.9.0 일일정산: ADD/RECONCILE/BACKFILL/SUMMARY | v1.8.8: 대량 쓰기 전 필터 자동 해제)
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 //
-// QSM_Lens_Items — 23컬럼 (A~W) / 마진계산기ver3 구조 기반
+// 📦 상품관리 — 23컬럼 (A~W) / 마진계산기ver3 구조 기반
 //
 // ┌─ [A~C] 상품 기본 ─────────────────────────────────────────────┐
 // │  A: ItemCode   B: Status   C: 상품명                          │
@@ -22,7 +22,7 @@
 // └─ [U~W] 메타 ───────────────────────────────────────────────────┘
 //    U: 브랜드명   V: 메모   W: 마지막 업데이트
 //
-// QSM_Lens_Config B열 참조 위치:
+// ⚙️ 설정 B열 참조 위치:
 //   B2: 환율(¥→₩)  B3: QSM수수료%  B4: 메가포%
 //   B5: 메가와리할인%  B6: 메가와리행사수수료%  B7: 메가와리셀러부담%
 //   B8: 국내포장비₩   B9: 부가세환급율%
@@ -38,11 +38,12 @@ const SHEET_ID  = '__SHEET_ID_REMOVED__';   // [루모라]상품관리시트 (�
 //   붙여넣고 저장만 하면 안 바뀐다 — "새 버전"으로 배포해야 이 숫자가 올라간다.
 //   화면에 뜬 값이 아래와 다르면 = 아직 옛 배포. (프로젝트가 2개였던 사고를 이걸로 잡는다)
 const GAS_VERSION = 'v1.9.2';   // ★ v1.9.2: 총원가 수출신고비 누락 수정 + 국내배송비·포장대행비 시트 단일소스화(Config!B12/B13/B14)
+                                 //   + 시트 탭 이름 한글화 — 배포 직후 반드시 시트이름_한글로_변경() 1회 실행할 것(§끝 참조)
                                  //   (v1.9.1: 배송비 수수료율 이원화(Config!B11) + 수수료 반올림 round 통일 · 갈래A)
 const SHEET_TAB = '상품관리';
 
 // ★ 마진 정본 상수 — common/margin.js 의 QM.DEFAULTS 와 반드시 일치시킬 것.
-//   QSM_Lens_Items 시트에 전용 열이 없어 수식에 더한다.
+//   📦 상품관리 시트에 전용 열이 없어 수식에 더한다.
 //   ★ v1.9.2: 국내배송비·포장대행비도 포장비(B8)처럼 Config 시트 셀(B12/B13)이 정본이 됐다.
 //     아래 두 상수는 이제 "시트 초기화를 아직 안 돌린 구버전 시트"용 폴백일 뿐이다 —
 //     B12/B13이 비어 있으면 수식이 이 값을 쓴다. (수출신고비는 Config B14, 부가세환급율은 B9)
@@ -193,13 +194,13 @@ function doPost(e){
     // LENS_ 액션은 QLens 전용 핸들러로
     if(data.action&&data.action.startsWith('LENS_')) return doPost_lens(e);
 
-    // ── 그 외 (Q10 Auto 스캔 등) → 모두 QSM_Lens_Items 시트로 통합 ──
+    // ── 그 외 (Q10 Auto 스캔 등) → 모두 📦 상품관리 시트로 통합 ──
     const ss = SpreadsheetApp.openById(SHEET_ID);
-    let sheet = ss.getSheetByName('QSM_Lens_Items');
+    let sheet = ss.getSheetByName('📦 상품관리');
     if(!sheet){
       const r = lensInitSheets(ss);
-      if(!r.ok) return _json({ok:false, error:'QSM_Lens_Items 초기화 실패: '+r.error});
-      sheet = ss.getSheetByName('QSM_Lens_Items');
+      if(!r.ok) return _json({ok:false, error:'📦 상품관리 초기화 실패: '+r.error});
+      sheet = ss.getSheetByName('📦 상품관리');
     }
 
     // updatePrice 액션 처리 (QSM 가격 수정)
@@ -210,9 +211,9 @@ function doPost(e){
   }catch(err){return _json({ok:false,error:err.toString()});}
 }
 
-// ── Q10 Auto 스캔 데이터 → QSM_Lens_Items 매핑 (24컬럼 A~X) ──
+// ── Q10 Auto 스캔 데이터 → 📦 상품관리 매핑 (24컬럼 A~X) ──
 // ★ 배열수식(ARRAYFORMULA) 등 보호된 셀에 setValue 시 에러 → 전체 행 쓰기 중단되던 문제 방지
-//   QSM_Lens_Items의 B열(브랜드=C열에서 자동추출) 등 수식 셀은 스킵, 나머지 raw 컬럼만 기록
+//   📦 상품관리의 B열(브랜드=C열에서 자동추출) 등 수식 셀은 스킵, 나머지 raw 컬럼만 기록
 function _setCell(sheet, r, c, v){
   try { sheet.getRange(r, c).setValue(v); return true; }
   catch(e){ Logger.log('[_setCell] skip r'+r+'c'+c+' (수식/보호셀): '+e.message); return false; }
@@ -323,7 +324,7 @@ function _handleQ10ToLensItems(sheet, data){
 
   _insertFormulas15b(sheet, row, row);
 
-  // ★ v1.6: 기획세트면 QSM_Lens_Bundles 시트에도 구성품 저장
+  // ★ v1.6: 기획세트면 🎁 기획세트 시트에도 구성품 저장
   if (itemType === '기획' && data.bundleInfo && itemCode) {
     try {
       const ss = sheet.getParent();
@@ -337,11 +338,11 @@ function _handleQ10ToLensItems(sheet, data){
     ok: true, row, action: isUpdate ? 'updated' : 'created',
     itemCode, koreanName, jaName,
     itemType, componentCount,
-    message: isUpdate ? '기존 행 업데이트' : 'QSM_Lens_Items에 신규 행 추가'
+    message: isUpdate ? '기존 행 업데이트' : '📦 상품관리에 신규 행 추가'
   });
 }
 
-// ── Q10 Auto의 가격 업데이트 처리 (QSM_Lens_Items의 L컬럼) ──────
+// ── Q10 Auto의 가격 업데이트 처리 (📦 상품관리의 L컬럼) ──────
 function _handleQ10UpdatePrice(sheet, data){
   try{
     const qsmCode = String(data.qsmCode || '').trim();
@@ -358,7 +359,7 @@ function _handleQ10UpdatePrice(sheet, data){
     sheet.getRange(targetRow, 12).setValue(Number(data.newPriceJpy) || 0);
     // 마지막 업데이트
     sheet.getRange(targetRow, 23).setValue(new Date().toLocaleString('ko-KR'));
-    return _json({ok:true, row:targetRow, qsmCode, newPriceJpy:data.newPriceJpy, sheet:'QSM_Lens_Items'});
+    return _json({ok:true, row:targetRow, qsmCode, newPriceJpy:data.newPriceJpy, sheet:'📦 상품관리'});
   }catch(err){return _json({ok:false, error:err.toString()});}
 }
 function doGet(e){
@@ -388,6 +389,7 @@ function doPost_lens(e){
   if(action==='LENS_MIGRATE_WEIGHT')   return _resp(lensMigrateWeight(ss, data.fromKg, data.toKg, data.dryRun));
   if(action==='LENS_FIX_SHIPRATES')    return _resp(lensFixShipRatesFormulas(ss));
   if(action==='LENS_GET_SHIPCONFIG')   return _resp(lensGetShipConfig(ss));
+  if(action==='LENS_RENAME_SHEETS_KO') return _resp(lensRenameSheetsKorean(ss));
   if(action==='LENS_LOAD_MARGIN_CALC') return _resp(lensLoadMarginCalc(ss));
   // LENS_LOAD_SOURCING 제거 (v1.8.4) — 소싱 시트 기능 폐지, Items 시트에 직접 입력
   if(action==='LENS_KEYWORD_SAVE')     return _resp(lensKeywordSave(ss, data.rows||[], data.productName||''));
@@ -412,9 +414,9 @@ function doPost_lens(e){
   if(action==='LENS_TAX_DELETE')       return _resp(lensTaxDelete(ss, data.id||''));
   if(action==='LENS_AGENCY_RATE_LOAD') return _resp(lensAgencyRateLoad(ss));
   if(action==='LENS_AGENCY_RATE_SAVE') return _resp(lensAgencyRateSave(ss, data.rates||[]));
-  let sheet=ss.getSheetByName('QSM_Lens_Items');
-  if(!sheet){const r=lensInitSheets(ss);if(!r.ok) return _resp(r);sheet=ss.getSheetByName('QSM_Lens_Items');}
-  if(!sheet) return _resp({ok:false,error:'QSM_Lens_Items 시트 생성 실패'});
+  let sheet=ss.getSheetByName('📦 상품관리');
+  if(!sheet){const r=lensInitSheets(ss);if(!r.ok) return _resp(r);sheet=ss.getSheetByName('📦 상품관리');}
+  if(!sheet) return _resp({ok:false,error:'📦 상품관리 시트 생성 실패'});
   if(action==='LENS_LOAD') return _resp(lensLoad(sheet));
   if(action==='LENS_SAVE') return _resp(lensSave(sheet,data.items||[]));
   if(action==='LENS_SAVE_PARTIAL') return _resp(lensSavePartial(sheet,data.items||[]));
@@ -490,8 +492,8 @@ function lensLoad(sheet){
 // 시트 구조 변경 시 헤더만 고치고 데이터는 그대로 유지
 function lensFixHeaders(ss) {
   try {
-    const sheet = ss.getSheetByName('QSM_Lens_Items');
-    if (!sheet) return { ok: false, error: 'QSM_Lens_Items 시트를 찾을 수 없습니다' };
+    const sheet = ss.getSheetByName('📦 상품관리');
+    if (!sheet) return { ok: false, error: '📦 상품관리 시트를 찾을 수 없습니다' };
 
     const headers = [
       'ItemCode','브랜드명','한국어 상품명','일본어 상품명',             // A~D
@@ -541,7 +543,7 @@ function lensFixHeaders(ss) {
 // ── LENS_MIGRATE_REGDATE: 기존 메모(X)의 'Q10 Auto 등록 …' → AD(등록일시)로 이전, 메모 비움 ──
 //   v1.8.5 이전 행은 등록일시가 메모(X)에 박혀있어, 한 번 정리해 메모를 순수 사용자용으로 만듦.
 function lensMigrateRegDate(ss){
-  const sheet=ss.getSheetByName('QSM_Lens_Items');
+  const sheet=ss.getSheetByName('📦 상품관리');
   if(!sheet) return {ok:false,moved:0};
   const lastRow=sheet.getLastRow();
   if(lastRow<2) return {ok:true,moved:0};
@@ -610,19 +612,19 @@ function lensSave(sheet, items){
   });
 
   const ts=new Date().toLocaleString('ko-KR');
-  const EXCH=`'QSM_Lens_Config'!$B$2`, FEE=`'QSM_Lens_Config'!$B$3`;
-  const PON=`'QSM_Lens_Config'!$B$4`,  WR=`'QSM_Lens_Config'!$B$5`;
-  const WF=`'QSM_Lens_Config'!$B$6`,   WS=`'QSM_Lens_Config'!$B$7`;
-  const PACK=`'QSM_Lens_Config'!$B$8`, VAT=`'QSM_Lens_Config'!$B$9`;
-  const DMR=`'QSM_Lens_Config'!$B$10`;
+  const EXCH=`'⚙️ 설정'!$B$2`, FEE=`'⚙️ 설정'!$B$3`;
+  const PON=`'⚙️ 설정'!$B$4`,  WR=`'⚙️ 설정'!$B$5`;
+  const WF=`'⚙️ 설정'!$B$6`,   WS=`'⚙️ 설정'!$B$7`;
+  const PACK=`'⚙️ 설정'!$B$8`, VAT=`'⚙️ 설정'!$B$9`;
+  const DMR=`'⚙️ 설정'!$B$10`;
   // ★ 배송비 수수료율(B11) — 상품 요율(FEE/B3)과 **다른 값**. 상품별 오버라이드(AC열) 없음.
-  const SFEE=`'QSM_Lens_Config'!$B$11`;
+  const SFEE=`'⚙️ 설정'!$B$11`;
   // ★ v1.9.2: 국내배송비·포장대행비·수출신고비도 포장비(B8)처럼 시트 셀이 정본.
   //   B12/B13이 비어 있으면(구버전 시트) GAS_* 상수로 폴백 — _insertFormulas15b와 글자 그대로 동일해야 함.
-  const AGENT=`IF(OR('QSM_Lens_Config'!$B$13="",'QSM_Lens_Config'!$B$13=0),${GAS_PACK_AGENT_KRW},'QSM_Lens_Config'!$B$13)`;
-  const DOM=`IF(OR('QSM_Lens_Config'!$B$12="",'QSM_Lens_Config'!$B$12=0),${GAS_DOMESTIC_SHIP_KRW},'QSM_Lens_Config'!$B$12)`;
+  const AGENT=`IF(OR('⚙️ 설정'!$B$13="",'⚙️ 설정'!$B$13=0),${GAS_PACK_AGENT_KRW},'⚙️ 설정'!$B$13)`;
+  const DOM=`IF(OR('⚙️ 설정'!$B$12="",'⚙️ 설정'!$B$12=0),${GAS_DOMESTIC_SHIP_KRW},'⚙️ 설정'!$B$12)`;
   // 수출신고비(B14)는 0이 정상값(대부분 무해당)이라 위 두 개와 달리 "0=미입력" 취급하지 않는다.
-  const EXPD=`IF('QSM_Lens_Config'!$B$14="",0,'QSM_Lens_Config'!$B$14)`;
+  const EXPD=`IF('⚙️ 설정'!$B$14="",0,'⚙️ 설정'!$B$14)`;
 
   const rows=items.map((i,idx)=>{
     const r=idx+2;
@@ -778,9 +780,9 @@ function lensLoadMarginCalc(ss){
 // ── LENS_INIT_SHEETS (v1.5b) ─────────────────────────────────────
 function lensInitSheets(ss){
   try{
-    // QSM_Lens_Config
-    let cfg=ss.getSheetByName('QSM_Lens_Config');
-    if(!cfg) cfg=ss.insertSheet('QSM_Lens_Config'); else cfg.clear();
+    // ⚙️ 설정
+    let cfg=ss.getSheetByName('⚙️ 설정');
+    if(!cfg) cfg=ss.insertSheet('⚙️ 설정'); else cfg.clear();
     cfg.getRange('A1:B14').setValues([
       ['⚙️ QLens 설정 v1.5b', ''],
       ['환율 (1¥ = ?₩)',          9.7],  // B2 = **매출** 환율 (판매가·수수료 ¥→₩)
@@ -827,9 +829,9 @@ function lensInitSheets(ss){
     ).setFontStyle('italic').setFontColor('#64748b').setFontSize(10).setWrap(true);
     cfg.getRange('A15:B15').merge(); cfg.setRowHeight(15,110);
 
-    // QSM_Lens_Items (25컬럼 A~Y) ─────────────────────────────────
-    let sheet=ss.getSheetByName('QSM_Lens_Items');
-    if(!sheet) sheet=ss.insertSheet('QSM_Lens_Items');
+    // 📦 상품관리 (25컬럼 A~Y) ─────────────────────────────────
+    let sheet=ss.getSheetByName('📦 상품관리');
+    if(!sheet) sheet=ss.insertSheet('📦 상품관리');
 
     // ★ 사용자 요청 컬럼 순서 (2025.05.21 확정)
     const headers=[
@@ -920,14 +922,14 @@ function lensInitSheets(ss){
     const lastRow=sheet.getLastRow();
     if(lastRow>1) _insertFormulas15b(sheet,2,lastRow);
 
-    // ★ v1.8.4: QSM_Lens_Sourcing(소싱 표준양식) 제거 — 사용자가 QSM_Lens_Items에 직접 입력
+    // ★ v1.8.4: QSM_Lens_Sourcing(소싱 표준양식) 제거 — 사용자가 📦 상품관리에 직접 입력
     _removeSourcingSheet(ss);
     _createShipRatesSheet(ss);  // ★ NEW: 배대지 요율표
     _createBundlesSheet(ss);
     _createKeywordSheet(ss);    // ★ 병합: 키워드 관리 시트(14컬럼)
     _createGuideSheet(ss);      // ★ v1.8.4: 📖 사용설명서 시트 (맨 앞)
 
-    return {ok:true,msg:'시트 세팅 완료 (v1.8.4 / 사용설명서 + Items + Config + ShipRates + Bundles + Keywords)',sheets:['📖 사용설명서','QSM_Lens_Config','QSM_Lens_Items','QSM_Lens_ShipRates','QSM_Lens_Bundles','QSM_Lens_Keywords']};
+    return {ok:true,msg:'시트 세팅 완료 (v1.8.4 / 사용설명서 + Items + Config + ShipRates + Bundles + Keywords)',sheets:['📖 사용설명서','⚙️ 설정','📦 상품관리','🚚 배송비요율','🎁 기획세트','🔑 키워드']};
   }catch(err){return {ok:false,error:'시트 세팅 실패: '+err.message};}
 }
 
@@ -953,16 +955,16 @@ function _createGuideSheet(ss){
       ['이 스프레드시트는?', '큐렌즈 크롬 확장과 자동으로 동기화되는 데이터 저장소입니다. 확장에서 [시트 불러오기 / 저장]을 누르면 아래 시트들과 데이터를 주고받습니다. 표를 직접 수정해도 됩니다.'],
       ['버전', 'GAS ' + GAS_VERSION + ' · 총원가 계산에 국내배송비·포장비·포장대행비·수출신고비 4항목 모두 반영, 이 4개 값은 이제 시트 Config 셀(B8/B12/B13/B14)이 정본입니다. 실제 배포된 버전은 확장의 🩺 상태 확인으로 대조하세요.'],
       ['── 시트 안내 (총 9개) ──', '아래 순서대로 왼쪽 탭에 있습니다. 각 시트를 누르면 해당 설명대로 사용하세요.'],
-      ['① QSM_Lens_Items', '내용: ★메인 시트. 등록/관리 중인 모든 상품의 소싱정보·비용·마진·판매가가 한 행씩 있습니다.\n사용법: QSM에서 불러오면 자동으로 채워집니다. 직접 입력도 가능 (아래 "직접 입력하는 법" 참고). 초록 배경(E~K)만 손으로 입력하고, 주황/빨강(L·M·P~V)은 수식이니 건드리지 마세요.'],
-      ['② QSM_Lens_Config', '내용: 환율·큐텐수수료·포장비·국내배송비 등 계산에 쓰이는 설정값 14개(B2~B14).\n사용법: 숫자만 바꾸면 재배포 없이 전체 계산에 즉시 반영됩니다. 각 셀 뜻은 아래 "Config 항목 안내" 참고.'],
-      ['③ QSM_Lens_ShipRates', '내용: 무게 구간별 국제배송(배대지) 요율표 + 1행에 유류할증 단가(B1)·원가환율(F1).\n사용법: 매달 1일 배대지 회사 공지값을 B1에 입력 → 확장에서 [🔄 유류할증 갱신] 클릭. 요율표 자체(3행~)는 배송사가 바뀌지 않는 한 안 건드려도 됩니다.'],
-      ['④ QSM_Lens_Bundles', '내용: 기획세트(번들) 상품의 구성품 목록(세트 1개 = 여러 행).\n사용법: 확장에서 자동 관리됩니다. 구성품명·소싱URL·가격·무게·증정여부를 직접 고쳐도 됩니다.'],
-      ['⑤ QSM_Lens_Keywords', '내용: 상품별로 수집한 일본어 검색 키워드와 카테고리·빈도수.\n사용법: 확장의 키워드 수집 기능을 쓸 때만 채워집니다. 안 쓰면 비워둬도 무방합니다.'],
-      ['⑥ QSM_Lens_Settle', '내용: 주문 1건당 손익 — 판매가·수수료·소싱가·배송대행비·부가세환급·순이익.\n사용법: 정산 CSV를 불러오면 자동으로 채워집니다. 특정 주문의 실제 마진을 확인할 때 이 시트를 봅니다.'],
-      ['⑦ QSM_Lens_Tax', '내용: 세금계산서(매입 증빙) — 발행일·거래처·공급가액·부가세·합계.\n사용법: 배대지·포장 등 매입 세금계산서를 받으면 여기에 기록해 두면 부가세 신고 때 모아 보기 편합니다.'],
-      ['⑧ QSM_Lens_AgencyRate', '내용: 대행지(배송대행/포장대행)의 무게 구간별 요금표.\n사용법: 대행지 요금이 바뀌면 이 표의 숫자만 고치면 됩니다. 초기값은 예시이니 실제 계약 요금으로 바꿔서 쓰세요.'],
+      ['① 📦 상품관리', '내용: ★메인 시트. 등록/관리 중인 모든 상품의 소싱정보·비용·마진·판매가가 한 행씩 있습니다.\n사용법: QSM에서 불러오면 자동으로 채워집니다. 직접 입력도 가능 (아래 "직접 입력하는 법" 참고). 초록 배경(E~K)만 손으로 입력하고, 주황/빨강(L·M·P~V)은 수식이니 건드리지 마세요.'],
+      ['② ⚙️ 설정', '내용: 환율·큐텐수수료·포장비·국내배송비 등 계산에 쓰이는 설정값 14개(B2~B14).\n사용법: 숫자만 바꾸면 재배포 없이 전체 계산에 즉시 반영됩니다. 각 셀 뜻은 아래 "Config 항목 안내" 참고.'],
+      ['③ 🚚 배송비요율', '내용: 무게 구간별 국제배송(배대지) 요율표 + 1행에 유류할증 단가(B1)·원가환율(F1).\n사용법: 매달 1일 배대지 회사 공지값을 B1에 입력 → 확장에서 [🔄 유류할증 갱신] 클릭. 요율표 자체(3행~)는 배송사가 바뀌지 않는 한 안 건드려도 됩니다.'],
+      ['④ 🎁 기획세트', '내용: 기획세트(번들) 상품의 구성품 목록(세트 1개 = 여러 행).\n사용법: 확장에서 자동 관리됩니다. 구성품명·소싱URL·가격·무게·증정여부를 직접 고쳐도 됩니다.'],
+      ['⑤ 🔑 키워드', '내용: 상품별로 수집한 일본어 검색 키워드와 카테고리·빈도수.\n사용법: 확장의 키워드 수집 기능을 쓸 때만 채워집니다. 안 쓰면 비워둬도 무방합니다.'],
+      ['⑥ 💰 주문정산', '내용: 주문 1건당 손익 — 판매가·수수료·소싱가·배송대행비·부가세환급·순이익.\n사용법: 정산 CSV를 불러오면 자동으로 채워집니다. 특정 주문의 실제 마진을 확인할 때 이 시트를 봅니다.'],
+      ['⑦ 🧾 세금계산서', '내용: 세금계산서(매입 증빙) — 발행일·거래처·공급가액·부가세·합계.\n사용법: 배대지·포장 등 매입 세금계산서를 받으면 여기에 기록해 두면 부가세 신고 때 모아 보기 편합니다.'],
+      ['⑧ 📋 대행요율', '내용: 대행지(배송대행/포장대행)의 무게 구간별 요금표.\n사용법: 대행지 요금이 바뀌면 이 표의 숫자만 고치면 됩니다. 초기값은 예시이니 실제 계약 요금으로 바꿔서 쓰세요.'],
       ['⑨ 일일정산', '내용: 큐텐 주문을 매일 자동 기록 — 가주문(1단계) → 정산CSV 대조 후 확정(2단계).\n사용법: 확장이 주문을 감지하면 자동으로 한 줄씩 쌓입니다. "상태" 열이 확정으로 바뀌면 실제 정산이 반영된 것입니다.'],
-      ['── QSM_Lens_Items 직접 입력하는 법 ──', '아래 "입력" 컬럼에만 값을 넣으세요. 주황/빨강 컬럼(L·M·P~V)은 자동 계산되는 수식이니 건드리지 마세요.'],
+      ['── 📦 상품관리 직접 입력하는 법 ──', '아래 "입력" 컬럼에만 값을 넣으세요. 주황/빨강 컬럼(L·M·P~V)은 자동 계산되는 수식이니 건드리지 마세요.'],
       ['A  ItemCode', '큐텐 상품코드(11자리). QSM에서 불러오면 자동으로 채워집니다. 직접 추가도 가능.'],
       ['B  브랜드명(일본어)', '큐텐 표기 브랜드명. 비워도 됩니다.'],
       ['C  한국어 상품명', '내가 알아보는 상품명.'],
@@ -980,7 +982,7 @@ function _createGuideSheet(ss){
       ['X  메모', '자유 메모(예: "중복상품 다른상품으로 대체"). 확장·시트 화면에만 표시되고 QSM에는 반영되지 않습니다.'],
       ['AC 수수료율(%)', '상품별 큐텐 수수료. 비우면 Config 기본값(B3, 13%) 적용.'],
       ['── 자동 계산 (수정 금지) ──', 'L 수수료+포장 / M 총원가 / P 평상시가 / Q 메가포가 / R 메가와리가 / S 판매가환산 / T 총비용 / U 이익 / V 실제마진율(이익÷매출, 결과값) — 위 입력값으로 자동 계산됩니다.'],
-      ['── QSM_Lens_Config 항목 안내 ──', 'B열 숫자만 바꾸면 재배포 없이 즉시 반영됩니다 (유류할증만 예외 — 확장에서 [🔄 유류할증 갱신]을 한 번 눌러야 반영).'],
+      ['── ⚙️ 설정 항목 안내 ──', 'B열 숫자만 바꾸면 재배포 없이 즉시 반영됩니다 (유류할증만 예외 — 확장에서 [🔄 유류할증 갱신]을 한 번 눌러야 반영).'],
       ['B2  환율(1¥=?₩)', '매출 환산용 환율. 판매가·수수료를 ¥→₩로 바꿀 때 씁니다.'],
       ['B3  큐텐 수수료(%)', '상품가에 붙는 수수료율. 상품별로 다르면 Items AC열에 개별 입력.'],
       ['B4  메가포 포인트율(%)', '메가포 이벤트 포인트 적립률 (참고용, 셀러부담 계산은 하드코딩 9.5% 고정).'],
@@ -996,7 +998,7 @@ function _createGuideSheet(ss){
       ['B14 수출신고비(₩)', '★v1.9.2 신설. 건별로 부과되는 수출신고 비용. 대부분 0이면 정상입니다. 총원가에 합산 — 예전엔 이 항목이 시트 계산식에서 통째로 빠져 있던 버그가 있었습니다(v1.9.2에서 수정).'],
       ['── 기존 마진계산기 데이터 옮기기 ──', ''],
       ['1단계', '마진계산기에서 상품코드·상품명·소싱가·무게·마진율 등을 복사합니다.'],
-      ['2단계', 'QSM_Lens_Items 탭의 알맞은 컬럼(위 표 참고) 2행부터 [값만 붙여넣기]로 붙입니다.  (붙여넣기 단축키: Ctrl+Shift+V → "값만")'],
+      ['2단계', '📦 상품관리 탭의 알맞은 컬럼(위 표 참고) 2행부터 [값만 붙여넣기]로 붙입니다.  (붙여넣기 단축키: Ctrl+Shift+V → "값만")'],
       ['3단계', '큐렌즈 확장에서 [🔧 시트 자동 세팅]을 한 번 누르면 수식이 채워져 자동 계산됩니다.'],
       ['⚠️ 주의', '수식 컬럼(L·M·P~V)에는 값을 붙여넣지 마세요. 수식이 덮어써져 계산이 멈춥니다. 실수했으면 [🔧 시트 자동 세팅]을 다시 누르면 복구됩니다.'],
       ['💡 팁', 'ItemCode가 같으면 확장이 같은 행을 알아서 갱신합니다. 직접 추가한 행도 확장의 [📥 시트 불러오기]로 화면에 나타납니다.'],
@@ -1021,7 +1023,7 @@ function _createGuideSheet(ss){
 }
 
 // ─────────────────────────────────────────────────────────────────
-// QSM_Lens_ShipRates — 배대지 요율표 (사용자 입력 + G열 자동 매칭)
+// 🚚 배송비요율 — 배대지 요율표 (사용자 입력 + G열 자동 매칭)
 // ─────────────────────────────────────────────────────────────────
 // 컬럼:
 //   A: 배송사 (예: KSE, MIR REG, EMS)
@@ -1035,10 +1037,10 @@ function _createGuideSheet(ss){
 //   KSE | 0.5 | 1.0 | 6500 | 중형
 //   KSE | 1.0 | 2.0 | 9500 | 대형
 //
-// QSM_Lens_Items의 G열은 F(무게) + H(배송사) 조합으로 자동 매칭
+// 📦 상품관리의 G열은 F(무게) + H(배송사) 조합으로 자동 매칭
 // ─────────────────────────────────────────────────────────────────
 // ═══════════════════════════════════════════════════════════════════
-// QSM_Lens_ShipRates v2 — 배대지 요율표 (KSE/MIR REG/KSE LIGHT 등)
+// 🚚 배송비요율 v2 — 배대지 요율표 (KSE/MIR REG/KSE LIGHT 등)
 // ═══════════════════════════════════════════════════════════════════
 //
 // 구조:
@@ -1058,9 +1060,9 @@ function _createGuideSheet(ss){
 //           → 이어서 확장에서 [🔄 유류할증 갱신] (확장 캐시 refresh)
 // ═══════════════════════════════════════════════════════════════════
 function _createShipRatesSheet(ss) {
-  let sheet = ss.getSheetByName('QSM_Lens_ShipRates');
+  let sheet = ss.getSheetByName('🚚 배송비요율');
   const isNew = !sheet;
-  if (isNew) sheet = ss.insertSheet('QSM_Lens_ShipRates');
+  if (isNew) sheet = ss.insertSheet('🚚 배송비요율');
   else sheet.clear();
 
   // ── 1행: 월별 업데이트 Config (원화로 입력) ──────────────────
@@ -1351,7 +1353,7 @@ function _createShipRatesSheet(ss) {
 
 // ─────────────────────────────────────────────────────────────────
 // ── onEdit 자동 트리거 ────────────────────────────────────────────
-//   QSM_Lens_Items에서 H열(무게) 또는 J열(배송사)을 수정하면
+//   📦 상품관리에서 H열(무게) 또는 J열(배송사)을 수정하면
 //   ShipRates 요율표의 최종금액(G열, 유류할증 포함)을 I열(배대지비용)에 자동 입력.
 //   → I가 채워지면 P~V(평상시가·마진율 등) 수식이 자동 재계산됨.
 //   ※ 이름이 onEdit인 simple trigger라 코드 저장만으로 동작(웹앱 재배포 불필요).
@@ -1360,7 +1362,7 @@ function onEdit(e) {
   try {
     if (!e || !e.range) return;
     const sheet = e.range.getSheet();
-    if (sheet.getName() !== 'QSM_Lens_Items') return;
+    if (sheet.getName() !== '📦 상품관리') return;
     const ss = e.source;
 
     const COL_WEIGHT = 8;    // H 무게(kg)
@@ -1464,7 +1466,7 @@ function _normCarrier(raw) {
 //   D·E·G열은 이제 **사람이 보는 표시용**이다 (수식은 코드와 같은 결과를 내도록 맞춰 둠).
 //
 function _loadShipRateTable(ss) {
-  const sheet = ss.getSheetByName('QSM_Lens_ShipRates');
+  const sheet = ss.getSheetByName('🚚 배송비요율');
   if (!sheet) return { ok: false, error: 'ShipRates 시트 없음' };
 
   const lastRow = sheet.getLastRow();
@@ -1553,8 +1555,8 @@ function _matchShipRate(table, carrier, weightKg) {
 //   ★ dryRun:true 면 세기만 하고 쓰지 않는다. 먼저 미리보기부터 할 것.
 //   ★ 무게(H)만 바꾼다. 배대지(I)는 이후 LENS_RECALC_SHIPFEE로 갱신해야 반영된다.
 function lensMigrateWeight(ss, fromKg, toKg, dryRun) {
-  const sheet = ss.getSheetByName('QSM_Lens_Items');
-  if (!sheet) return { ok: false, error: 'QSM_Lens_Items 시트 없음' };
+  const sheet = ss.getSheetByName('📦 상품관리');
+  if (!sheet) return { ok: false, error: '📦 상품관리 시트 없음' };
 
   const from = parseFloat(fromKg), to = parseFloat(toKg);
   if (!(from > 0) || !(to > 0)) return { ok: false, error: 'fromKg / toKg 가 유효하지 않음' };
@@ -1604,7 +1606,7 @@ function lensMigrateWeight(ss, fromKg, toKg, dryRun) {
 //     빈 칸이면 "아직 입력 안 함"이므로 확장이 계산을 보류하고 경고해야 한다.
 //     조용히 0을 쓰면 유류할증이 통째로 누락돼 마진이 과대 표시된다.
 function lensGetShipConfig(ss) {
-  const sheet = ss.getSheetByName('QSM_Lens_ShipRates');
+  const sheet = ss.getSheetByName('🚚 배송비요율');
   if (!sheet) return { ok: false, error: 'ShipRates 시트 없음 — 시트 초기화를 먼저 실행하세요' };
 
   const cfg = sheet.getRange(1, 1, 1, 6).getValues()[0];
@@ -1622,7 +1624,7 @@ function lensGetShipConfig(ss) {
   // ★ 매출환율(Config!B2) · 큐텐수수료율(Config!B3)도 함께 돌려준다.
   //   시트가 정본이고 확장은 읽어서 캐시만 한다 — 확장에서 손으로 바꿀 수 있게 두면
   //   시트와 갈라져 큐렌즈 마진과 시트 마진이 안 맞는다(유류할증에서 겪은 것과 같은 문제).
-  const conf = ss.getSheetByName('QSM_Lens_Config');
+  const conf = ss.getSheetByName('⚙️ 설정');
   if (!conf) return { ok: false, error: 'Config 시트 없음 — 시트 초기화를 먼저 실행하세요' };
   const exchangeRate = +conf.getRange('B2').getValue() || 0;   // 매출환율 (판매가·수수료 ¥→₩)
   const feeRatePct   = +conf.getRange('B3').getValue() || 0;   // 큐텐 수수료 % (상품가)
@@ -1661,7 +1663,7 @@ function lensGetShipConfig(ss) {
     //   테스트시트만 고치고 있던 사고가 있었다. 눈에 안 보이면 또 반복된다.
     sheetName: ss.getName(),
     sheetId: ss.getId(),
-    itemRows: (function(){ var it = ss.getSheetByName('QSM_Lens_Items'); return it ? Math.max(0, it.getLastRow() - 1) : 0; })(),
+    itemRows: (function(){ var it = ss.getSheetByName('📦 상품관리'); return it ? Math.max(0, it.getLastRow() - 1) : 0; })(),
     fetchedAt: new Date().toISOString(),
   };
 }
@@ -1678,7 +1680,7 @@ function lensGetShipConfig(ss) {
 //     왜 안 바뀌냐고 헤매게 되는 자리다. 살아 있는 척하는 죽은 값은 지운다.
 //     (선편 유류할증 0은 D열 수식이 강제한다 — D1이 아니라 하드코딩된 0이다)
 function lensFixShipRatesFormulas(ss) {
-  const sheet = ss.getSheetByName('QSM_Lens_ShipRates');
+  const sheet = ss.getSheetByName('🚚 배송비요율');
   if (!sheet) return { ok: false, error: 'ShipRates 시트 없음' };
 
   const lastRow = sheet.getLastRow();
@@ -1737,8 +1739,8 @@ function lensGetShipRate(ss, carrier, weightKg) {
 //   ★ 멱등(idempotent): I = f(H무게, J배송사)인 순수 계산이라 같은 구간을 몇 번
 //     다시 돌려도 결과가 같다. 배치 중간에 실패해도 처음부터 다시 돌리면 된다.
 function lensRecalcAllShipFee(ss, startRow, endRow) {
-  const sheet = ss.getSheetByName('QSM_Lens_Items');
-  if (!sheet) return { ok: false, error: 'QSM_Lens_Items 시트 없음' };
+  const sheet = ss.getSheetByName('📦 상품관리');
+  if (!sheet) return { ok: false, error: '📦 상품관리 시트 없음' };
 
   const lastRow   = sheet.getLastRow();
   const totalRows = Math.max(0, lastRow - 1);   // 헤더 제외
@@ -1829,10 +1831,10 @@ function lensRecalcAllShipFee(ss, startRow, endRow) {
 
 // ── LENS_DIAG: 웹훅이 실제로 보는 스프레드시트 상태 진단 ──────────
 // ── (B) 브랜드 일괄 해결 — 미해결 행 조회 ─────────────────────────
-//   QSM_Lens_Items에서 B열(브랜드명)이 비어있는 행을 반환 (수동 입력/미해결 행)
+//   📦 상품관리에서 B열(브랜드명)이 비어있는 행을 반환 (수동 입력/미해결 행)
 function lensBrandPending(ss, limit){
-  const sheet=ss.getSheetByName('QSM_Lens_Items');
-  if(!sheet) return {ok:false,error:'QSM_Lens_Items 시트 없음'};
+  const sheet=ss.getSheetByName('📦 상품관리');
+  if(!sheet) return {ok:false,error:'📦 상품관리 시트 없음'};
   const lastRow=sheet.getLastRow();
   if(lastRow<2) return {ok:true,rows:[]};
   // A(itemCode), B(brand), C(koreanName) 한 번에 읽기
@@ -1853,8 +1855,8 @@ function lensBrandPending(ss, limit){
 // ── (B) 브랜드 일괄 해결 — 결과 기록 + 미해결 빨간 표시 ────────────
 //   resolved: [{row, brandJa, brandNo}]  /  unresolved: [row, ...]
 function lensBrandApply(ss, resolved, unresolved){
-  const sheet=ss.getSheetByName('QSM_Lens_Items');
-  if(!sheet) return {ok:false,error:'QSM_Lens_Items 시트 없음'};
+  const sheet=ss.getSheetByName('📦 상품관리');
+  if(!sheet) return {ok:false,error:'📦 상품관리 시트 없음'};
   if(sheet.getRange(1,28).getValue()==='') _setCell(sheet,1,28,'브랜드코드');
   let okCnt=0, redCnt=0;
   (resolved||[]).forEach(r=>{
@@ -1874,7 +1876,7 @@ function lensBrandApply(ss, resolved, unresolved){
 function lensDiag(ss) {
   const info = { ok:true, gasVersion: GAS_VERSION, sheetId: SHEET_ID, spreadsheetName: '', sheets: {} };
   try { info.spreadsheetName = ss.getName(); } catch(e) {}
-  ['QSM_Lens_Items','QSM_Lens_Config','QSM_Lens_Bundles','QSM_Lens_ShipRates'].forEach(nm=>{
+  ['📦 상품관리','⚙️ 설정','🎁 기획세트','🚚 배송비요율'].forEach(nm=>{
     const sh = ss.getSheetByName(nm);
     info.sheets[nm] = sh ? Math.max(sh.getLastRow()-1,0) : '시트없음';
   });
@@ -1887,8 +1889,8 @@ function lensDiag(ss) {
 //  배포 후 마진율 검증(#ERROR! 스캔 · 3곳 대조)에는 이 액션이 필요하다.
 //  errors[] = 오류 문자열(#ERROR!, #REF!, #DIV/0!, #VALUE! …)이 뜬 셀 목록.
 function lensAuditMargin(ss){
-  const sheet = ss.getSheetByName('QSM_Lens_Items');
-  if(!sheet) return {ok:false, error:'QSM_Lens_Items 시트를 찾을 수 없음'};
+  const sheet = ss.getSheetByName('📦 상품관리');
+  if(!sheet) return {ok:false, error:'📦 상품관리 시트를 찾을 수 없음'};
   const lastRow = sheet.getLastRow();
   if(lastRow < 2) return {ok:true, rows:[], errors:[]};
 
@@ -1922,8 +1924,8 @@ function lensAuditMargin(ss){
 //  440행 × 6수식 = 2,640회 setFormula → 6분 제한에 걸릴 수 있으므로
 //  startRow/endRow 로 나눠 호출할 수 있게 열어둔다.
 function lensReapplyFormulas(ss, startRow, endRow){
-  const sheet = ss.getSheetByName('QSM_Lens_Items');
-  if(!sheet) return {ok:false, error:'QSM_Lens_Items 시트를 찾을 수 없음'};
+  const sheet = ss.getSheetByName('📦 상품관리');
+  if(!sheet) return {ok:false, error:'📦 상품관리 시트를 찾을 수 없음'};
 
   const lastRow = sheet.getLastRow();
   if(lastRow < 2) return {ok:true, rows:0, msg:'데이터 행 없음'};
@@ -1974,17 +1976,17 @@ function _clearSheetFilter(sheet){
 
 // ── 수식 삽입 헬퍼 v1.5b ─────────────────────────────────────────
 function _insertFormulas15b(sheet,startRow,endRow){
-  const EXCH=`'QSM_Lens_Config'!$B$2`, FEE=`'QSM_Lens_Config'!$B$3`;
-  const PON=`'QSM_Lens_Config'!$B$4`,  WR=`'QSM_Lens_Config'!$B$5`;
-  const WF=`'QSM_Lens_Config'!$B$6`,   WS=`'QSM_Lens_Config'!$B$7`;
-  const PACK=`'QSM_Lens_Config'!$B$8`, VAT=`'QSM_Lens_Config'!$B$9`;
-  const DMR=`'QSM_Lens_Config'!$B$10`;
+  const EXCH=`'⚙️ 설정'!$B$2`, FEE=`'⚙️ 설정'!$B$3`;
+  const PON=`'⚙️ 설정'!$B$4`,  WR=`'⚙️ 설정'!$B$5`;
+  const WF=`'⚙️ 설정'!$B$6`,   WS=`'⚙️ 설정'!$B$7`;
+  const PACK=`'⚙️ 설정'!$B$8`, VAT=`'⚙️ 설정'!$B$9`;
+  const DMR=`'⚙️ 설정'!$B$10`;
   // ★ 배송비 수수료율(B11) — 상품 요율(FEE/B3)과 다른 값. 사본1과 글자 그대로 동일해야 함.
-  const SFEE=`'QSM_Lens_Config'!$B$11`;
+  const SFEE=`'⚙️ 설정'!$B$11`;
   // ★ v1.9.2: 사본1(_lensSaveItems)과 글자 그대로 동일해야 함 — 국내배송비·포장대행비 시트 단일소스화 + 수출신고비 추가.
-  const AGENT=`IF(OR('QSM_Lens_Config'!$B$13="",'QSM_Lens_Config'!$B$13=0),${GAS_PACK_AGENT_KRW},'QSM_Lens_Config'!$B$13)`;
-  const DOM=`IF(OR('QSM_Lens_Config'!$B$12="",'QSM_Lens_Config'!$B$12=0),${GAS_DOMESTIC_SHIP_KRW},'QSM_Lens_Config'!$B$12)`;
-  const EXPD=`IF('QSM_Lens_Config'!$B$14="",0,'QSM_Lens_Config'!$B$14)`;
+  const AGENT=`IF(OR('⚙️ 설정'!$B$13="",'⚙️ 설정'!$B$13=0),${GAS_PACK_AGENT_KRW},'⚙️ 설정'!$B$13)`;
+  const DOM=`IF(OR('⚙️ 설정'!$B$12="",'⚙️ 설정'!$B$12=0),${GAS_DOMESTIC_SHIP_KRW},'⚙️ 설정'!$B$12)`;
+  const EXPD=`IF('⚙️ 설정'!$B$14="",0,'⚙️ 설정'!$B$14)`;
 
   // ★ 배치 기록 — 예전엔 행마다 setFormula를 9번 불렀다(440행 → 약 4,000회 API 호출).
   //   배대지 재계산에서 잡았던 N+1과 같은 함정으로, 30초 웹훅 타임아웃에 걸린다.
@@ -2043,21 +2045,21 @@ function _insertFormulas15b(sheet,startRow,endRow){
 
 
 // ─────────────────────────────────────────────────────────────────
-// LENS_KEYWORD_SAVE — 키워드 수집 결과를 QSM_Lens_Keywords 시트에 저장
+// LENS_KEYWORD_SAVE — 키워드 수집 결과를 🔑 키워드 시트에 저장
 // ─────────────────────────────────────────────────────────────────
-// QSM_Lens_Keywords 컬럼 (8컬럼 A~H):
+// 🔑 키워드 컬럼 (8컬럼 A~H):
 //   A: 키워드   B: 카테고리(한국어)   C: 카테고리(일본어)
 //   D: 언어(ja/ko/en)   E: 소싱 상품명   F: 소싱처URL
 //   G: 등록일시   H: 카테고리Key
 // ─────────────────────────────────────────────────────────────────
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// 키워드 관리 (QSM_Lens_Keywords, 14컬럼) — v1.7.0 신버전 통합
+// 키워드 관리 (🔑 키워드, 14컬럼) — v1.7.0 신버전 통합
 //   LENS_KEYWORD_SAVE / LENS_KEYWORD_GET / LENS_KEYWORD_SET
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 function lensKeywordSave(ss, rows, productName) {
   if (!rows || !rows.length) return { ok: false, error: '저장할 키워드 없음' };
   try {
-    var sheet = ss.getSheetByName('QSM_Lens_Keywords');
+    var sheet = ss.getSheetByName('🔑 키워드');
     if (!sheet) sheet = _createKeywordSheet(ss);
 
     // ── 시트 기존 데이터 로드 ──
@@ -2157,9 +2159,9 @@ function lensKeywordSave(ss, rows, productName) {
 
 function lensKeywordGet(ss) {
   try {
-    var sheet = ss.getSheetByName('QSM_Lens_Keywords');
+    var sheet = ss.getSheetByName('🔑 키워드');
     if (!sheet || sheet.getLastRow() <= 1)
-      return { ok: true, keywords: [], msg: 'QSM_Lens_Keywords 시트가 비어있습니다' };
+      return { ok: true, keywords: [], msg: '🔑 키워드 시트가 비어있습니다' };
 
     var data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 14).getValues();
     var keywords = data
@@ -2196,7 +2198,7 @@ function lensKeywordSet(ss, keywords) {
   if (!Array.isArray(keywords))
     return { ok: false, error: 'keywords 배열 필요' };
   try {
-    var sheet = ss.getSheetByName('QSM_Lens_Keywords');
+    var sheet = ss.getSheetByName('🔑 키워드');
     if (!sheet) sheet = _createKeywordSheet(ss);
 
     var lastRow = sheet.getLastRow();
@@ -2239,10 +2241,10 @@ function lensKeywordSet(ss, keywords) {
 }
 
 function _createKeywordSheet(ss) {
-  var sheet = ss.getSheetByName('QSM_Lens_Keywords');
+  var sheet = ss.getSheetByName('🔑 키워드');
   if (sheet) return sheet;
 
-  sheet = ss.insertSheet('QSM_Lens_Keywords');
+  sheet = ss.insertSheet('🔑 키워드');
   var headers = [
     'ID', '키워드(일본어)', '한국어', '영어',
     '대카테고리', '중카테고리', '속성태그',
@@ -2296,7 +2298,7 @@ function _createKeywordSheet(ss) {
 
 
 // ═══════════════════════════════════════════════════════════════════
-// ★ v1.6 — QSM_Lens_Bundles : 기획세트 구성품 관리 시트
+// ★ v1.6 — 🎁 기획세트 : 기획세트 구성품 관리 시트
 // ═══════════════════════════════════════════════════════════════════
 //
 // 구조 (10컬럼 A~J):
@@ -2317,9 +2319,9 @@ function _createKeywordSheet(ss) {
 //  - 시트에서 직접 편집 가능 (열려있는 행 추가/수정)
 // ═══════════════════════════════════════════════════════════════════
 function _createBundlesSheet(ss) {
-  let sheet = ss.getSheetByName('QSM_Lens_Bundles');
+  let sheet = ss.getSheetByName('🎁 기획세트');
   const isNew = !sheet;
-  if (isNew) sheet = ss.insertSheet('QSM_Lens_Bundles');
+  if (isNew) sheet = ss.insertSheet('🎁 기획세트');
 
   // 헤더 (이미 있으면 덮어쓰지 않음)
   if (isNew || sheet.getLastRow() === 0) {
@@ -2355,7 +2357,7 @@ function _createBundlesSheet(ss) {
 // ── LENS_BUNDLE_LOAD : 모든 구성품 로드 ─────────────────────
 //   반환 { ok, bundles: { '1154945768': [{name, url, ...}, ...], ... } }
 function lensBundleLoad(ss) {
-  const sheet = ss.getSheetByName('QSM_Lens_Bundles') || _createBundlesSheet(ss);
+  const sheet = ss.getSheetByName('🎁 기획세트') || _createBundlesSheet(ss);
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return { ok: true, bundles: {} };
   const rows = sheet.getRange(2, 1, lastRow - 1, 10).getValues();
@@ -2387,7 +2389,7 @@ function lensBundleLoad(ss) {
 function lensBundleSave(ss, qsmCode, components) {
   const code = String(qsmCode || '').trim();
   if (!code) return { ok: false, error: '세트QSM코드 누락' };
-  const sheet = ss.getSheetByName('QSM_Lens_Bundles') || _createBundlesSheet(ss);
+  const sheet = ss.getSheetByName('🎁 기획세트') || _createBundlesSheet(ss);
   // 1) 기존 해당 세트 행 모두 삭제
   const lastRow = sheet.getLastRow();
   if (lastRow >= 2) {
@@ -2424,7 +2426,7 @@ function lensBundleSave(ss, qsmCode, components) {
 function lensBundleDelete(ss, qsmCode) {
   const code = String(qsmCode || '').trim();
   if (!code) return { ok: false, error: '세트QSM코드 누락' };
-  const sheet = ss.getSheetByName('QSM_Lens_Bundles');
+  const sheet = ss.getSheetByName('🎁 기획세트');
   if (!sheet) return { ok: true, deleted: 0 };
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return { ok: true, deleted: 0 };
@@ -2445,7 +2447,7 @@ function lensBundleAddComponent(ss, qsmCode, component) {
   const code = String(qsmCode || '').trim();
   if (!code) return { ok: false, error: '세트QSM코드 누락' };
   if (!component || !component.name) return { ok: false, error: '구성품명 누락' };
-  const sheet = ss.getSheetByName('QSM_Lens_Bundles') || _createBundlesSheet(ss);
+  const sheet = ss.getSheetByName('🎁 기획세트') || _createBundlesSheet(ss);
 
   // 현재 해당 세트의 마지막 순번 조회
   const lastRow = sheet.getLastRow();
@@ -2478,7 +2480,7 @@ function lensBundleAddComponent(ss, qsmCode, component) {
 
 // ── 헬퍼: Items 시트의 Z(상품종류), AA(구성품수) 동기화 ──────
 function _updateItemBundleMeta(ss, qsmCode, type, count) {
-  const sheet = ss.getSheetByName('QSM_Lens_Items');
+  const sheet = ss.getSheetByName('📦 상품관리');
   if (!sheet) return;
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return;
@@ -2530,16 +2532,16 @@ function _saveBundleFromQ10Auto(ss, itemCode, bundleInfo) {
 
 /* ════════════════════════════════════════════════════════
    정산 관리 (v1.6.2) — 3개 시트 연동
-   - QSM_Lens_Settle      : 주문별 손익
-   - QSM_Lens_Tax         : 세금계산서(매입 증빙)
-   - QSM_Lens_AgencyRate  : 대행지 구간 요율표
+   - 💰 주문정산      : 주문별 손익
+   - 🧾 세금계산서         : 세금계산서(매입 증빙)
+   - 📋 대행요율  : 대행지 구간 요율표
    ════════════════════════════════════════════════════════ */
 
 // ── 시트 헬퍼 ──
 function _settleSheet(ss) {
-  let s = ss.getSheetByName('QSM_Lens_Settle');
+  let s = ss.getSheetByName('💰 주문정산');
   if (!s) {
-    s = ss.insertSheet('QSM_Lens_Settle');
+    s = ss.insertSheet('💰 주문정산');
     s.appendRow(['주문번호','주문일','월','상품명','상품코드','seller_code',
                  '판매가(엔)','판매가(원)','수수료(원)','소싱가(원)',
                  '배송대행비(원)','포장대행비(원)','부가세환급(원)','순이익(원)','메모']);
@@ -2549,9 +2551,9 @@ function _settleSheet(ss) {
   return s;
 }
 function _taxSheet(ss) {
-  let s = ss.getSheetByName('QSM_Lens_Tax');
+  let s = ss.getSheetByName('🧾 세금계산서');
   if (!s) {
-    s = ss.insertSheet('QSM_Lens_Tax');
+    s = ss.insertSheet('🧾 세금계산서');
     s.appendRow(['ID','발행일','월','거래처','구분','공급가액(원)','부가세(원)','합계(원)','품목','메모']);
     s.getRange(1,1,1,10).setBackground('#22223a').setFontColor('#fff').setFontWeight('bold');
     s.setFrozenRows(1);
@@ -2559,9 +2561,9 @@ function _taxSheet(ss) {
   return s;
 }
 function _agencyRateSheet(ss) {
-  let s = ss.getSheetByName('QSM_Lens_AgencyRate');
+  let s = ss.getSheetByName('📋 대행요율');
   if (!s) {
-    s = ss.insertSheet('QSM_Lens_AgencyRate');
+    s = ss.insertSheet('📋 대행요율');
     s.appendRow(['대행지','종류','무게상한(kg)','요금(원)','메모']);
     s.getRange(1,1,1,5).setBackground('#22223a').setFontColor('#fff').setFontWeight('bold');
     s.setFrozenRows(1);
@@ -2846,7 +2848,7 @@ function lensDailySettleSummary(ss, year, month){
      NO_SOURCE_PRICE Items엔 있으나 소싱가가 빈값 → 소싱가만 받으면 됨(무게·배송사는 시트 값 사용)
    ═════════════════════════════════════════════════════════════════════ */
 function _dsettleItemsMap(ss){
-  const it = ss.getSheetByName('QSM_Lens_Items');
+  const it = ss.getSheetByName('📦 상품관리');
   const map = {};
   if(!it) return map;
   const last = it.getLastRow();
@@ -2893,7 +2895,7 @@ function lensDsettleNaApply(ss, rows){
   try{
     const s = _dailySettleSheet(ss);
     _clearSheetFilter(s);
-    const it = ss.getSheetByName('QSM_Lens_Items');
+    const it = ss.getSheetByName('📦 상품관리');
     const imap = _dsettleItemsMap(ss);
     let updated=0, itemsUpdated=0; const mismatched=[], itemsMissing=[];
     (rows||[]).forEach(r=>{
@@ -3024,9 +3026,51 @@ function lensTaxDelete(ss, id) {
    ════════════════════════════════════════════════════════ */
 function 정산시트_생성() {
   const ss = SpreadsheetApp.openById(SHEET_ID);
-  _settleSheet(ss);       // QSM_Lens_Settle
-  _taxSheet(ss);          // QSM_Lens_Tax
-  _agencyRateSheet(ss);   // QSM_Lens_AgencyRate (기본 요율 포함)
-  Logger.log('✅ 정산 시트 3개 생성 완료: QSM_Lens_Settle, QSM_Lens_Tax, QSM_Lens_AgencyRate');
+  _settleSheet(ss);       // 💰 주문정산
+  _taxSheet(ss);          // 🧾 세금계산서
+  _agencyRateSheet(ss);   // 📋 대행요율 (기본 요율 포함)
+  Logger.log('✅ 정산 시트 3개 생성 완료: 💰 주문정산, 🧾 세금계산서, 📋 대행요율');
   return '정산 시트 3개 생성 완료';
+}
+
+/* ════════════════════════════════════════════════════════
+   ★ v1.9.2: 시트 탭 이름을 한글로 변경 (1회성 마이그레이션)
+   → script.google.com 에서 이 함수 선택 후 ▶ 실행 (또는 LENS_RENAME_SHEETS_KO 액션)
+
+   ⚠️ setName()만 호출한다 — 셀 내용·수식·서식은 전혀 안 건드린다. 데이터 손실 위험 없음.
+   ⚠️ lensInitSheets()에 넣지 않은 이유: lensInitSheets는 Config를 clear()하고 기본값으로
+      재작성한다(기존 관행) — 이름만 바꾸려는 작업에 그 부작용을 끼워 넣으면 안 된다.
+   ★ 멱등적: 이미 새 이름이거나 옛 이름 시트가 없으면 조용히 건너뛴다. 여러 번 실행해도 안전.
+   ★ 반드시 GAS 재배포(v1.9.2) 후에 실행할 것 — 그래야 이후 코드가 새 이름으로 찾는다.
+   ════════════════════════════════════════════════════════ */
+var SHEET_NAME_MIGRATIONS_KO = [
+  ['QSM_Lens_Items',       '📦 상품관리'],
+  ['QSM_Lens_Config',      '⚙️ 설정'],
+  ['QSM_Lens_ShipRates',   '🚚 배송비요율'],
+  ['QSM_Lens_Bundles',     '🎁 기획세트'],
+  ['QSM_Lens_Keywords',    '🔑 키워드'],
+  ['QSM_Lens_Settle',      '💰 주문정산'],
+  ['QSM_Lens_Tax',         '🧾 세금계산서'],
+  ['QSM_Lens_AgencyRate',  '📋 대행요율'],
+];
+function lensRenameSheetsKorean(ss) {
+  const renamed = [], skipped = [];
+  SHEET_NAME_MIGRATIONS_KO.forEach(([oldName, newName]) => {
+    try {
+      const already = ss.getSheetByName(newName);
+      if (already) { skipped.push(newName + '(이미 완료)'); return; }
+      const old = ss.getSheetByName(oldName);
+      if (!old) { skipped.push(oldName + '(시트 없음)'); return; }
+      old.setName(newName);
+      renamed.push(oldName + ' → ' + newName);
+    } catch (e) { skipped.push(oldName + '(실패: ' + e.message + ')'); }
+  });
+  return { ok: true, renamed, skipped };
+}
+function 시트이름_한글로_변경() {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  const r = lensRenameSheetsKorean(ss);
+  Logger.log('✅ 이름 변경: ' + JSON.stringify(r.renamed));
+  Logger.log('⏭️ 건너뜀: ' + JSON.stringify(r.skipped));
+  return r;
 }
