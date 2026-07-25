@@ -315,8 +315,9 @@ function saveRatesToStorage() {
       megawariSellerRate: r.megawariSellerRate,
     });
     await storageSet({ calcSettings: next });
-    _calcCosts = next;                       // costInputs()가 읽는 캐시도 갱신
-    log(`요율 저장됨 (목표마진 ${r.marginRate}%) · 환율/수수료는 시트 정본`, 'ok');
+    _calcCosts = next;                       // ★ v1.9.32: costInputs()는 더 이상 안 읽음(QC로 전환).
+                                              //   팝업(popup.js) 프리필용으로만 calcSettings를 유지.
+    log(`요율 저장됨 (목표마진 ${r.marginRate}%) · 환율/수수료/포장·배송비는 시트 정본`, 'ok');
   }, 600);
 }
 
@@ -342,17 +343,18 @@ function rateFor(it, r) {
   return (it && +it.qFeeRate > 0) ? { ...r, qFeeRate: +it.qFeeRate } : r;
 }
 
-// ★ 정본 비용 기준값 — calcSettings에서 로드(loadRatesFromSettings), 없으면 QM.DEFAULTS.
-//   큐렌즈 시트에는 국내배송비·포장대행비 컬럼이 없으므로 설정값을 공통 적용한다.
+// ★ v1.9.32: 정본 비용 기준값 — 시트 Config!B8/B12/B13/B14가 정본(QC 캐시로 조회).
+//   예전엔 chrome.storage(calcSettings)에서 읽었는데, GAS 시트 수식(M/T열)은 다른 저장소
+//   (Config!B8 또는 하드코딩 상수)를 써서 큐렌즈 화면과 시트 저장 총원가가 이중출처로 갈렸다
+//   (실측: 격차 정확히 고정 ₩ — 수출신고비는 시트 수식에서 아예 누락돼 있었다). 이제 셋 다
+//   QC(common/ship_config.js)를 거쳐 시트에서만 읽는다 — calcSettings는 더 이상 안 쓴다.
 let _calcCosts = null;
 function costInputs() {
-  const c = _calcCosts || {};
-  const pick = (v, d) => (v != null && isFinite(+v) ? +v : d);
   return {
-    domesticShipKrw:   pick(c.shippingCost,   QM.DEFAULTS.domesticShipKrw),
-    packCostKrw:       pick(c.packCost,       QM.DEFAULTS.packCostKrw),
-    packAgentCostKrw:  pick(c.packAgentCost,  QM.DEFAULTS.packAgentCostKrw),
-    exportDeclCostKrw: pick(c.exportDeclCost, QM.DEFAULTS.exportDeclCostKrw),
+    domesticShipKrw:   QC.domesticShipKrw(),
+    packCostKrw:       QC.packCostKrw(),
+    packAgentCostKrw:  QC.packAgentCostKrw(),
+    exportDeclCostKrw: QC.exportDeclCostKrw(),
   };
 }
 
@@ -5667,7 +5669,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   const cfg = await storageGet(['calcSettings']);
-  _calcCosts = cfg.calcSettings || {};   // ★ 정본 비용 기준값 (costInputs)
+  _calcCosts = cfg.calcSettings || {};   // ★ v1.9.32: costInputs()는 QC(시트)로 전환됨 — 이제 미사용, 호환 유지용
 
   // ★ 환율·수수료율은 **시트가 정본** (Config!B2 / B3) — QC 캐시에서 읽어 표시만 한다.
   //   입력칸은 읽기 전용이다. 확장에서 고칠 수 있게 두면 시트와 갈라져 큐렌즈 마진과

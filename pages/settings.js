@@ -1504,6 +1504,37 @@ async function _refreshFuelSurcharge() {
   const fee = document.getElementById('setQFeeRate');
   if (ex)  ex.value  = QC.exchangeRate();
   if (fee) fee.value = QC.feeRatePct();
+  _syncCostFieldsFromSheet();
+}
+
+/* ★ v1.9.2: 포장비·국내배송비·포장대행비·수출신고비 — 시트 Config!B8/B12/B13/B14가 정본.
+   예전엔 이 입력칸에 손으로 넣은 값이 calcSettings에 저장돼 GAS 시트 수식(하드코딩 상수/B8)과
+   서로 다른 저장소가 됐고, 그 격차만큼 큐렌즈 화면 총원가와 시트 저장 총원가가 갈렸다.
+   이제 화면은 읽기 전용이고, QC(시트) 값을 calcSettings에도 함께 적어 둔다 —
+   popup.js(큐토)는 여전히 calcSettings에서 프리필하므로 이 미러링이 없으면 그 화면만 옛값에 멈춘다. */
+function _syncCostFieldsFromSheet() {
+  const set = (id, v) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.value = v; el.readOnly = true;
+    el.title = '시트 Config 셀이 정본입니다. 시트에서 고치고 [🔄 시트에서 갱신]을 누르세요.';
+  };
+  set('setDomesticShipping', QC.domesticShipKrw());
+  set('setPackCost',         QC.packCostKrw());
+  set('setPackAgentCost',    QC.packAgentCostKrw());
+  set('setExportDeclCost',   QC.exportDeclCostKrw());
+
+  // ★ calcSettings에도 미러링 — popup.js(큐토)가 여기서 프리필을 읽는다.
+  chrome.storage.local.get(['calcSettings'], d => {
+    const cur = d.calcSettings || {};
+    const next = Object.assign({}, cur, {
+      shippingCost:   QC.domesticShipKrw(),
+      packCost:       QC.packCostKrw(),
+      packAgentCost:  QC.packAgentCostKrw(),
+      exportDeclCost: QC.exportDeclCostKrw(),
+    });
+    chrome.storage.local.set({ calcSettings: next });
+  });
 }
 
 document.getElementById('fuelSurchargeRefreshBtn')?.addEventListener('click', _refreshFuelSurcharge);
@@ -1516,6 +1547,7 @@ QC.loadFromStorage().then(() => {
   const fee = document.getElementById('setQFeeRate');
   if (ex)  ex.value  = QC.exchangeRate();
   if (fee) fee.value = QC.feeRatePct();
+  _syncCostFieldsFromSheet();
 });
 
 // ════════════════════════════════════════════════
@@ -1529,10 +1561,15 @@ document.getElementById('setCalcSaveBtn')?.addEventListener('click', () => {
     // ★ exchangeRate / qFeeRate는 저장하지 않는다 — 시트(Config!B2 / B3)가 정본이다.
     //   확장에도 저장해 두면 두 값이 갈라져 큐토·큐렌즈 마진과 시트 마진이 안 맞는다
     //   (유류할증에서 겪은 이중출처 문제와 같다). 화면 입력칸은 읽기 전용 표시다.
-    shippingCost:    getNum('setDomesticShipping') || 1000,   // 국내배송비
-    packCost:        getNum('setPackCost') || 500,            // 포장비
-    packAgentCost:   getNum('setPackAgentCost') || 1000,      // 포장대행비
-    exportDeclCost:  getNum('setExportDeclCost') || 0,        // 수출신고비
+    // ★ v1.9.2: shippingCost/packCost/packAgentCost/exportDeclCost도 같은 이유로 화면에서는
+    //   더 이상 편집하지 않는다 — 시트 Config!B8/B12/B13/B14가 정본이다. 다만 이 저장 버튼은
+    //   calcSettings 전체를 덮어쓰므로(merge 아님), 여기서 빼면 저장할 때마다 값이 지워져
+    //   popup.js(큐토) 프리필이 깨진다. 그래서 QC 값을 그대로 다시 적어 넣는다(입력칸은 읽기전용
+    //   이라 어차피 QC 값과 같다) — 손으로 바꾼 값이 저장될 여지는 없다.
+    shippingCost:    QC.domesticShipKrw(),
+    packCost:        QC.packCostKrw(),
+    packAgentCost:   QC.packAgentCostKrw(),
+    exportDeclCost:  QC.exportDeclCostKrw(),
     // ⚠️ 소비세는 큐텐 표기 수수료율에 이미 포함됨(정산서 실측). 0 이외 값 금지.
     consumptionTaxRate: 0,
     defaultCarrier:  document.getElementById('setDefaultCarrier')?.value || 'KSE',
@@ -1562,10 +1599,10 @@ chrome.storage.local.get(['calcSettings'], d => {
     if (fee) { fee.value = QC.feeRatePct();   fee.readOnly = true;
                fee.title = '시트 Config!B3이 정본입니다. 시트에서 고치고 [🔄 시트에서 갱신]을 누르세요.'; }
   }
-  setVal('setDomesticShipping', s.shippingCost);
-  setVal('setPackCost', s.packCost);
-  setVal('setPackAgentCost', s.packAgentCost);
-  setVal('setExportDeclCost', s.exportDeclCost);
+  // ★ v1.9.2: 국내배송비·포장비·포장대행비·수출신고비는 시트 Config!B8/B12/B13/B14가 정본이라
+  //   calcSettings(s.shippingCost 등)로 채우지 않는다 — _syncCostFieldsFromSheet()가 QC 값으로
+  //   읽기 전용 표시한다(이 콜백보다 먼저/나중에 실행되든 상관없이 항상 QC 값으로 수렴).
+  _syncCostFieldsFromSheet();
   setVal('setConsumptionTaxRate', s.consumptionTaxRate);
   if (s.defaultCarrier) document.getElementById('setDefaultCarrier').value = s.defaultCarrier;
   setVal('setMegaponRate', s.megaponRate);

@@ -91,6 +91,12 @@
       exchangeRate:   +res.exchangeRate || 0,     // Config!B2   — 매출 ¥→₩ (★ 시트가 정본)
       feeRatePct:     +res.feeRatePct || 0,       // Config!B3
       shipFeeRatePct: +res.shipFeeRatePct || 0,   // Config!B11 — 배송비 수수료율(상품과 다름)
+      // ★ v1.9.2: 포장비·국내배송비·포장대행비·수출신고비 — 예전엔 확장 chrome.storage(calcSettings)에만
+      //   있어서 GAS 시트 수식(하드코딩 상수/Config!B8)과 이중출처였다. 이제 넷 다 시트 Config 셀이 정본.
+      packCostKrw:       +res.packCostKrw || 0,        // Config!B8  — 포장비
+      domesticShipKrw:   +res.domesticShipKrw || 0,    // Config!B12 — 국내배송비
+      packAgentCostKrw:  +res.packAgentCostKrw || 0,   // Config!B13 — 포장대행비
+      exportDeclCostKrw: +res.exportDeclCostKrw || 0,  // Config!B14 — 수출신고비 (명시적 0이 정상값)
       // ★ **GAS가 실제로 붙어 있는 시트의 정체.** 값이 아니라 신원(identity)이다.
       //   GAS의 SHEET_ID가 테스트시트를 가리킨 채 배포돼, 사장님이 프로덕션을 고치고 있다고
       //   믿으며 몇 시간 동안 테스트시트만 고친 사고가 있었다. 시트는 겉보기가 똑같아서
@@ -180,6 +186,37 @@
   QC.shipFeeRatePct = function () {
     if (QC.ready() && _cache.shipFeeRatePct > 0) return _cache.shipFeeRatePct;
     return (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.shipFeeRatePct : 10;
+  };
+
+  /* ── v1.9.2: 포장비·국내배송비·포장대행비·수출신고비 — 시트 Config!B8/B12/B13/B14가 정본 ──
+     예전엔 확장 설정 화면(calcSettings, chrome.storage)에만 있어서 GAS 시트 수식과
+     서로 다른 저장소를 썼다(포장비는 Config!B8 vs calcSettings.packCost, 국내배송비·포장대행비는
+     GAS 하드코딩 상수 vs calcSettings). 설정을 바꾸거나 시트 셀을 바꾸면 그 즉시 큐렌즈 화면과
+     시트 저장값이 갈라졌다 — 유류할증에서 겪은 것과 같은 구조의 문제. */
+
+  /** 포장비(₩) — 시트 Config!B8 */
+  QC.packCostKrw = function () {
+    if (QC.ready() && _cache.packCostKrw > 0) return _cache.packCostKrw;
+    return (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.packCostKrw : 500;
+  };
+
+  /** 국내배송비(₩) — 시트 Config!B12 */
+  QC.domesticShipKrw = function () {
+    if (QC.ready() && _cache.domesticShipKrw > 0) return _cache.domesticShipKrw;
+    return (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.domesticShipKrw : 1000;
+  };
+
+  /** 포장대행비(₩) — 시트 Config!B13 */
+  QC.packAgentCostKrw = function () {
+    if (QC.ready() && _cache.packAgentCostKrw > 0) return _cache.packAgentCostKrw;
+    return (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.packAgentCostKrw : 1000;
+  };
+
+  /** 수출신고비(₩) — 시트 Config!B14. ⚠️ 0이 정상값(대부분 무해당)이라 위 셋과 달리
+   *  "0이면 시트 미확인"으로 취급하지 않는다 — 시트를 못 읽었을 때만 폴백(QM.DEFAULTS=0)한다. */
+  QC.exportDeclCostKrw = function () {
+    if (QC.ready()) return _cache.exportDeclCostKrw;
+    return (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.exportDeclCostKrw : 0;
   };
 
   function _mismatch(sheetVal, codeVal) {

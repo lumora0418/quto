@@ -1,5 +1,5 @@
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// Q10 Auto + QLens 통합 Google Apps Script v1.9.0 (일일정산: 가주문 즉시기록 ADD · CSV 대조 확정 RECONCILE · 과거 소급 BACKFILL · 년월 조회 SUMMARY | v1.8.8: 대량 쓰기 전 필터 자동 해제)
+// Q10 Auto + QLens 통합 Google Apps Script v1.9.2 (총원가 수출신고비 누락 수정 + 국내배송비·포장대행비 시트 단일소스화 Config!B12/B13/B14 | v1.9.1: 배송비 수수료율 이원화 Config!B11 + 수수료 round 통일 · 갈래A | v1.9.0 일일정산: ADD/RECONCILE/BACKFILL/SUMMARY | v1.8.8: 대량 쓰기 전 필터 자동 해제)
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 //
 // QSM_Lens_Items — 23컬럼 (A~W) / 마진계산기ver3 구조 기반
@@ -33,18 +33,22 @@
 //   확장은 프로덕션에 쓴다고 믿으며 테스트시트만 고친다 (실제로 겪었다).
 //   그래서 플레이스홀더를 두지 않고 정본 ID를 박아 둔다.
 //   이 값이 무엇이든 LENS_GET_SHIPCONFIG가 시트 이름을 돌려주므로 화면에서 확인할 수 있다.
-const SHEET_ID  = '__SHEET_ID_REMOVED__';   // [루모라]상품관리시트
+const SHEET_ID  = '__SHEET_ID_REMOVED__';   // [루모라]상품관리시트 (프로덕션)
 // ★ 배포 반영 확인용 버전 문자열. `🩺 시트 확인`이 이 값을 화면에 찍는다.
 //   붙여넣고 저장만 하면 안 바뀐다 — "새 버전"으로 배포해야 이 숫자가 올라간다.
 //   화면에 뜬 값이 아래와 다르면 = 아직 옛 배포. (프로젝트가 2개였던 사고를 이걸로 잡는다)
-const GAS_VERSION = 'v1.9.0';
+const GAS_VERSION = 'v1.9.2';   // ★ v1.9.2: 총원가 수출신고비 누락 수정 + 국내배송비·포장대행비 시트 단일소스화(Config!B12/B13/B14)
+                                 //   (v1.9.1: 배송비 수수료율 이원화(Config!B11) + 수수료 반올림 round 통일 · 갈래A)
 const SHEET_TAB = '상품관리';
 
 // ★ 마진 정본 상수 — common/margin.js 의 QM.DEFAULTS 와 반드시 일치시킬 것.
-//   QSM_Lens_Items 시트에 전용 열이 없어 수식에 상수로 더한다.
-//   (포장비는 Config B8, 부가세환급율은 Config B9 를 참조하므로 여기 없음)
-const GAS_PACK_AGENT_KRW    = 1000;  // 포장대행비 ₩
-const GAS_DOMESTIC_SHIP_KRW = 1000;  // 국내배송비 ₩
+//   QSM_Lens_Items 시트에 전용 열이 없어 수식에 더한다.
+//   ★ v1.9.2: 국내배송비·포장대행비도 포장비(B8)처럼 Config 시트 셀(B12/B13)이 정본이 됐다.
+//     아래 두 상수는 이제 "시트 초기화를 아직 안 돌린 구버전 시트"용 폴백일 뿐이다 —
+//     B12/B13이 비어 있으면 수식이 이 값을 쓴다. (수출신고비는 Config B14, 부가세환급율은 B9)
+//   ⚠️ 이 상수가 바뀌어도 이미 초기화된 시트(B12/B13에 값 있음)는 안 바뀐다 — 시트에서 고칠 것.
+const GAS_PACK_AGENT_KRW    = 1000;  // 포장대행비 ₩ (Config!B13 폴백값)
+const GAS_DOMESTIC_SHIP_KRW = 1000;  // 국내배송비 ₩ (Config!B12 폴백값)
 
 const COLUMN_MAP = [
   { dataKey: 'thumbnail',     aliases: ['썸네일','대표이미지','이미지','thumbnail','image'] },
@@ -613,8 +617,12 @@ function lensSave(sheet, items){
   const DMR=`'QSM_Lens_Config'!$B$10`;
   // ★ 배송비 수수료율(B11) — 상품 요율(FEE/B3)과 **다른 값**. 상품별 오버라이드(AC열) 없음.
   const SFEE=`'QSM_Lens_Config'!$B$11`;
-  // ★ 시트에 전용 열이 없는 비용 — common/margin.js QM.DEFAULTS와 일치시킬 것
-  const AGENT=GAS_PACK_AGENT_KRW, DOM=GAS_DOMESTIC_SHIP_KRW;
+  // ★ v1.9.2: 국내배송비·포장대행비·수출신고비도 포장비(B8)처럼 시트 셀이 정본.
+  //   B12/B13이 비어 있으면(구버전 시트) GAS_* 상수로 폴백 — _insertFormulas15b와 글자 그대로 동일해야 함.
+  const AGENT=`IF(OR('QSM_Lens_Config'!$B$13="",'QSM_Lens_Config'!$B$13=0),${GAS_PACK_AGENT_KRW},'QSM_Lens_Config'!$B$13)`;
+  const DOM=`IF(OR('QSM_Lens_Config'!$B$12="",'QSM_Lens_Config'!$B$12=0),${GAS_DOMESTIC_SHIP_KRW},'QSM_Lens_Config'!$B$12)`;
+  // 수출신고비(B14)는 0이 정상값(대부분 무해당)이라 위 두 개와 달리 "0=미입력" 취급하지 않는다.
+  const EXPD=`IF('QSM_Lens_Config'!$B$14="",0,'QSM_Lens_Config'!$B$14)`;
 
   const rows=items.map((i,idx)=>{
     const r=idx+2;
@@ -625,8 +633,9 @@ function lensSave(sheet, items){
     const sKeff=`IF(OR(${sK}="",${sK}=0),${DMR},${sK})`;
     // ★ AC열 상품별 수수료율이 비면 Config B3 기본 수수료 사용 (시트 0.00%p 정합)
     const sFEE=`IF(OR(AC${r}="",AC${r}=0),${FEE},AC${r})`;
-    // ★ 정본 총원가 = 소싱가 + 배대지 + 포장비(B8) + 포장대행비 + 국내배송비  (큐텐수수료 제외)
-    const sTC=`(${sG}+${sI}+${PACK}+${AGENT}+${DOM})`;
+    // ★ 정본 총원가 = 소싱가 + 배대지 + 포장비(B8) + 포장대행비(B13) + 국내배송비(B12) + 수출신고비(B14)
+    //   (큐텐수수료 제외) — v1.9.2: 수출신고비 누락 버그 수정, 나머지 3항 시트 단일소스화
+    const sTC=`(${sG}+${sI}+${PACK}+${AGENT}+${DOM}+${EXPD})`;
     // ★ 부가세환급 = 소싱가 × B9% (B9 = 100/11 = 9.0909… ← 소싱가가 부가세 포함가)
     const sVAT=`(${sG}*${VAT}/100)`;
     // 판매가¥ = 현재QSM가 or 평상시가 / 매출¥ = 판매가 + 고객배송비
@@ -656,7 +665,7 @@ function lensSave(sheet, items){
       // L: 수수료+포장 = 수수료¥ × 환율 + 포장비
       //    ★ 수수료는 상품가(B3)·고객배송비(B11)에 **각각 다른 요율**, ¥ 단위 ROUND — 정본 QM.evaluate와 동일
       `=IFERROR(IF(AND(${sN}=0,${sP}=""),"",${sFEEJPY}*${EXCH}+${PACK}),"")`,
-      // M: 총원가 = 소싱가 + 배대지 + 포장비 + 포장대행비 + 국내배송비  ★ 큐텐수수료 제외
+      // M: 총원가 = 소싱가 + 배대지 + 포장비 + 포장대행비 + 국내배송비 + 수출신고비  ★ 큐텐수수료 제외
       `=IFERROR(IF(${sG}=0,"",${sTC}),"")`,
 
       //── 섹션4 QSM 현재 (N~O) ───────────────────────────────────
@@ -772,7 +781,7 @@ function lensInitSheets(ss){
     // QSM_Lens_Config
     let cfg=ss.getSheetByName('QSM_Lens_Config');
     if(!cfg) cfg=ss.insertSheet('QSM_Lens_Config'); else cfg.clear();
-    cfg.getRange('A1:B11').setValues([
+    cfg.getRange('A1:B14').setValues([
       ['⚙️ QLens 설정 v1.5b', ''],
       ['환율 (1¥ = ?₩)',          9.7],  // B2 = **매출** 환율 (판매가·수수료 ¥→₩)
                                           //  ★ 환율 정본 9.7. ShipRates!F1(원가환율)과 **같은 값**.
@@ -789,27 +798,34 @@ function lensInitSheets(ss){
       ['배송비 수수료 (%)',        10],   // B11 ★ 고객배송비에 붙는 요율 — B3(상품)와 **다른 값**.
                                           //  실측 확정 10.0% (배송비 567→57 / 438→44 / 668→67 / 788→79).
                                           //  ⚠️ 표본 4종 금액뿐이라 잠정치. 바뀌면 이 셀만 고치면 된다(재배포 불필요).
+      ['국내배송비 (₩, 고정)',   1000],  // B12 ★ v1.9.2 신설 — 예전엔 GAS_DOMESTIC_SHIP_KRW 상수 하드코딩,
+                                          //  큐렌즈/큐토는 calcSettings(크롬 로컬)에서 읽어 이중출처였다. 이제 이 셀이 정본.
+      ['포장대행비 (₩, 고정)',   1000],  // B13 ★ v1.9.2 신설 — 예전엔 GAS_PACK_AGENT_KRW 상수 하드코딩. 위와 동일 사유.
+      ['수출신고비 (₩, 고정)',      0],  // B14 ★ v1.9.2 신설 — 예전엔 총원가 수식에서 통째로 누락됐었다
+                                          //  (calcSettings.exportDeclCost를 큐렌즈만 반영, 시트 M/T열엔 항 자체가 없었음).
     ]);
     cfg.getRange('A1:B1').merge().setBackground('#1a73e8').setFontColor('#fff').setFontWeight('bold').setHorizontalAlignment('center').setFontSize(13);
-    cfg.getRange('A2:A11').setFontWeight('bold').setBackground('#f8fafc');
-    cfg.getRange('B2:B11').setBackground('#fff8e1').setHorizontalAlignment('right')
+    cfg.getRange('A2:A14').setFontWeight('bold').setBackground('#f8fafc');
+    cfg.getRange('B2:B14').setBackground('#fff8e1').setHorizontalAlignment('right')
       .setBorder(true,true,true,true,false,false,'#fbc02d',SpreadsheetApp.BorderStyle.SOLID);
     cfg.setColumnWidth(1,240); cfg.setColumnWidth(2,100);
-    cfg.getRange('A12').setValue(
+    cfg.getRange('A15').setValue(
       '💡 B열 수식 참조 위치\n'+
       '  B2:환율  B3:수수료%  B4:메가포%\n'+
       '  B5:메가와리할인%  B6:행사수수료%  B7:셀러부담%\n'+
-      '  B8:포장비₩  B9:부가세환급율%  B10:기본마진율%  B11:배송비수수료%\n\n'+
+      '  B8:포장비₩  B9:부가세환급율%  B10:기본마진율%  B11:배송비수수료%\n'+
+      '  B12:국내배송비₩  B13:포장대행비₩  B14:수출신고비₩\n\n'+
       '수수료 = ROUND(판매가¥ × B3%) + ROUND(고객배송비¥ × B11%)   ※ 요율이 둘이다\n'+
       '수수료+포장비 = 위 수수료 × 환율 + 포장비\n'+
-      '총원가 = 소싱가 + 국제배송비 + 국내배송비 + 포장비 + 포장대행비  (큐텐수수료 제외)\n'+
+      '총원가 = 소싱가 + 국제배송비 + 국내배송비(B12) + 포장비(B8) + 포장대행비(B13) + 수출신고비(B14)  (큐텐수수료 제외)\n'+
       '이익   = 매출 - 총원가 - 큐텐수수료 + 부가세환급\n'+
       '마진율 = 이익 / 총원가 × 100   ※ 분모는 언제나 총원가 (매출 아님)\n'+
       '※ 부가세환급 = 소싱가 × 10/110 (소싱가가 부가세 포함가이므로 10%가 아님)\n'+
       '※ 큐텐 수수료에 일본 소비세 배수(×1.1)를 곱하지 말 것 — 해외사업자라 부가가치세율 0% 적용\n'+
-      '※ 배송비 수수료율(B11 = 10%)은 상품 수수료율(B3)과 다른 값입니다 — 실측 확정'
+      '※ 배송비 수수료율(B11 = 10%)은 상품 수수료율(B3)과 다른 값입니다 — 실측 확정\n'+
+      '※ B12·B13·B14는 v1.9.2 신설 — 큐렌즈·큐토도 이 셀을 정본으로 읽습니다(설정 화면은 읽기 전용 미러)'
     ).setFontStyle('italic').setFontColor('#64748b').setFontSize(10).setWrap(true);
-    cfg.getRange('A12:B12').merge(); cfg.setRowHeight(12,95);
+    cfg.getRange('A15:B15').merge(); cfg.setRowHeight(15,110);
 
     // QSM_Lens_Items (25컬럼 A~Y) ─────────────────────────────────
     let sheet=ss.getSheetByName('QSM_Lens_Items');
@@ -935,12 +951,17 @@ function _createGuideSheet(ss){
     var rows = [
       ['📖 QLens(큐렌즈) 사용설명서', ''],
       ['이 스프레드시트는?', '큐렌즈 크롬 확장과 자동으로 동기화되는 데이터 저장소입니다. 확장에서 [시트 불러오기 / 저장]을 누르면 아래 시트들과 데이터를 주고받습니다. 표를 직접 수정해도 됩니다.'],
-      ['── 시트 안내 ──', ''],
-      ['QSM_Lens_Items', '★ 메인 시트. 상품·소싱가·마진이 모두 여기 있습니다. 직접 입력 가능 (아래 "직접 입력하는 법" 참고).'],
-      ['QSM_Lens_Config', '환율·큐텐수수료(B3)·기본마진율(B10) 등 설정값. 숫자만 바꾸면 전체 계산에 반영됩니다.'],
-      ['QSM_Lens_Bundles', '기획세트(번들) 구성품 목록. 확장에서 자동 관리됩니다.'],
-      ['QSM_Lens_ShipRates', '무게별 국제배송(배대지) 요율표.'],
-      ['QSM_Lens_Keywords', '키워드 수집 결과 (선택 기능).'],
+      ['버전', 'GAS ' + GAS_VERSION + ' · 총원가 계산에 국내배송비·포장비·포장대행비·수출신고비 4항목 모두 반영, 이 4개 값은 이제 시트 Config 셀(B8/B12/B13/B14)이 정본입니다. 실제 배포된 버전은 확장의 🩺 상태 확인으로 대조하세요.'],
+      ['── 시트 안내 (총 9개) ──', '아래 순서대로 왼쪽 탭에 있습니다. 각 시트를 누르면 해당 설명대로 사용하세요.'],
+      ['① QSM_Lens_Items', '내용: ★메인 시트. 등록/관리 중인 모든 상품의 소싱정보·비용·마진·판매가가 한 행씩 있습니다.\n사용법: QSM에서 불러오면 자동으로 채워집니다. 직접 입력도 가능 (아래 "직접 입력하는 법" 참고). 초록 배경(E~K)만 손으로 입력하고, 주황/빨강(L·M·P~V)은 수식이니 건드리지 마세요.'],
+      ['② QSM_Lens_Config', '내용: 환율·큐텐수수료·포장비·국내배송비 등 계산에 쓰이는 설정값 14개(B2~B14).\n사용법: 숫자만 바꾸면 재배포 없이 전체 계산에 즉시 반영됩니다. 각 셀 뜻은 아래 "Config 항목 안내" 참고.'],
+      ['③ QSM_Lens_ShipRates', '내용: 무게 구간별 국제배송(배대지) 요율표 + 1행에 유류할증 단가(B1)·원가환율(F1).\n사용법: 매달 1일 배대지 회사 공지값을 B1에 입력 → 확장에서 [🔄 유류할증 갱신] 클릭. 요율표 자체(3행~)는 배송사가 바뀌지 않는 한 안 건드려도 됩니다.'],
+      ['④ QSM_Lens_Bundles', '내용: 기획세트(번들) 상품의 구성품 목록(세트 1개 = 여러 행).\n사용법: 확장에서 자동 관리됩니다. 구성품명·소싱URL·가격·무게·증정여부를 직접 고쳐도 됩니다.'],
+      ['⑤ QSM_Lens_Keywords', '내용: 상품별로 수집한 일본어 검색 키워드와 카테고리·빈도수.\n사용법: 확장의 키워드 수집 기능을 쓸 때만 채워집니다. 안 쓰면 비워둬도 무방합니다.'],
+      ['⑥ QSM_Lens_Settle', '내용: 주문 1건당 손익 — 판매가·수수료·소싱가·배송대행비·부가세환급·순이익.\n사용법: 정산 CSV를 불러오면 자동으로 채워집니다. 특정 주문의 실제 마진을 확인할 때 이 시트를 봅니다.'],
+      ['⑦ QSM_Lens_Tax', '내용: 세금계산서(매입 증빙) — 발행일·거래처·공급가액·부가세·합계.\n사용법: 배대지·포장 등 매입 세금계산서를 받으면 여기에 기록해 두면 부가세 신고 때 모아 보기 편합니다.'],
+      ['⑧ QSM_Lens_AgencyRate', '내용: 대행지(배송대행/포장대행)의 무게 구간별 요금표.\n사용법: 대행지 요금이 바뀌면 이 표의 숫자만 고치면 됩니다. 초기값은 예시이니 실제 계약 요금으로 바꿔서 쓰세요.'],
+      ['⑨ 일일정산', '내용: 큐텐 주문을 매일 자동 기록 — 가주문(1단계) → 정산CSV 대조 후 확정(2단계).\n사용법: 확장이 주문을 감지하면 자동으로 한 줄씩 쌓입니다. "상태" 열이 확정으로 바뀌면 실제 정산이 반영된 것입니다.'],
       ['── QSM_Lens_Items 직접 입력하는 법 ──', '아래 "입력" 컬럼에만 값을 넣으세요. 주황/빨강 컬럼(L·M·P~V)은 자동 계산되는 수식이니 건드리지 마세요.'],
       ['A  ItemCode', '큐텐 상품코드(11자리). QSM에서 불러오면 자동으로 채워집니다. 직접 추가도 가능.'],
       ['B  브랜드명(일본어)', '큐텐 표기 브랜드명. 비워도 됩니다.'],
@@ -955,8 +976,24 @@ function _createGuideSheet(ss){
       ['K  목표마진율(%)', '★입력값. "이 마진율로 팔고 싶다"는 목표. 비우면 Config 기본값(B10) 적용. 채우면 그 상품만 다른 마진율로 판매가(P~R) 재계산.'],
       ['N  현재 QSM 판매가(¥)', '큐텐에 현재 올라간 판매가(엔). 있으면 그 가격 기준으로 마진을 보여줍니다.'],
       ['O  고객배송비(¥)', '고객이 내는 배송비(엔). 보통 0.'],
-      ['AC 수수료율(%)', '상품별 큐텐 수수료. 비우면 Config 기본값(13%) 적용.'],
+      ['W  상태', '판매중 / 품절 / 판매중지 / 단종 등. 확장이 QSM 상태를 불러와 자동 기록합니다.'],
+      ['X  메모', '자유 메모(예: "중복상품 다른상품으로 대체"). 확장·시트 화면에만 표시되고 QSM에는 반영되지 않습니다.'],
+      ['AC 수수료율(%)', '상품별 큐텐 수수료. 비우면 Config 기본값(B3, 13%) 적용.'],
       ['── 자동 계산 (수정 금지) ──', 'L 수수료+포장 / M 총원가 / P 평상시가 / Q 메가포가 / R 메가와리가 / S 판매가환산 / T 총비용 / U 이익 / V 실제마진율(이익÷매출, 결과값) — 위 입력값으로 자동 계산됩니다.'],
+      ['── QSM_Lens_Config 항목 안내 ──', 'B열 숫자만 바꾸면 재배포 없이 즉시 반영됩니다 (유류할증만 예외 — 확장에서 [🔄 유류할증 갱신]을 한 번 눌러야 반영).'],
+      ['B2  환율(1¥=?₩)', '매출 환산용 환율. 판매가·수수료를 ¥→₩로 바꿀 때 씁니다.'],
+      ['B3  큐텐 수수료(%)', '상품가에 붙는 수수료율. 상품별로 다르면 Items AC열에 개별 입력.'],
+      ['B4  메가포 포인트율(%)', '메가포 이벤트 포인트 적립률 (참고용, 셀러부담 계산은 하드코딩 9.5% 고정).'],
+      ['B5  메가와리 할인율(%)', '메가와리 이벤트 고객 할인율.'],
+      ['B6  메가와리 행사수수료(%)', '메가와리 이벤트 진행 시 추가 수수료율.'],
+      ['B7  메가와리 셀러부담(%)', '메가와리 할인분 중 셀러가 부담하는 비율.'],
+      ['B8  국내 포장비(₩)', '상품 포장에 드는 고정비. 총원가에 합산.'],
+      ['B9  부가세 환급율(%)', '소싱가 × 이 값 = 부가세 환급액. 기본 100/11 ≈ 9.09%(소싱가가 부가세 포함가라서 10%가 아님).'],
+      ['B10 기본 마진율(%)', 'Items K열(목표마진율)을 비워둔 상품에 적용되는 기본값.'],
+      ['B11 배송비 수수료(%)', '고객배송비(O열)에 붙는 수수료율. 상품 수수료(B3)와 다른 값 — 실측상 10% 고정.'],
+      ['B12 국내배송비(₩)', '★v1.9.2 신설. 국내 택배비 고정값. 총원가에 합산. 예전엔 확장 설정 화면에서만 바꿀 수 있어 시트와 어긋났는데, 이제 여기가 정본입니다.'],
+      ['B13 포장대행비(₩)', '★v1.9.2 신설. 포장을 대행업체에 맡길 때 드는 고정비. 총원가에 합산.'],
+      ['B14 수출신고비(₩)', '★v1.9.2 신설. 건별로 부과되는 수출신고 비용. 대부분 0이면 정상입니다. 총원가에 합산 — 예전엔 이 항목이 시트 계산식에서 통째로 빠져 있던 버그가 있었습니다(v1.9.2에서 수정).'],
       ['── 기존 마진계산기 데이터 옮기기 ──', ''],
       ['1단계', '마진계산기에서 상품코드·상품명·소싱가·무게·마진율 등을 복사합니다.'],
       ['2단계', 'QSM_Lens_Items 탭의 알맞은 컬럼(위 표 참고) 2행부터 [값만 붙여넣기]로 붙입니다.  (붙여넣기 단축키: Ctrl+Shift+V → "값만")'],
@@ -1600,6 +1637,13 @@ function lensGetShipConfig(ss) {
   if (!(feeRatePct > 0)) {
     return { ok: false, error: 'Config!B3(큐텐수수료%)가 비어 있음 — 13을 입력하세요' };
   }
+  // ★ v1.9.2: 포장비·국내배송비·포장대행비·수출신고비 — B8/B12/B13/B14.
+  //   B11과 같은 이유로 없으면 0 반환(하드 에러 아님) — 구버전 시트(초기화 전)에서
+  //   전체 조회가 막혀 유류할증까지 못 읽게 되는 걸 막는다. 확장은 0이면 QM.DEFAULTS로 폴백.
+  const packCostKrw       = +conf.getRange('B8').getValue()  || 0;
+  const domesticShipKrw   = +conf.getRange('B12').getValue() || 0;
+  const packAgentCostKrw  = +conf.getRange('B13').getValue() || 0;
+  const exportDeclCostKrw = +conf.getRange('B14').getValue() || 0;
 
   return {
     ok: true,
@@ -1608,6 +1652,10 @@ function lensGetShipConfig(ss) {
     exchangeRate: exchangeRate,     // Config!B2   — 매출 ¥→₩
     feeRatePct: feeRatePct,         // Config!B3  — 상품가 요율
     shipFeeRatePct: shipFeeRatePct, // Config!B11 — 고객배송비 요율 (0이면 확장이 폴백 10 사용)
+    packCostKrw: packCostKrw,             // Config!B8  — 포장비 (0이면 확장이 폴백 500 사용)
+    domesticShipKrw: domesticShipKrw,     // Config!B12 — 국내배송비 (0이면 확장이 폴백 1000 사용)
+    packAgentCostKrw: packAgentCostKrw,   // Config!B13 — 포장대행비 (0이면 확장이 폴백 1000 사용)
+    exportDeclCostKrw: exportDeclCostKrw, // Config!B14 — 수출신고비 (0이면 정상값 — 대부분 0)
     // ★ **어느 시트에 붙어 있는지** 함께 돌려준다.
     //   SHEET_ID가 테스트시트를 가리킨 채 배포돼, 사용자가 프로덕션에 작업한다고 믿으며
     //   테스트시트만 고치고 있던 사고가 있었다. 눈에 안 보이면 또 반복된다.
@@ -1933,6 +1981,10 @@ function _insertFormulas15b(sheet,startRow,endRow){
   const DMR=`'QSM_Lens_Config'!$B$10`;
   // ★ 배송비 수수료율(B11) — 상품 요율(FEE/B3)과 다른 값. 사본1과 글자 그대로 동일해야 함.
   const SFEE=`'QSM_Lens_Config'!$B$11`;
+  // ★ v1.9.2: 사본1(_lensSaveItems)과 글자 그대로 동일해야 함 — 국내배송비·포장대행비 시트 단일소스화 + 수출신고비 추가.
+  const AGENT=`IF(OR('QSM_Lens_Config'!$B$13="",'QSM_Lens_Config'!$B$13=0),${GAS_PACK_AGENT_KRW},'QSM_Lens_Config'!$B$13)`;
+  const DOM=`IF(OR('QSM_Lens_Config'!$B$12="",'QSM_Lens_Config'!$B$12=0),${GAS_DOMESTIC_SHIP_KRW},'QSM_Lens_Config'!$B$12)`;
+  const EXPD=`IF('QSM_Lens_Config'!$B$14="",0,'QSM_Lens_Config'!$B$14)`;
 
   // ★ 배치 기록 — 예전엔 행마다 setFormula를 9번 불렀다(440행 → 약 4,000회 API 호출).
   //   배대지 재계산에서 잡았던 N+1과 같은 함정으로, 30초 웹훅 타임아웃에 걸린다.
@@ -1946,8 +1998,8 @@ function _insertFormulas15b(sheet,startRow,endRow){
     const Keff=`IF(OR(K${r}="",K${r}=0),${DMR},K${r})`;
     // ★ AC열 상품별 수수료율이 비면 Config B3 기본 수수료 사용
     const Feff=`IF(OR(AC${r}="",AC${r}=0),${FEE},AC${r})`;
-    // ★ 정본 (사본1 _lensSaveItems 와 글자 그대로 동일해야 함)
-    const TC=`(G${r}+I${r}+${PACK}+${GAS_PACK_AGENT_KRW}+${GAS_DOMESTIC_SHIP_KRW})`;
+    // ★ 정본 (사본1 _lensSaveItems 와 글자 그대로 동일해야 함) — v1.9.2: 수출신고비 추가
+    const TC=`(G${r}+I${r}+${PACK}+${AGENT}+${DOM}+${EXPD})`;
     const VATx=`(G${r}*${VAT}/100)`;   // ★ B9 = 100/11 = 9.0909…% (소싱가 × 10/110)
     const PRICE=`IF(N${r}>0,N${r},IFERROR(VALUE(P${r}),0))`;
     const GROSS=`(${PRICE}+O${r})`;
@@ -1958,7 +2010,7 @@ function _insertFormulas15b(sheet,startRow,endRow){
 
     // L: 수수료+포장 = 수수료¥ × 환율 + 포장비  (요율 2종 · ¥ 단위 ROUND)
     L.push([`=IFERROR(IF(${BLANK},"",${FEEJPY}*${EXCH}+${PACK}),"")`]);
-    // M: 총원가 = 소싱가+배대지+포장비+포장대행비+국내배송비  ★ 큐텐수수료 제외
+    // M: 총원가 = 소싱가+배대지+포장비+포장대행비+국내배송비+수출신고비  ★ 큐텐수수료 제외
     M.push([`=IFERROR(IF(G${r}=0,"",${TC}),"")`]);
     // P: 평상시가 — 정본 역산 (요율 2종). 사본1 P열과 글자 그대로 동일해야 함.
     //    판매가¥ = ROUNDUP( [ (총원가×(1+마진율) − 부가세환급)/환율 − 고객배송비×(1−배송비율) ] / (1−상품율) /10 )×10
