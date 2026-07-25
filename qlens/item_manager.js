@@ -940,6 +940,8 @@ function showSplitGuideModal() {
 
 // ★ v1.9.29: 상품명(한국어/일본어) 수정 모달
 //   한국어 상품명 = sellerCode(시트 C열), 일본어 상품명 = name(시트 D열)
+//   ★ v1.9.32: 메모(시트 X열) 인라인 입력 추가 — 기존 setMemoForSelected(일괄 기재)와
+//   동일 필드(p.memo)를 공유. 저장 흐름도 동일(_dirty → saveToSheet/savePartialToSheet).
 function openNameEditModal(qsmCode) {
   const p = allProducts.find(x => x.code === qsmCode);
   if (!p) return;
@@ -963,7 +965,10 @@ function openNameEditModal(qsmCode) {
     <label style="display:block;font-size:11px;color:var(--text2);font-weight:600;margin-bottom:6px">📊 큐텐 수수료율(%) <span style="color:var(--text3);font-weight:400">(비우면 기본 ${getRates().qFeeRate}% · 정산CSV로 자동입력 가능)</span></label>
     <input id="qFeeRateInput" type="number" step="0.1" min="0" max="30" value="${p.qFeeRate || ''}"
            placeholder="${getRates().qFeeRate}"
-           style="width:100%;padding:10px 12px;background:var(--bg);border:1.5px solid var(--border);border-radius:6px;color:var(--text);font-size:13px">
+           style="width:100%;padding:10px 12px;background:var(--bg);border:1.5px solid var(--border);border-radius:6px;color:var(--text);font-size:13px;margin-bottom:14px">
+    <label style="display:block;font-size:11px;color:var(--text2);font-weight:600;margin-bottom:6px">📝 메모 <span style="color:var(--text3);font-weight:400">(시트 X열 · 시트·큐렌즈에만 표시, QSM 미반영)</span></label>
+    <textarea id="memoInputInline" rows="2" placeholder="선택"
+           style="width:100%;padding:10px 12px;background:var(--bg);border:1.5px solid var(--border);border-radius:6px;color:var(--text);font-size:13px;resize:vertical;font-family:inherit">${(p.memo || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}</textarea>
     <div style="margin-top:10px;padding:10px 14px;background:var(--bg3);border-radius:6px;font-size:11px;color:var(--text2);line-height:1.6">
       💡 저장 후 <strong>[💾 저장+QSM반영]</strong> 또는 <strong>[📤 시트에 저장]</strong>으로 시트에 반영하세요.
     </div>
@@ -984,14 +989,17 @@ function openNameEditModal(qsmCode) {
     const newJa = document.getElementById('nameJaInput').value.trim();
     const feeStr = document.getElementById('qFeeRateInput').value.trim();
     const newFee = feeStr === '' ? '' : (+feeStr || '');
+    const newMemo = document.getElementById('memoInputInline').value.trim();
     const oldBrand = p.brand || '';
     const oldKo = p.sellerCode || '';
     const oldJa = p.name || '';
     const oldFee = p.qFeeRate || '';
+    const oldMemo = p.memo || '';
     let changed = false;
     if (newBrand !== oldBrand) { pushUndo(qsmCode, 'brand', oldBrand, newBrand, '브랜드명 수정'); p.brand = newBrand; changed = true; }
     if (newKo !== oldKo) { pushUndo(qsmCode, 'sellerCode', oldKo, newKo, '한국어 상품명 수정'); p.sellerCode = newKo; changed = true; }
     if (newJa !== oldJa) { pushUndo(qsmCode, 'name', oldJa, newJa, '일본어 상품명 수정'); p.name = newJa; changed = true; }
+    if (newMemo !== oldMemo) { pushUndo(qsmCode, 'memo', oldMemo, newMemo, '메모 수정'); p.memo = newMemo; changed = true; }
     if (newFee !== oldFee) {
       pushUndo(qsmCode, 'qFeeRate', oldFee, newFee, '수수료율(%) 수정'); p.qFeeRate = newFee; changed = true;
       // ★ 수수료율은 추천가에 반영되므로 basePrice 재계산
