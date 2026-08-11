@@ -1,5 +1,10 @@
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// Q10 Auto + QLens 통합 Google Apps Script v1.9.2 (총원가 수출신고비 누락 수정 + 국내배송비·포장대행비 시트 단일소스화 Config!B12/B13/B14 + 시트 탭 이름 한글화(1회성 마이그레이션 lensRenameSheetsKorean 필요) | v1.9.1: 배송비 수수료율 이원화 Config!B11 + 수수료 round 통일 · 갈래A | v1.9.0 일일정산: ADD/RECONCILE/BACKFILL/SUMMARY | v1.8.8: 대량 쓰기 전 필터 자동 해제)
+// Q10 Auto + QLens 통합 Google Apps Script
+// ⚠️ 2026-07-27: 이 배너에 버전+변경이력을 직접 박아뒀더니 실제 버전은 계속 올라가는데
+//   (v1.9.4~v1.9.10) 여기는 v1.9.3에서 멈춰있어서 사장님이 스크립트 에디터를 열 때마다
+//   "왜 옛날 버전이지?"로 헷갈리게 만든 원인이 됐다. 버전·변경이력은 아래 GAS_VERSION
+//   상수 선언부 주석 딱 한 곳에서만 관리한다 — 여기서 또 사본을 만들지 말 것.
+//   👉 지금 배포된/실행 중인 버전은 항상 GAS_VERSION 상수 값 (그리고 🩺 상태 확인 화면)이 정답.
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 //
 // 📦 상품관리 — 23컬럼 (A~W) / 마진계산기ver3 구조 기반
@@ -37,7 +42,45 @@ const SHEET_ID  = '__SHEET_ID_REMOVED__';   // [루모라]상품관리시트 (�
 // ★ 배포 반영 확인용 버전 문자열. `🩺 시트 확인`이 이 값을 화면에 찍는다.
 //   붙여넣고 저장만 하면 안 바뀐다 — "새 버전"으로 배포해야 이 숫자가 올라간다.
 //   화면에 뜬 값이 아래와 다르면 = 아직 옛 배포. (프로젝트가 2개였던 사고를 이걸로 잡는다)
-const GAS_VERSION = 'v1.9.2';   // ★ v1.9.2: 총원가 수출신고비 누락 수정 + 국내배송비·포장대행비 시트 단일소스화(Config!B12/B13/B14)
+const GAS_VERSION = 'v1.9.12';  // ★ v1.9.12: 메가포/메가와리 이익(₩)·마진율(%) 열 신설 (AK~AN).
+                                //    common/margin.js QM.evaluateMega와 동일 산식(분모=총원가) —
+                                //    큐토·큐렌즈의 "행사 후 실제 마진율"과 이제 시트에서도 대조 가능.
+                                //    사본1(lensSave)·사본2(_insertFormulas15b) 둘 다 반영, 헤더 2곳
+                                //    (lensFixHeaders/lensInitSheets)도 갱신. 기존 행은 "🧾 마진 수식
+                                //    복구"(LENS_REAPPLY_FORMULAS) 또는 "🔧 시트 자동 세팅"을 한 번
+                                //    더 돌려야 채워진다(신규 저장 행은 자동 반영).
+                                // ★ v1.9.11: 키워드 분석 1단계 — 상품관리 시트에 AI열(등록키워드)·
+                                //    AJ열(키워드 수집일) 추가 + LENS_KW_ITEM_SAVE 액션.
+                                //    lensLoad의 maxCol 30→36 (AE~AJ를 아예 못 읽던 것 수정).
+                                // ★ v1.9.10: 목표 마진율의 기준을 환급후→환급전으로 정정. P열(평상시가)
+                                 //   역산식에서 −부가세환급 항 제거(사본1 lensSave·사본2 _insertFormulas15b
+                                 //   둘 다). 사장님 지적: "15%로 설정한 건 환급전 15%" — 예전 식은 환급후
+                                 //   마진율이 목표%와 같아지도록 캘리브레이션해서 환급전이 항상 더 낮게
+                                 //   나왔다. 이제 환급전≈목표%, 환급후=목표%+부가세환급비율. common/margin.js
+                                 //   QM.calcMargin과 동일 정정.
+// v1.9.9: 총원가 M열이 배송사 무관하게 포장비(B8)+포장대행비(B13)+
+                                 //   국내배송비(B12)를 전부 더해 이중계상하던 버그 수정. 사장님 확인:
+                                 //   KSE/MIR REG(직접포장) = 포장비+국내배송비만, 캐리투제이(포장대행)
+                                 //   = 포장대행비만. J열(배송사) 문자열로 분기(sPACKSIDE/PACKSIDE).
+                                 //   L열(수수료+포장) 표시도 동일하게 분기 반영. 3곳(큐토·큐렌즈·GAS)
+                                 //   중 GAS·큐렌즈(item_manager.js) 반영 완료, 큐토(popup.js)는 포장비/
+                                 //   포장대행비를 스캔 화면에서 수동 입력하므로 이중계상 없음(현행 유지).
+                                 //   v1.9.8: lensFixDashboardDisplayAmtBug를 편집기에서 직접 "(null,false)"로
+                                 //   고쳐 실행하려다 문법 오류로 저장 실패하는 사고 방지 — 인자 없는 래퍼 2개
+                                 //   (lensFixDashboardDisplayAmtBug_확인만 / _적용) 추가. 이 두 래퍼만 그대로
+                                 //   선택해 실행할 것, 원본 함수는 절대 편집기에서 손으로 고치지 말 것.
+                                 //   v1.9.7: dashboard.js saveProfit()이 "표시결제금액(¥)" 열에 엔화(priceJpy) 대신
+                                 //   원화(priceKrw)를 그대로 보내던 버그 수정(사장님이 시트에서 발견 — "왜 원화인거임").
+                                 //   lensDailySettleEstimate가 이미 있는 '가주문'행도 이제 F열(표시결제금액)을 같이
+                                 //   갱신해 다음 저장 때 스스로 고쳐진다('확정'행은 실측 보존을 위해 그대로 skip).
+                                 //   이미 '확정'된 행은 재저장으로 안 고쳐지므로 1회성 함수 lensFixDashboardDisplayAmtBug
+                                 //   신설(G열 실정산금액 대비 F/G 비율이 환율 근처면 원화로 판단 — 기본 dryRun, 후보만 반환).
+                                 //   v1.9.6: 마진 수식 복구(_insertFormulas15b)의 Q열(메가포가) 수식이 사본1(lensSave)과
+                                 //   어긋나 있던 걸 발견·수정 — Config!B4(포인트율 10%) 단독을 분모에 쓰고 있어서
+                                 //   실제 검증된 메가포 총 셀러부담 9.5%(쿠폰5%+포인트환원4.5%, 공식문서 실측)보다
+                                 //   메가포가가 살짝 낮게 나오고 있었다. lensSave·item_manager.js calcMegaponPrice와
+                                 //   동일하게 0.095 고정으로 통일. "🧾 마진 수식 복구"를 한 번 더 돌리면 반영됨.
+                                 //   v1.9.5: 일일정산 시트 보정 — lensMigrateSettleToDaily가 구 "💰 주문정산"의 원화(priceKrw)를 단위 변환 없이 "표시결제금액(¥)"에 그대로 써서 약 9.7배 부풀려 있던 버그 수정(사장님이 실제 시트에서 발견) + 수량 하드코딩 0 버그 수정. 이미 마이그레이션된 기존 행은 1회성 함수 lensFixMigratedDsettleRows로 보정(수량=0 AND 상태=가주문 조합으로 식별). Config!B12~B14(국내배송비·포장대행비·수출신고비)가 없는 구버전 시트를 안전하게 보완하는 1회성 함수 lensPatchConfigCostRows도 추가(clear 없이 A12:B14만 기입). v1.9.4: 상품(ItemCode)별 실측배송비+실측포장비 학습 — AE~AH열 신설 + LENS_UPDATE_REAL_SHIPFEE(ship+pack 동시 처리). item_manager.js 과거 정산 소급이 실측 배송비/포장대행비를 찾으면 상품 자체에도 기록해, 대시보드 "주문별 손익"과 상품관리 화면 둘 다 같은 ItemCode의 다음 추정치부터 실측값을 우선하고 "실제배송비(예상)"/"실측포함" 배지로 표시. v1.9.3: 💰 주문정산 폐지 → 일일정산 통합(LENS_DSETTLE_ESTIMATE). v1.9.2: 총원가 수출신고비 누락 수정 + 국내배송비·포장대행비 시트 단일소스화(Config!B12/B13/B14)
                                  //   + 시트 탭 이름 한글화 — 배포 직후 반드시 시트이름_한글로_변경() 1회 실행할 것(§끝 참조)
                                  //   (v1.9.1: 배송비 수수료율 이원화(Config!B11) + 수수료 반올림 round 통일 · 갈래A)
 const SHEET_TAB = '상품관리';
@@ -377,6 +420,8 @@ function doPost_lens(e){
   if(action==='LENS_PING') return _resp({ok:true,msg:'pong',ts:new Date().toISOString()});
   let ss; try{ss=SpreadsheetApp.openById(SHEET_ID);}catch(err){return _resp({ok:false,error:'SHEET_ID 오류: '+err.message});}
   if(!ss) return _resp({ok:false,error:'시트를 찾을 수 없음'});
+  // ★ 큐토 모바일(PWA) 전용 액션 → mobile.gs 로 위임 (본체는 이 한 줄만 추가)
+  if(action.indexOf('LENS_M_')===0) return _resp(mobileRouter(ss, action, data));
   if(action==='LENS_DIAG') return _resp(lensDiag(ss));
   if(action==='LENS_INIT_SHEETS')      return _resp(lensInitSheets(ss));
   if(action==='LENS_FIX_HEADERS')      return _resp(lensFixHeaders(ss));  // ★ 헤더만 갱신
@@ -399,21 +444,24 @@ function doPost_lens(e){
   if(action==='LENS_BRAND_APPLY')      return _resp(lensBrandApply(ss, data.resolved||[], data.unresolved||[]));
   if(action==='LENS_PING')             return _resp({ok:true,msg:'pong',ts:new Date().toISOString()});
   if(action==='LENS_PRODUCT_PUSH')     return _resp({ok:true,msg:'수신됨 (webhook 전용)'});
-  // ★ 정산 관리 (v1.6.2) ──────────────────────
-  if(action==='LENS_SETTLE_LOAD')      return _resp(lensSettleLoad(ss, data.month||''));
-  if(action==='LENS_SETTLE_SAVE_ORDER')return _resp(lensSettleSaveOrder(ss, data.orders||[]));
+  // ★ 정산 관리 — v1.9.3: 💰 주문정산(추정치 전용)은 폐지, 일일정산 하나로 통합됨
   // ★ 일일정산 2단계 (v1.9.0): 1단계 가주문 즉시기록 → 2단계 정산CSV 대조 확정
   if(action==='LENS_DSETTLE_ADD')      return _resp(lensDailySettleAdd(ss, data.orders||[]));
+  if(action==='LENS_DSETTLE_ESTIMATE') return _resp(lensDailySettleEstimate(ss, data.rows||[]));    // 대시보드 손익계산(2차) 추정치 upsert
   if(action==='LENS_DSETTLE_RECONCILE')return _resp(lensDailySettleReconcile(ss, data.rows||[]));
   if(action==='LENS_DSETTLE_BACKFILL') return _resp(lensDailySettleBackfill(ss, data.rows||[]));
   if(action==='LENS_DSETTLE_SUMMARY')  return _resp(lensDailySettleSummary(ss, data.year, data.month));
   if(action==='LENS_DSETTLE_NA_LIST')  return _resp(lensDsettleNaList(ss));                      // 1-1b 마진계산불가 조회
   if(action==='LENS_DSETTLE_NA_APPLY') return _resp(lensDsettleNaApply(ss, data.rows||[]));      // 1-1b 소싱가 입력 → 재계산 반영
+  if(action==='LENS_MIGRATE_SETTLE_TO_DAILY') return _resp(lensMigrateSettleToDaily(ss));        // 1회성: 구 💰주문정산 → 일일정산 이관
   if(action==='LENS_TAX_LOAD')         return _resp(lensTaxLoad(ss));
   if(action==='LENS_TAX_SAVE')         return _resp(lensTaxSave(ss, data.invoice||{}));
   if(action==='LENS_TAX_DELETE')       return _resp(lensTaxDelete(ss, data.id||''));
   if(action==='LENS_AGENCY_RATE_LOAD') return _resp(lensAgencyRateLoad(ss));
   if(action==='LENS_AGENCY_RATE_SAVE') return _resp(lensAgencyRateSave(ss, data.rates||[]));
+  if(action==='LENS_UPDATE_REAL_SHIPFEE') return _resp(lensUpdateRealShipFee(ss, data.rows||[]));
+  // ★ v1.9.11 키워드 분석 1단계 — 상품별 등록키워드 기록 (AI열)
+  if(action==='LENS_KW_ITEM_SAVE')     return _resp(lensKwItemSave(ss, data.rows||[]));
   let sheet=ss.getSheetByName('📦 상품관리');
   if(!sheet){const r=lensInitSheets(ss);if(!r.ok) return _resp(r);sheet=ss.getSheetByName('📦 상품관리');}
   if(!sheet) return _resp({ok:false,error:'📦 상품관리 시트 생성 실패'});
@@ -453,7 +501,10 @@ function _resp(obj){return ContentService.createTextOutput(JSON.stringify(obj)).
 // ── LENS_LOAD (25컬럼 A~Y v1.5c) ─────────────────────────────────
 function lensLoad(sheet){
   const lastRow=sheet.getLastRow(); if(lastRow<2) return {ok:true,items:[]};
-  const maxCol=Math.max(sheet.getLastColumn(),30);
+  // ⚠️ 최소 40열(AN)까지 읽어야 한다. 예전엔 30이었는데 그러면 AE~AN(실측비용·키워드·
+  //    메가포/메가와리 이익·마진율)을 통째로 못 읽는다 — 시트에 값이 있어도 화면엔 빈칸으로 나온다.
+  //    ★ 열을 새로 추가하면 이 숫자도 같이 올릴 것. (AI=35, AJ=36, AK=37, AL=38, AM=39, AN=40)
+  const maxCol=Math.max(sheet.getLastColumn(),40);
   const rows=sheet.getRange(2,1,lastRow-1,maxCol).getValues();
   const items=rows.map(r=>({
     code:            String(r[0]  ||''),  // A ItemCode
@@ -483,9 +534,137 @@ function lensLoad(sheet){
     // r[27]=AB 브랜드코드(읽기 생략) / AC 상품별 수수료율%
     qFeeRate:        +r[28] ||'',          // AC 수수료율% (빈값=기본 수수료) ★ v1.8.3
     registeredAt:    String(r[29] ||''),  // AD 등록일시 ★ v1.8.5 (메모에서 분리)
+    // ★ v1.9.4: 실측배송비 CSV 대조(item_manager.js 과거 정산 소급)로 이 ItemCode에 실제 청구된
+    //   배송비가 한 번이라도 확인되면 여기 기록된다. 큐렌즈 대시보드가 이 값이 있으면 무게×요율표
+    //   추정치 대신 이 값을 쓰고 "실제배송비(예상)"로 표시한다 — LENS_UPDATE_REAL_SHIPFEE 참조.
+    realShipFee:     +r[30] ||0,           // AE 실측배송비(₩)
+    realShipFeeDate: String(r[31] ||''),  // AF 실측배송비 확인일
+    // ★ v1.9.4: 포장대행비(캐리투제이)도 같은 방식 — 실측배송비 CSV의 packKrw가 확인되면 여기 기록.
+    realPackFee:     +r[32] ||0,           // AG 실측포장비(₩)
+    realPackFeeDate: String(r[33] ||''),  // AH 실측포장비 확인일
+    // ★ v1.9.11 키워드 분석: 이 상품에 실제로 걸어둔 검색키워드(콤마 구분).
+    //   예전엔 등록 시 QSM에 보내기만 하고 아무데도 남기지 않아, "이 상품에 무슨
+    //   키워드를 걸었더라"조차 알 수 없었다(= 개선 여지를 볼 근거 자체가 없었음).
+    //   ⚠️ 여기 값은 "우리가 건 키워드"이지 "고객이 검색해서 들어온 키워드"가 아니다.
+    //      실제 유입키워드는 QSM Analytics 화면에만 있고 별도 수집이 필요하다(2단계).
+    keywords:        String(r[34] ||''),  // AI 등록키워드
+    keywordsAt:      String(r[35] ||''),  // AJ 키워드 수집일
+    // ★ v1.9.12: 메가포/메가와리 이익(₩)·마진율(%)[수식값] — common/margin.js QM.evaluateMega와
+    //   동일 산식(분모=총원가). 큐토·큐렌즈의 "행사 후 실제 마진율"과 시트에서 바로 대조 가능.
+    megaponProfit:      +r[36] ||0,          // AK 메가포이익(₩)[수식값]
+    megaponMarginPct:   (r[37]===''||r[37]==null) ? null : +r[37], // AL 메가포마진율(%)[수식값]
+    megawariProfit:     +r[38] ||0,          // AM 메가와리이익(₩)[수식값]
+    megawariMarginPct:  (r[39]===''||r[39]==null) ? null : +r[39], // AN 메가와리마진율(%)[수식값]
   // ★ v1.8.4: ItemCode 없는 행(CSV 가져오기로 추가한 큐텐 미등록 상품)도 로드 — 한국어 상품명으로 식별
   })).filter(i=>i.code || i.sellerCode);
   return {ok:true,items};
+}
+
+/* ── LENS_KW_ITEM_SAVE (v1.9.11) ────────────────────────────────────────────
+   상품별 "등록키워드"(우리가 QSM에 걸어둔 검색키워드)를 AI열에 기록한다.
+
+   왜 필요한가: 예전엔 등록 시 QSM으로 Keyword를 보내기만 하고 어디에도 남기지
+   않아서, 나중에 "이 상품에 무슨 키워드를 걸었더라"를 확인할 방법이 없었다.
+   키워드를 고치려면 먼저 지금 뭐가 걸려 있는지 봐야 하는데 그 근거가 없던 셈.
+
+   ⚠️ 여기 저장되는 건 **우리가 건 키워드**다. 고객이 실제로 검색해서 들어온
+      키워드(유입키워드)가 아니다. 그건 QSM Analytics 화면에만 있고 별도 수집이
+      필요하다 — 나중에 붙일 때 이 열을 덮어쓰지 말고 새 시트로 분리할 것.
+
+   rows: [{ code:'1190366973', keywords:'키워드1,키워드2', ... }]
+   ─────────────────────────────────────────────────────────────────────────── */
+function lensKwItemSave(ss, rows){
+  if(!rows || !rows.length) return {ok:false, error:'저장할 행이 없습니다'};
+  const sheet = ss.getSheetByName('📦 상품관리');
+  if(!sheet) return {ok:false, error:'📦 상품관리 시트 없음'};
+
+  // ⚠️ 필터가 걸려 숨은 행에는 setValue가 에러 없이 안 박힌다(§GAS 핵심동작 참조)
+  if (typeof _clearSheetFilter === 'function') _clearSheetFilter(sheet);
+
+  const lastRow = sheet.getLastRow();
+  if(lastRow < 2) return {ok:false, error:'시트가 비어있습니다'};
+
+  // ItemCode(A열) → 행번호
+  const codes = sheet.getRange(2,1,lastRow-1,1).getValues();
+  const rowOf = {};
+  codes.forEach(function(r,i){
+    const c = String(r[0]||'').replace(/[^\d]/g,'');
+    if(c) rowOf[c] = i+2;
+  });
+
+  const today = new Date().toLocaleString('ko-KR');
+  let saved = 0, notFound = 0, empty = 0;
+  const missing = [];
+
+  rows.forEach(function(r){
+    const code = String(r.code || r.itemCode || '').replace(/[^\d]/g,'');
+    if(!code){ notFound++; return; }
+    const row = rowOf[code];
+    if(!row){ notFound++; if(missing.length<20) missing.push(code); return; }
+
+    // 배열로 와도, 콤마 문자열로 와도 받는다
+    let kw = r.keywords;
+    if (Array.isArray(kw)) kw = kw.join(',');
+    kw = String(kw || '').trim();
+
+    // ⚠️ 빈 값으로 기존 키워드를 지우지 않는다.
+    //    조회 실패(빈 응답)와 "정말 키워드가 없음"을 구분할 수 없어서,
+    //    빈 값을 그대로 쓰면 조회 한 번 실패에 기록이 통째로 날아간다.
+    if(!kw){ empty++; return; }
+
+    _setCell(sheet, row, 35, kw);      // AI 등록키워드
+    _setCell(sheet, row, 36, today);   // AJ 키워드 수집일
+    saved++;
+  });
+
+  return { ok:true, saved:saved, notFound:notFound, skippedEmpty:empty,
+           missingCodes:missing,
+           msg:'키워드 ' + saved + '건 기록'
+                + (notFound ? ' / 시트에 없는 상품 ' + notFound + '건' : '')
+                + (empty ? ' / 값이 비어 건너뜀 ' + empty + '건' : '') };
+}
+
+// ── LENS_UPDATE_REAL_SHIPFEE (v1.9.4) ────────────────────────────
+//   item_manager.js의 실측배송비 CSV 대조(과거 정산 소급)가 어떤 ItemCode에 대해 실제 청구된
+//   배송비(그리고/또는 포장대행비)를 찾으면, 그 주문 하나(일일정산)뿐 아니라 이 ItemCode
+//   자체에도 "실측 확인됨"을 남긴다 — 같은 상품의 향후 주문·상품관리 화면 추정치에도
+//   그대로 반영하기 위함(대시보드 "주문별 손익" + 상품관리 페이지 둘 다).
+//   rows: [{itemCode, realShipFeeKrw?, realPackFeeKrw?, date}]  (둘 중 하나만 있어도 됨. date 없으면 오늘)
+function lensUpdateRealShipFee(ss, rows){
+  const sheet = ss.getSheetByName('📦 상품관리');
+  if(!sheet) return {ok:false,error:'📦 상품관리 시트를 찾을 수 없습니다'};
+  const lastRow = sheet.getLastRow();
+  if(lastRow < 2 || !rows || !rows.length) return {ok:true,updated:0,notFound:0};
+
+  _clearSheetFilter(sheet);  // ★ 대량 쓰기 3경로와 동일하게 필터부터 해제 (숨은 행 쓰기 실패 방지)
+
+  const aCol = sheet.getRange(2,1,lastRow-1,1).getValues();
+  const rowByCode = {};
+  for(let i=0;i<aCol.length;i++){
+    const code = String(aCol[i][0]||'').trim();
+    if(code) rowByCode[code] = i+2;
+  }
+
+  let updated=0, notFound=0;
+  const today = new Date().toLocaleDateString('ko-KR');
+  rows.forEach(r=>{
+    const code     = String(r.itemCode||'').trim();
+    const shipFee  = +r.realShipFeeKrw||0;
+    const packFee  = +r.realPackFeeKrw||0;
+    if(!code || (shipFee<=0 && packFee<=0)) { notFound++; return; }
+    const row = rowByCode[code];
+    if(!row) { notFound++; return; }
+    if(shipFee > 0){
+      _setCell(sheet, row, 31, shipFee);                    // AE 실측배송비(₩)
+      _setCell(sheet, row, 32, r.date || today);             // AF 실측배송비 확인일
+    }
+    if(packFee > 0){
+      _setCell(sheet, row, 33, packFee);                    // AG 실측포장비(₩)
+      _setCell(sheet, row, 34, r.date || today);             // AH 실측포장비 확인일
+    }
+    updated++;
+  });
+  return {ok:true,updated,notFound};
 }
 
 // ── LENS_FIX_HEADERS: 기존 데이터 보존 + 헤더만 25컬럼으로 강제 갱신 ─
@@ -504,6 +683,10 @@ function lensFixHeaders(ss) {
       '판매가원환산(₩)','총비용(₩)','이익(₩)','실제마진율(%)',          // S~V (V=계산결과)
       '상태','메모','마지막업데이트',                                    // W~Y
       '상품종류','구성품수','브랜드코드','수수료율(%)','등록일시',        // Z~AD ★ v1.8.5
+      '실측배송비(₩)','실측배송비 확인일',                              // AE~AF ★ v1.9.4
+      '실측포장비(₩)','실측포장비 확인일',                              // AG~AH ★ v1.9.4
+      '등록키워드','키워드 수집일',                                      // AI~AJ ★ v1.9.11
+      '메가포이익(₩)','메가포마진율(%)','메가와리이익(₩)','메가와리마진율(%)', // AK~AN ★ v1.9.12
     ];
 
     // 헤더 행만 덮어쓰기 (데이터 행 유지)
@@ -519,10 +702,16 @@ function lensFixHeaders(ss) {
     sheet.getRange('P1:R1').setBackground('#f57c00');
     sheet.getRange('S1:V1').setBackground('#c62828');
     sheet.getRange('W1:Y1').setBackground('#424242');
+    sheet.getRange('AE1:AH1').setBackground('#00695c');   // ★ v1.9.4 실측배송비·실측포장비
+    sheet.getRange('AK1:AN1').setBackground('#c62828');   // ★ v1.9.12 메가포/메가와리 이익·마진율 (S~V와 동색)
 
     // 컬럼 너비
     [110,100,200,260, 80,200,90,60,80,75,62, 105,100, 90,88, 88,85,95, 115,100,90,78, 75,140,120]
       .forEach((w, i) => sheet.setColumnWidth(i + 1, w));
+    sheet.setColumnWidth(31, 105); sheet.setColumnWidth(32, 120);  // ★ v1.9.4 AE·AF
+    sheet.setColumnWidth(33, 105); sheet.setColumnWidth(34, 120);  // ★ v1.9.4 AG·AH
+    sheet.setColumnWidth(37, 105); sheet.setColumnWidth(38, 90);   // ★ v1.9.12 AK·AL (메가포)
+    sheet.setColumnWidth(39, 105); sheet.setColumnWidth(40, 90);   // ★ v1.9.12 AM·AN (메가와리)
 
     // ★ 기존 병합 해제 후 고정 (옛 시트 구조 호환)
     try {
@@ -626,6 +815,11 @@ function lensSave(sheet, items){
   // 수출신고비(B14)는 0이 정상값(대부분 무해당)이라 위 두 개와 달리 "0=미입력" 취급하지 않는다.
   const EXPD=`IF('⚙️ 설정'!$B$14="",0,'⚙️ 설정'!$B$14)`;
 
+  // ★ v1.9.12: AK~AN(메가포/메가와리 이익·마진율)은 A~AA(27컬럼) 연속 블록 밖이라
+  //   별도 배열로 모아 두었다가 아래서 따로 setValues 한다(AB~AJ는 이 함수가 손대지 않는
+  //   다른 열이라 A~AA 배열에 이어붙이면 안 된다).
+  const megaFormulas=[];
+
   const rows=items.map((i,idx)=>{
     const r=idx+2;
     // ★ 새 컬럼 배치: G=소싱가 H=무게 I=배대지 K=마진율 N=현재QSM가 O=고객배송비
@@ -635,9 +829,15 @@ function lensSave(sheet, items){
     const sKeff=`IF(OR(${sK}="",${sK}=0),${DMR},${sK})`;
     // ★ AC열 상품별 수수료율이 비면 Config B3 기본 수수료 사용 (시트 0.00%p 정합)
     const sFEE=`IF(OR(AC${r}="",AC${r}=0),${FEE},AC${r})`;
-    // ★ 정본 총원가 = 소싱가 + 배대지 + 포장비(B8) + 포장대행비(B13) + 국내배송비(B12) + 수출신고비(B14)
-    //   (큐텐수수료 제외) — v1.9.2: 수출신고비 누락 버그 수정, 나머지 3항 시트 단일소스화
-    const sTC=`(${sG}+${sI}+${PACK}+${AGENT}+${DOM}+${EXPD})`;
+    // ★ 2026-07-26: 포장비/국내배송비 vs 포장대행비는 배송사별 배타적 항목 — 둘 다 더하면 이중계상.
+    //   사장님 확인: KSE/MIR REG(직접포장 후 배대지 발송) = 포장비(B8)+국내배송비(B12),
+    //   캐리투제이(포장·국내배송까지 대행) = 포장대행비(B13)만. J열(배송사) 문자열로 분기한다.
+    //   _insertFormulas15b와 글자 그대로 동일해야 함.
+    const sJ=`J${r}`;
+    const sPACKSIDE=`IF(ISNUMBER(SEARCH("캐리투제이",${sJ})),${AGENT},(${PACK}+${DOM}))`;
+    // ★ 정본 총원가 = 소싱가 + 배대지 + [포장비+국내배송비 또는 포장대행비] + 수출신고비
+    //   (큐텐수수료 제외) — v1.9.2: 수출신고비 누락 버그 수정 / 2026-07-26: 포장방식 배송사별 분기
+    const sTC=`(${sG}+${sI}+${sPACKSIDE}+${EXPD})`;
     // ★ 부가세환급 = 소싱가 × B9% (B9 = 100/11 = 9.0909… ← 소싱가가 부가세 포함가)
     const sVAT=`(${sG}*${VAT}/100)`;
     // 판매가¥ = 현재QSM가 or 평상시가 / 매출¥ = 판매가 + 고객배송비
@@ -646,6 +846,21 @@ function lensSave(sheet, items){
     // ★ 수수료¥ = ROUND(판매가×상품율) + ROUND(고객배송비×배송비율)
     //   요율이 둘이다 — 매출 전체에 상품율을 곱하면 배송비 몫이 과다계상된다(실측 확정).
     const sFEEJPY=`(ROUND(${sPRICE}*(${sFEE})/100,0)+ROUND(${sO}*${SFEE}/100,0))`;
+
+    // ★ v1.9.12: 메가포/메가와리 이익(₩)·마진율(%) — common/margin.js QM.evaluateMega와 동일
+    //   산식(분모=총원가). Q(메가포가)/R(메가와리가)는 이 행에서 아래 return 배열에 이미
+    //   수식으로 채워지므로 셀 참조로 그대로 쓴다. _insertFormulas15b와 글자 그대로 동일해야 함.
+    const sQ=`Q${r}`, sR=`R${r}`;
+    const sMPSET=`(FLOOR(${sQ}*(1-(${sFEE})/100-0.095))+${sO}*(1-${SFEE}/100))`;
+    const sMPPROFIT=`(${sMPSET}*${EXCH}-${sTC}+${sVAT})`;
+    const sMWSET=`(FLOOR(${sR}*(1-${WR}/100)*(1-${WF}/100)-${sR}*${WS}/100)+${sO}*(1-${SFEE}/100))`;
+    const sMWPROFIT=`(${sMWSET}*${EXCH}-${sTC}+${sVAT})`;
+    megaFormulas.push([
+      `=IFERROR(IF(OR(${sG}=0,${sQ}=""),"",ROUND(${sMPPROFIT},0)),"")`,               // AK: 메가포이익(₩)
+      `=IFERROR(IF(OR(${sG}=0,${sQ}=""),"",ROUND((${sMPPROFIT})/${sTC}*100,2)),"")`,  // AL: 메가포마진율(%)
+      `=IFERROR(IF(OR(${sG}=0,${sR}=""),"",ROUND(${sMWPROFIT},0)),"")`,               // AM: 메가와리이익(₩)
+      `=IFERROR(IF(OR(${sG}=0,${sR}=""),"",ROUND((${sMWPROFIT})/${sTC}*100,2)),"")`,  // AN: 메가와리마진율(%)
+    ]);
 
     return [
       //── 섹션1 상품 기본 (A~D) ──────────────────────────────────
@@ -664,9 +879,9 @@ function lensSave(sheet, items){
       i.marginRate ||'',   // K: 마진율(%) — 빈 값이면 Config B10
 
       //── 섹션3 비용 소계 (L~M) [수식] ──────────────────────────
-      // L: 수수료+포장 = 수수료¥ × 환율 + 포장비
+      // L: 수수료+포장 = 수수료¥ × 환율 + 포장(배송사별 분기, sPACKSIDE)
       //    ★ 수수료는 상품가(B3)·고객배송비(B11)에 **각각 다른 요율**, ¥ 단위 ROUND — 정본 QM.evaluate와 동일
-      `=IFERROR(IF(AND(${sN}=0,${sP}=""),"",${sFEEJPY}*${EXCH}+${PACK}),"")`,
+      `=IFERROR(IF(AND(${sN}=0,${sP}=""),"",${sFEEJPY}*${EXCH}+${sPACKSIDE}),"")`,
       // M: 총원가 = 소싱가 + 배대지 + 포장비 + 포장대행비 + 국내배송비 + 수출신고비  ★ 큐텐수수료 제외
       `=IFERROR(IF(${sG}=0,"",${sTC}),"")`,
 
@@ -676,9 +891,13 @@ function lensSave(sheet, items){
 
       //── 섹션5 추천 판매가 (P~R) [수식] ────────────────────────
       // P: 평상시가 — 정본 역산 (요율 2종이라 형태가 바뀐다)
-      //    판매가¥ = ROUNDUP( [ (총원가×(1+목표마진율) − 부가세환급)/환율
+      //    판매가¥ = ROUNDUP( [ 총원가×(1+목표마진율)/환율
       //                         − 고객배송비¥×(1−배송비율) ] / (1−상품율) / 10 ) × 10
-      `=IFERROR(IF(${sG}=0,"",MAX(0,ROUNDUP((((${sTC}*(1+${sKeff}/100)-${sVAT})/${EXCH}-${sO}*(1-${SFEE}/100))/(1-(${sFEE})/100))/10)*10)),"")`,
+      //    ★ 2026-07-27 정정: 예전 식은 분자에 −부가세환급이 있어 목표%를 환급후 기준으로
+      //    캘리브레이션했다. 사용자 지적("15%는 환급전 기준") 반영해 −부가세환급 항 제거 —
+      //    이제 목표%는 환급전 마진율과 일치하고, 환급후는 그보다 부가세환급 비율만큼 더 높게 나온다.
+      //    (common/margin.js QM.calcMargin과 동일 정정, 사본1↔사본2 글자 그대로 동일해야 함)
+      `=IFERROR(IF(${sG}=0,"",MAX(0,ROUNDUP(((${sTC}*(1+${sKeff}/100)/${EXCH}-${sO}*(1-${SFEE}/100))/(1-(${sFEE})/100))/10)*10)),"")`,
       // Q: 메가포가 — ★ 메가포 셀러 실질부담 9.5% 고정(쿠폰5%+포인트환원4.5%), 큐토/큐렌즈와 0.00%p 일치
       //   targetSettle=INT(평상시가×(1-수수료)) ÷ (1-수수료-0.095) → 10엔 올림. (Config 메가포%는 무시)
       `=IFERROR(IF(${sP}="","",CEILING(ROUND(${sP}*(1-(${sFEE})/100),0)/(1-(${sFEE})/100-0.095),10)),"")`,
@@ -706,6 +925,8 @@ function lensSave(sheet, items){
     ];
   });
   if(rows.length) sheet.getRange(2,1,rows.length,27).setValues(rows);
+  // ★ v1.9.12: AK~AN(메가포/메가와리 이익·마진율) — A~AA 블록과 분리 기록 (AB~AJ 보존)
+  if(megaFormulas.length) sheet.getRange(2,37,megaFormulas.length,4).setValues(megaFormulas);
   // ★ AC(29) 상품별 수수료율(%) — 메인 블록(A~AA)과 분리 기록 (AB 브랜드코드 보존)
   if(rows.length){
     if(sheet.getRange(1,29).getValue()==='') _setCell(sheet, 1, 29, '수수료율(%)');
@@ -844,6 +1065,10 @@ function lensInitSheets(ss){
       '상태','메모','마지막업데이트',                                    // W~Y 섹션7
       '상품종류','구성품수',                                              // Z~AA ★ v1.6 NEW
       '브랜드코드','수수료율(%)','등록일시',                              // AB~AD ★ v1.8.5
+      '실측배송비(₩)','실측배송비 확인일',                                // AE~AF ★ v1.9.4
+      '실측포장비(₩)','실측포장비 확인일',                                // AG~AH ★ v1.9.4
+      '등록키워드','키워드 수집일',                                       // AI~AJ ★ v1.9.11 (lensFixHeaders와 정합 — 여기 누락돼 있던 것 보완)
+      '메가포이익(₩)','메가포마진율(%)','메가와리이익(₩)','메가와리마진율(%)', // AK~AN ★ v1.9.12
     ];
     sheet.getRange(1,1,1,headers.length).setValues([headers])
       .setFontWeight('bold').setFontColor('#fff').setHorizontalAlignment('center').setVerticalAlignment('middle');
@@ -865,7 +1090,11 @@ function lensInitSheets(ss){
      115,100,90,78, // S~V
      75,140,120, // W~Y
      75,70,      // Z~AA (상품종류/구성품수)
-     90,72       // AB~AC (브랜드코드/수수료율%) ★ v1.8.3
+     90,72,140,  // AB~AD (브랜드코드/수수료율%/등록일시) ★ v1.8.3/v1.8.5
+     105,120,    // AE~AF (실측배송비/확인일) ★ v1.9.4
+     105,120,    // AG~AH (실측포장비/확인일) ★ v1.9.4
+     150,120,    // AI~AJ (등록키워드/키워드 수집일) ★ v1.9.11
+     105,90,105,90 // AK~AN (메가포이익/메가포마진율/메가와리이익/메가와리마진율) ★ v1.9.12
     ].forEach((w,i)=>sheet.setColumnWidth(i+1,w));
 
     // 헤더 색상 (섹션별)
@@ -876,6 +1105,8 @@ function lensInitSheets(ss){
     sheet.getRange('P1:R1').setBackground('#f57c00');  // 섹션5 추천가 (주황)
     sheet.getRange('S1:V1').setBackground('#c62828');  // 섹션6 수익분석 (빨강)
     sheet.getRange('W1:Y1').setBackground('#424242');  // 섹션7 메타 (회색)
+    sheet.getRange('AE1:AH1').setBackground('#00695c'); // 섹션8 실측배송비·포장비 ★ v1.9.4
+    sheet.getRange('AK1:AN1').setBackground('#c62828'); // 섹션9 메가포/메가와리 이익·마진율 (S~V와 동색) ★ v1.9.12
 
     // 배경색 (섹션별)
     sheet.getRange('E2:K1000').setBackground('#f0fff4');  // 소싱입력 연초록
@@ -886,6 +1117,11 @@ function lensInitSheets(ss){
     sheet.getRange('T2:T1000').setBackground('#fce4ec').setNumberFormat('"₩"#,##0');
     sheet.getRange('U2:U1000').setBackground('#e8f5e9').setFontWeight('bold').setNumberFormat('"₩"#,##0');
     sheet.getRange('V2:V1000').setBackground('#e8f5e9').setFontWeight('bold').setNumberFormat('0.0"%"');
+    // ★ v1.9.12: 메가포/메가와리 이익·마진율 — S~V(수익분석)와 동일 스타일
+    sheet.getRange('AK2:AK1000').setBackground('#e8f5e9').setFontWeight('bold').setNumberFormat('"₩"#,##0');
+    sheet.getRange('AL2:AL1000').setBackground('#e8f5e9').setFontWeight('bold').setNumberFormat('0.0"%"');
+    sheet.getRange('AM2:AM1000').setBackground('#e8f5e9').setFontWeight('bold').setNumberFormat('"₩"#,##0');
+    sheet.getRange('AN2:AN1000').setBackground('#e8f5e9').setFontWeight('bold').setNumberFormat('0.0"%"');
 
     // 숫자 포맷
     sheet.getRange('G2:G1000').setNumberFormat('"₩"#,##0');   // 소싱가
@@ -953,17 +1189,16 @@ function _createGuideSheet(ss){
     var rows = [
       ['📖 QLens(큐렌즈) 사용설명서', ''],
       ['이 스프레드시트는?', '큐렌즈 크롬 확장과 자동으로 동기화되는 데이터 저장소입니다. 확장에서 [시트 불러오기 / 저장]을 누르면 아래 시트들과 데이터를 주고받습니다. 표를 직접 수정해도 됩니다.'],
-      ['버전', 'GAS ' + GAS_VERSION + ' · 총원가 계산에 국내배송비·포장비·포장대행비·수출신고비 4항목 모두 반영, 이 4개 값은 이제 시트 Config 셀(B8/B12/B13/B14)이 정본입니다. 실제 배포된 버전은 확장의 🩺 상태 확인으로 대조하세요.'],
-      ['── 시트 안내 (총 9개) ──', '아래 순서대로 왼쪽 탭에 있습니다. 각 시트를 누르면 해당 설명대로 사용하세요.'],
+      ['버전', 'GAS ' + GAS_VERSION + ' · 주문별 손익(구입원가·마진)은 이제 일일정산 시트 하나로 통합됐습니다(구 "💰 주문정산" 시트는 폐지). 총원가 계산에는 국내배송비·포장비·포장대행비·수출신고비 4항목 모두 반영되고, 이 4개 값은 시트 Config 셀(B8/B12/B13/B14)이 정본입니다. 실제 배포된 버전은 확장의 🩺 상태 확인으로 대조하세요.'],
+      ['── 시트 안내 (총 8개) ──', '아래 순서대로 왼쪽 탭에 있습니다. 각 시트를 누르면 해당 설명대로 사용하세요.'],
       ['① 📦 상품관리', '내용: ★메인 시트. 등록/관리 중인 모든 상품의 소싱정보·비용·마진·판매가가 한 행씩 있습니다.\n사용법: QSM에서 불러오면 자동으로 채워집니다. 직접 입력도 가능 (아래 "직접 입력하는 법" 참고). 초록 배경(E~K)만 손으로 입력하고, 주황/빨강(L·M·P~V)은 수식이니 건드리지 마세요.'],
       ['② ⚙️ 설정', '내용: 환율·큐텐수수료·포장비·국내배송비 등 계산에 쓰이는 설정값 14개(B2~B14).\n사용법: 숫자만 바꾸면 재배포 없이 전체 계산에 즉시 반영됩니다. 각 셀 뜻은 아래 "Config 항목 안내" 참고.'],
       ['③ 🚚 배송비요율', '내용: 무게 구간별 국제배송(배대지) 요율표 + 1행에 유류할증 단가(B1)·원가환율(F1).\n사용법: 매달 1일 배대지 회사 공지값을 B1에 입력 → 확장에서 [🔄 유류할증 갱신] 클릭. 요율표 자체(3행~)는 배송사가 바뀌지 않는 한 안 건드려도 됩니다.'],
       ['④ 🎁 기획세트', '내용: 기획세트(번들) 상품의 구성품 목록(세트 1개 = 여러 행).\n사용법: 확장에서 자동 관리됩니다. 구성품명·소싱URL·가격·무게·증정여부를 직접 고쳐도 됩니다.'],
       ['⑤ 🔑 키워드', '내용: 상품별로 수집한 일본어 검색 키워드와 카테고리·빈도수.\n사용법: 확장의 키워드 수집 기능을 쓸 때만 채워집니다. 안 쓰면 비워둬도 무방합니다.'],
-      ['⑥ 💰 주문정산', '내용: 주문 1건당 손익 — 판매가·수수료·소싱가·배송대행비·부가세환급·순이익.\n사용법: 정산 CSV를 불러오면 자동으로 채워집니다. 특정 주문의 실제 마진을 확인할 때 이 시트를 봅니다.'],
-      ['⑦ 🧾 세금계산서', '내용: 세금계산서(매입 증빙) — 발행일·거래처·공급가액·부가세·합계.\n사용법: 배대지·포장 등 매입 세금계산서를 받으면 여기에 기록해 두면 부가세 신고 때 모아 보기 편합니다.'],
-      ['⑧ 📋 대행요율', '내용: 대행지(배송대행/포장대행)의 무게 구간별 요금표.\n사용법: 대행지 요금이 바뀌면 이 표의 숫자만 고치면 됩니다. 초기값은 예시이니 실제 계약 요금으로 바꿔서 쓰세요.'],
-      ['⑨ 일일정산', '내용: 큐텐 주문을 매일 자동 기록 — 가주문(1단계) → 정산CSV 대조 후 확정(2단계).\n사용법: 확장이 주문을 감지하면 자동으로 한 줄씩 쌓입니다. "상태" 열이 확정으로 바뀌면 실제 정산이 반영된 것입니다.'],
+      ['⑥ 🧾 세금계산서', '내용: 세금계산서(매입 증빙) — 발행일·거래처·공급가액·부가세·합계.\n사용법: 배대지·포장 등 매입 세금계산서를 받으면 여기에 기록해 두면 부가세 신고 때 모아 보기 편합니다.'],
+      ['⑦ 📋 대행요율', '내용: 대행지(배송대행/포장대행)의 무게 구간별 요금표.\n사용법: 대행지 요금이 바뀌면 이 표의 숫자만 고치면 됩니다. 초기값은 예시이니 실제 계약 요금으로 바꿔서 쓰세요.'],
+      ['⑧ 일일정산', '내용: 큐텐 주문을 매일 자동 기록 — 가주문(1단계) → 정산CSV 대조 후 확정(2단계). 주문별 손익(구입원가·마진)도 이 한 시트에서 관리합니다 (v1.9.3부터 "💰 주문정산" 시트 통합).\n사용법: 확장이 주문을 감지하면 자동으로 한 줄씩 쌓입니다. 대시보드의 "손익계산(2차)"가 가주문 행의 구입원가·마진을 QM 정본 공식으로 채워 추정치를 보여주고, 정산CSV로 대조되면 "상태" 열이 확정으로 바뀌며 실측치로 대체됩니다.'],
       ['── 📦 상품관리 직접 입력하는 법 ──', '아래 "입력" 컬럼에만 값을 넣으세요. 주황/빨강 컬럼(L·M·P~V)은 자동 계산되는 수식이니 건드리지 마세요.'],
       ['A  ItemCode', '큐텐 상품코드(11자리). QSM에서 불러오면 자동으로 채워집니다. 직접 추가도 가능.'],
       ['B  브랜드명(일본어)', '큐텐 표기 브랜드명. 비워도 됩니다.'],
@@ -981,7 +1216,7 @@ function _createGuideSheet(ss){
       ['W  상태', '판매중 / 품절 / 판매중지 / 단종 등. 확장이 QSM 상태를 불러와 자동 기록합니다.'],
       ['X  메모', '자유 메모(예: "중복상품 다른상품으로 대체"). 확장·시트 화면에만 표시되고 QSM에는 반영되지 않습니다.'],
       ['AC 수수료율(%)', '상품별 큐텐 수수료. 비우면 Config 기본값(B3, 13%) 적용.'],
-      ['── 자동 계산 (수정 금지) ──', 'L 수수료+포장 / M 총원가 / P 평상시가 / Q 메가포가 / R 메가와리가 / S 판매가환산 / T 총비용 / U 이익 / V 실제마진율(이익÷매출, 결과값) — 위 입력값으로 자동 계산됩니다.'],
+      ['── 자동 계산 (수정 금지) ──', 'L 수수료+포장 / M 총원가 / P 평상시가 / Q 메가포가 / R 메가와리가 / S 판매가환산 / T 총비용 / U 이익 / V 실제마진율(이익÷총원가, 결과값) / AK~AN 메가포·메가와리 이익·마진율(같은 규칙, 분모=총원가) — 위 입력값으로 자동 계산됩니다.'],
       ['── ⚙️ 설정 항목 안내 ──', 'B열 숫자만 바꾸면 재배포 없이 즉시 반영됩니다 (유류할증만 예외 — 확장에서 [🔄 유류할증 갱신]을 한 번 눌러야 반영).'],
       ['B2  환율(1¥=?₩)', '매출 환산용 환율. 판매가·수수료를 ¥→₩로 바꿀 때 씁니다.'],
       ['B3  큐텐 수수료(%)', '상품가에 붙는 수수료율. 상품별로 다르면 Items AC열에 개별 입력.'],
@@ -1594,6 +1829,40 @@ function lensMigrateWeight(ss, fromKg, toKg, dryRun) {
   };
 }
 
+// ── Config 시트 B12~B14 보정 (일회성 관리자 스크립트) ──────────────────────
+//   ★ v1.9.5: 사장님이 "⚙️ 설정" 시트를 직접 확인해 B12(국내배송비)·B13(포장대행비)·
+//     B14(수출신고비) 행이 아예 없다는 걸 발견했다. 이 셀이 없으면 lensGetShipConfig가
+//     0을 돌려주고, 확장은 "시트 미확인" 폴백으로 코드 안 기본값(₩1,000/₩1,000/₩0)을
+//     대신 써왔다 — 즉 지금까지 이 세 항목은 사장님이 정한 실제 값이 아니었다.
+//   ★ lensInitSheets는 "⚙️ 설정" 시트를 clear 후 통째로 재작성해 B2~B11에 이미 들어있는
+//     값(직접 확인 결과 코드 기본값과 우연히 동일)도 다시 쓰는 구조라 위험이 크다 — 이 함수는
+//     그 대신 A12:B14 세 줄만 추가하고 나머지는 손대지 않는다.
+//   ★ 값 출처: 사장님이 알려준 실측 — 국내배송비 500원, 포장대행비 2,000원, 수출신고비 165원.
+//   실행 방법: Apps Script 편집기 상단 함수 드롭다운에서 lensPatchConfigCostRows 선택 → ▶ 실행.
+//     (웹앱 재배포 불필요 — 편집기에서 1회 직접 실행하는 관리자 스크립트)
+function lensPatchConfigCostRows(ss) {
+  ss = ss || SpreadsheetApp.openById(SHEET_ID);
+  const cfg = ss.getSheetByName('⚙️ 설정');
+  if (!cfg) return { ok: false, error: '⚙️ 설정 시트를 찾을 수 없습니다' };
+
+  // B11(배송비 수수료율)은 값(10)은 있는데 A11 라벨이 비어 있었다 — 계산엔 영향 없는 표기만 보정.
+  if (!String(cfg.getRange('A11').getValue() || '').trim()) {
+    cfg.getRange('A11').setValue('배송비 수수료 (%)');
+  }
+
+  cfg.getRange('A12:B14').setValues([
+    ['국내배송비 (₩, 고정)', 500],
+    ['포장대행비 (₩, 고정)', 2000],
+    ['수출신고비 (₩, 고정)', 165],
+  ]);
+  cfg.getRange('A11:A14').setFontWeight('bold').setBackground('#f8fafc');
+  cfg.getRange('B11:B14').setBackground('#fff8e1').setHorizontalAlignment('right')
+    .setBorder(true, true, true, true, false, false, '#fbc02d', SpreadsheetApp.BorderStyle.SOLID);
+
+  console.log('[lensPatchConfigCostRows] Config B12~B14 기입 완료:', ss.getId());
+  return { ok: true, sheetId: ss.getId() };
+}
+
 // ── LENS_GET_SHIPCONFIG: 유류할증 단가(B1) + 원가환율(F1) 조회 ──────────────
 //   ★ 유류할증 단가의 SSOT는 **시트 ShipRates!B1** 하나다.
 //     예전엔 확장이 chrome.storage(fuelSurchargeLatest)에, GAS가 B1에 각각 값을 들고 있어
@@ -1993,15 +2262,17 @@ function _insertFormulas15b(sheet,startRow,endRow){
   //   컬럼별로 배열을 만들어 setFormulas 한 번씩(총 9회)만 호출한다.
   const n = endRow - startRow + 1;
   if (n <= 0) return;
-  const L=[], M=[], P=[], Q=[], R=[], S=[], T=[], U=[], V=[];
+  const L=[], M=[], P=[], Q=[], R=[], S=[], T=[], U=[], V=[], AK=[], AL=[], AM=[], AN=[];
 
   for(let r=startRow;r<=endRow;r++){
     // ★ 25컬럼 배치: G=소싱가 I=배대지 K=마진율 N=현재QSM가 O=고객배송비 P=평상시가
     const Keff=`IF(OR(K${r}="",K${r}=0),${DMR},K${r})`;
     // ★ AC열 상품별 수수료율이 비면 Config B3 기본 수수료 사용
     const Feff=`IF(OR(AC${r}="",AC${r}=0),${FEE},AC${r})`;
-    // ★ 정본 (사본1 _lensSaveItems 와 글자 그대로 동일해야 함) — v1.9.2: 수출신고비 추가
-    const TC=`(G${r}+I${r}+${PACK}+${AGENT}+${DOM}+${EXPD})`;
+    // ★ 2026-07-26: 포장비/국내배송비 vs 포장대행비는 배송사별 배타적 항목(사본1과 글자 그대로 동일).
+    const PACKSIDE=`IF(ISNUMBER(SEARCH("캐리투제이",J${r})),${AGENT},(${PACK}+${DOM}))`;
+    // ★ 정본 (사본1 _lensSaveItems 와 글자 그대로 동일해야 함) — v1.9.2: 수출신고비 추가 / 2026-07-26: 포장방식 배송사별 분기
+    const TC=`(G${r}+I${r}+${PACKSIDE}+${EXPD})`;
     const VATx=`(G${r}*${VAT}/100)`;   // ★ B9 = 100/11 = 9.0909…% (소싱가 × 10/110)
     const PRICE=`IF(N${r}>0,N${r},IFERROR(VALUE(P${r}),0))`;
     const GROSS=`(${PRICE}+O${r})`;
@@ -2010,15 +2281,19 @@ function _insertFormulas15b(sheet,startRow,endRow){
     const PROFIT=`${GROSS}*${EXCH}-${TC}-${FEEJPY}*${EXCH}+${VATx}`;
     const BLANK=`AND(N${r}=0,P${r}="")`;
 
-    // L: 수수료+포장 = 수수료¥ × 환율 + 포장비  (요율 2종 · ¥ 단위 ROUND)
-    L.push([`=IFERROR(IF(${BLANK},"",${FEEJPY}*${EXCH}+${PACK}),"")`]);
+    // L: 수수료+포장 = 수수료¥ × 환율 + 포장(배송사별 분기, PACKSIDE)  (요율 2종 · ¥ 단위 ROUND)
+    L.push([`=IFERROR(IF(${BLANK},"",${FEEJPY}*${EXCH}+${PACKSIDE}),"")`]);
     // M: 총원가 = 소싱가+배대지+포장비+포장대행비+국내배송비+수출신고비  ★ 큐텐수수료 제외
     M.push([`=IFERROR(IF(G${r}=0,"",${TC}),"")`]);
     // P: 평상시가 — 정본 역산 (요율 2종). 사본1 P열과 글자 그대로 동일해야 함.
-    //    판매가¥ = ROUNDUP( [ (총원가×(1+마진율) − 부가세환급)/환율 − 고객배송비×(1−배송비율) ] / (1−상품율) /10 )×10
-    P.push([`=IFERROR(IF(G${r}=0,"",MAX(0,ROUNDUP((((${TC}*(1+${Keff}/100)-${VATx})/${EXCH}-O${r}*(1-${SFEE}/100))/(1-(${Feff})/100))/10)*10)),"")`]);
-    // Q: 메가포가
-    Q.push([`=IFERROR(IF(P${r}="","",ROUNDUP(P${r}*(1-(${Feff})/100)/(1-(${Feff})/100-${PON}/100)/10)*10),"")`]);
+    //    판매가¥ = ROUNDUP( [ 총원가×(1+마진율)/환율 − 고객배송비×(1−배송비율) ] / (1−상품율) /10 )×10
+    //    ★ 2026-07-27 정정: −부가세환급 항 제거 — 목표 마진율이 환급전 기준이 되도록 (사본1과 동일 정정).
+    P.push([`=IFERROR(IF(G${r}=0,"",MAX(0,ROUNDUP(((${TC}*(1+${Keff}/100)/${EXCH}-O${r}*(1-${SFEE}/100))/(1-(${Feff})/100))/10)*10)),"")`]);
+    // Q: 메가포가 — ★ v1.9.6: 사본1(lensSave)과 어긋나 있던 걸 수정. 메가포 셀러 실질부담은
+    //   Config!B4(포인트율) 단독이 아니라 쿠폰5%+포인트환원4.5%=9.5% 고정(공식 문서 실측 검증,
+    //   item_manager.js calcMegaponPrice와 동일). 예전엔 ${PON}(B4=10%)을 그대로 분모에 넣어
+    //   사본1보다 살짝 낮은 메가포가를 산출했다(분모 0.77 vs 정본 0.775, Feff=13% 기준).
+    Q.push([`=IFERROR(IF(P${r}="","",CEILING(ROUND(P${r}*(1-(${Feff})/100),0)/(1-(${Feff})/100-0.095),10)),"")`]);
     // R: 메가와리가
     R.push([`=IFERROR(IF(P${r}="","",ROUNDUP(P${r}*(1-(${Feff})/100)/((1-${WR}/100)*(1-${WF}/100)-${WS}/100)/10)*10),"")`]);
     // S: 판매가원환산
@@ -2029,9 +2304,28 @@ function _insertFormulas15b(sheet,startRow,endRow){
     U.push([`=IFERROR(IF(${BLANK},"",ROUND(${PROFIT},0)),"")`]);
     // V: 실제마진율(%) = 이익 / 총원가 × 100  ★ 분모는 언제나 총원가 (매출 아님)
     V.push([`=IFERROR(IF(${BLANK},"",ROUND((${PROFIT})/${TC}*100,2)),"")`]);
+
+    // ★ v1.9.12: 메가포/메가와리 이익(₩)·마진율(%) — common/margin.js QM.evaluateMega와 동일
+    //   산식(분모=총원가, 정산액만 행사 전용). 이벤트가는 이미 계산된 Q(메가포가)/R(메가와리가)
+    //   같은 행 셀을 그대로 참조한다. 사본1(lensSave)과 글자 그대로 동일해야 함.
+    //   메가포 정산액¥ = FLOOR(메가포가×(1−상품율−0.095)) + 고객배송비×(1−배송비율)
+    const MPSET=`(FLOOR(Q${r}*(1-(${Feff})/100-0.095))+O${r}*(1-${SFEE}/100))`;
+    const MPPROFIT=`(${MPSET}*${EXCH}-${TC}+${VATx})`;
+    // 메가와리 정산액¥ = FLOOR(메가와리가×(1−메가와리할인율)×(1−행사수수료율) − 메가와리가×셀러부담율)
+    //                    + 고객배송비×(1−배송비율)
+    const MWSET=`(FLOOR(R${r}*(1-${WR}/100)*(1-${WF}/100)-R${r}*${WS}/100)+O${r}*(1-${SFEE}/100))`;
+    const MWPROFIT=`(${MWSET}*${EXCH}-${TC}+${VATx})`;
+    // AK: 메가포이익(₩)
+    AK.push([`=IFERROR(IF(OR(G${r}=0,Q${r}=""),"",ROUND(${MPPROFIT},0)),"")`]);
+    // AL: 메가포마진율(%)  ★ 분모는 언제나 총원가
+    AL.push([`=IFERROR(IF(OR(G${r}=0,Q${r}=""),"",ROUND((${MPPROFIT})/${TC}*100,2)),"")`]);
+    // AM: 메가와리이익(₩)
+    AM.push([`=IFERROR(IF(OR(G${r}=0,R${r}=""),"",ROUND(${MWPROFIT},0)),"")`]);
+    // AN: 메가와리마진율(%)  ★ 분모는 언제나 총원가
+    AN.push([`=IFERROR(IF(OR(G${r}=0,R${r}=""),"",ROUND((${MWPROFIT})/${TC}*100,2)),"")`]);
   }
 
-  // 컬럼 번호: L=12 M=13 P=16 Q=17 R=18 S=19 T=20 U=21 V=22
+  // 컬럼 번호: L=12 M=13 P=16 Q=17 R=18 S=19 T=20 U=21 V=22 AK=37 AL=38 AM=39 AN=40
   sheet.getRange(startRow, 12, n, 1).setFormulas(L);
   sheet.getRange(startRow, 13, n, 1).setFormulas(M);
   sheet.getRange(startRow, 16, n, 1).setFormulas(P);
@@ -2041,6 +2335,10 @@ function _insertFormulas15b(sheet,startRow,endRow){
   sheet.getRange(startRow, 20, n, 1).setFormulas(T);
   sheet.getRange(startRow, 21, n, 1).setFormulas(U);
   sheet.getRange(startRow, 22, n, 1).setFormulas(V);
+  sheet.getRange(startRow, 37, n, 1).setFormulas(AK);
+  sheet.getRange(startRow, 38, n, 1).setFormulas(AL);
+  sheet.getRange(startRow, 39, n, 1).setFormulas(AM);
+  sheet.getRange(startRow, 40, n, 1).setFormulas(AN);
 }
 
 
@@ -2531,25 +2829,12 @@ function _saveBundleFromQ10Auto(ss, itemCode, bundleInfo) {
 
 
 /* ════════════════════════════════════════════════════════
-   정산 관리 (v1.6.2) — 3개 시트 연동
-   - 💰 주문정산      : 주문별 손익
+   정산 관리 (v1.9.3) — 2개 시트 연동
    - 🧾 세금계산서         : 세금계산서(매입 증빙)
    - 📋 대행요율  : 대행지 구간 요율표
+   (구 "💰 주문정산"은 일일정산으로 통합·폐지됨 — §LENS_MIGRATE_SETTLE_TO_DAILY 참조)
    ════════════════════════════════════════════════════════ */
 
-// ── 시트 헬퍼 ──
-function _settleSheet(ss) {
-  let s = ss.getSheetByName('💰 주문정산');
-  if (!s) {
-    s = ss.insertSheet('💰 주문정산');
-    s.appendRow(['주문번호','주문일','월','상품명','상품코드','seller_code',
-                 '판매가(엔)','판매가(원)','수수료(원)','소싱가(원)',
-                 '배송대행비(원)','포장대행비(원)','부가세환급(원)','순이익(원)','메모']);
-    s.getRange(1,1,1,15).setBackground('#22223a').setFontColor('#fff').setFontWeight('bold');
-    s.setFrozenRows(1);
-  }
-  return s;
-}
 function _taxSheet(ss) {
   let s = ss.getSheetByName('🧾 세금계산서');
   if (!s) {
@@ -2611,32 +2896,159 @@ function _findAgencyFee(rates, type, weight) {
   return cand.length ? cand[cand.length-1].fee : 0;
 }
 
-// ── 주문별 손익 저장 (배열 일괄) ──
-function lensSettleSaveOrder(ss, orders) {
+// Config!B2(매출환율) 조회 헬퍼 — 못 읽으면 null (호출부가 9.7 폴백)
+function _getConfigExchangeRate(ss) {
+  const cfg = ss.getSheetByName('⚙️ 설정');
+  if (!cfg) return null;
+  const v = +cfg.getRange('B2').getValue();
+  return v > 0 ? v : null;
+}
+
+// ── 일일정산 보정(v1.9.5, 1회성): 이미 마이그레이션된 행의 표시결제금액 단위 오류 수정 ──
+//   lensMigrateSettleToDaily가 원화(priceKrw)를 단위 변환 없이 "표시결제금액(¥)"에 그대로 써서,
+//   구 "💰 주문정산"에서 넘어온 행들은 엔화 표시란에 원화 숫자가 그대로(약 9.7배 부풀려) 들어가
+//   있었다(사장님이 실제 시트에서 발견). 수량(D열)도 구 시트엔 데이터가 없어 0으로 지어냈었다.
+//   ★ 식별 방법: 이 마이그레이션이 만든 행만 "수량=0 AND 상태=가주문"이라는 조합을 가진다
+//     (배경폴링·대시보드 저장 경로는 둘 다 수량에 최소 1 폴백이 있어 0을 쓰지 않는다 — 그래서
+//     0은 이 마이그레이션 특유의 표식이다). 이미 '확정'된 행(실측 정산 CSV로 채워진 행)은
+//     건드리지 않는다 — 애초에 그 행들은 이 마이그레이션 대상이 아니었다.
+//   ⚠️ 되돌릴 수 없다 — 실행 전 시트를 한 번 복사해두는 걸 권장. 실행 방법: Apps Script
+//     편집기에서 lensFixMigratedDsettleRows 선택 → ▶ 실행(웹앱 재배포 불필요).
+function lensFixMigratedDsettleRows(ss) {
+  ss = ss || SpreadsheetApp.openById(SHEET_ID);
+  const s = ss.getSheetByName('일일정산');
+  if (!s) return { ok:false, error:'일일정산 시트를 찾을 수 없습니다' };
+  const last = s.getLastRow();
+  if (last < 2) return { ok:true, fixed:0 };
+  _clearSheetFilter(s);
+
+  const exRate = _getConfigExchangeRate(ss) || 9.7;
+  const vals = s.getRange(2,1,last-1,12).getValues();   // A..L
+  let fixed = 0;
+  vals.forEach((r,i) => {
+    const row = i + 2;
+    const qty = r[3], display = +r[5]||0, status = String(r[11]||'').trim();
+    const isMigratedSignature = (qty === 0 || qty === '') && status === '가주문' && display > 0;
+    if (!isMigratedSignature) return;
+    const fixedJpy = Math.round(display / exRate);
+    _setCell(s, row, 6, fixedJpy);   // F 표시결제금액(¥) 단위 보정
+    _setCell(s, row, 4, '');         // D 수량 — 데이터 없음을 0 대신 빈 값으로 표시
+    fixed++;
+  });
+  console.log('[lensFixMigratedDsettleRows] 보정 완료:', fixed, '건 / 환율', exRate);
+  return { ok:true, fixed, exchangeRateUsed: exRate };
+}
+
+// ── 일일정산 보정(v1.9.6, 1회성): saveProfit() 버그로 '확정'행에 남은 원화-표시 F열 수정 ──
+//   dashboard.js saveProfit()이 displayAmt에 priceKrw(원화 환산값)를 보내던 버그(위 v1.9.6
+//   changelog 참조)로, 배경폴링이 아직 못 만든 주문을 대시보드에서 먼저 "일일정산 저장"하면
+//   그 행의 F열(표시결제금액¥)에 원화 크기 숫자가 그대로 들어갔다. lensDailySettleEstimate는
+//   이제(위에서 고침) 이 행이 아직 '가주문'이면 다음 저장 때 F열도 같이 재기록해 스스로
+//   고쳐지지만, 이미 '확정'(정산CSV 대조 완료)된 행은 F열을 다시 안 건드리므로 영구히 남는다.
+//   ★ 식별 방법: '확정'행은 G열(실정산금액¥, CSV 원본이라 항상 정확)이 있다 — F/G 비율이
+//     매출환율과 비슷하면(예: 9.7배 근처) F가 사실 원화였다는 강한 신호. 정상이라면 표시결제금액과
+//     실정산금액은 몇 % 안쪽 차이여야 한다(수수료·할인 차감분 정도).
+//   ⚠️ 비율 기반 추정이라 오탐 가능성이 있어 기본은 dryRun(시트 변경 없음) — 후보 목록만 반환.
+//   ★★ Apps Script 편집기의 "함수 선택 → ▶ 실행"은 인자를 넘길 방법이 없다(드롭다운엔 함수
+//     이름만 뜬다). 그래서 이 함수 자체를 `lensFixDashboardDisplayAmtBug(null, false)`처럼 편집기에서
+//     "고쳐 실행"하면 안 된다 — 괄호 안이 함수 매개변수 선언으로 잘못 해석돼 문법 오류가 나서
+//     프로젝트 저장 자체가 실패한다(실제로 겪은 오류: "프로젝트를 저장하지 못했습니다").
+//   실행은 항상 아래 두 함수 중 하나를 그대로(수정하지 말고) 드롭다운에서 선택 → ▶ 실행:
+//     ① lensFixDashboardDisplayAmtBug_확인만(dryRun)  — 후보만 로그로 확인, 시트 변경 없음
+//     ② lensFixDashboardDisplayAmtBug_적용(dryRun=false) — 확인 후 실제로 시트에 반영
+function lensFixDashboardDisplayAmtBug(ss, dryRun) {
+  ss = ss || SpreadsheetApp.openById(SHEET_ID);
+  if (dryRun === undefined) dryRun = true;
+  const s = ss.getSheetByName('일일정산');
+  if (!s) return { ok:false, error:'일일정산 시트를 찾을 수 없습니다' };
+  const last = s.getLastRow();
+  if (last < 2) return { ok:true, fixed:0, candidates:[] };
+  if (!dryRun) _clearSheetFilter(s);
+
+  const exRate = _getConfigExchangeRate(ss) || 9.7;
+  const lo = exRate * 0.6, hi = exRate * 1.6;   // 환율 근처 배수 — 단위 오류로 볼 만한 폭
+  const vals = s.getRange(2,1,last-1,12).getValues();   // A..L
+  const candidates = [];
+  vals.forEach((r,i) => {
+    const row = i + 2;
+    const display = +r[5]||0, settle = +r[6]||0, status = String(r[11]||'').trim();
+    if (status !== '확정' || display <= 0 || settle <= 0) return;
+    const ratio = display / settle;
+    if (ratio < lo || ratio > hi) return;   // 정상 범위(비율이 작음) — 손대지 않음
+    candidates.push({ row, orderNo: r[1], oldDisplay: display, settleAmt: settle,
+                       ratio: +ratio.toFixed(2), newDisplay: Math.round(display / exRate) });
+  });
+
+  if (!dryRun) {
+    candidates.forEach(c => _setCell(s, c.row, 6, c.newDisplay));
+  }
+  console.log('[lensFixDashboardDisplayAmtBug]', dryRun ? '(dryRun)' : '적용 완료', candidates.length, '건 / 환율', exRate);
+  return { ok:true, dryRun, fixed: dryRun ? 0 : candidates.length, exchangeRateUsed: exRate,
+           candidates: candidates.slice(0, 20) };   // 응답 크기 방지 — 앞 20건만 예시로 반환
+}
+
+// ★ 인자 없는 래퍼 2개 — Apps Script 편집기 드롭다운에서 그대로 선택해 실행할 것 (내용 수정 금지).
+//   실행 결과는 편집기 하단 "실행 로그"(또는 보기 → 실행 기록)에서 확인한다.
+function lensFixDashboardDisplayAmtBug_확인만() {
+  const r = lensFixDashboardDisplayAmtBug(null, true);
+  console.log(JSON.stringify(r, null, 2));
+  return r;
+}
+function lensFixDashboardDisplayAmtBug_적용() {
+  const r = lensFixDashboardDisplayAmtBug(null, false);
+  console.log(JSON.stringify(r, null, 2));
+  return r;
+}
+
+// ── v1.9.3 일회성 이관: 구 "💰 주문정산"(있으면) → 일일정산 upsert 후 시트 아카이브 ──
+//   손으로 한 번만 실행(정산시트_생성 등 자동경로에는 절대 안 걸림). 삭제가 아니라 이름만
+//   바꿔 보존한다 — 매핑이 잘못됐을 때 원본을 되짚어볼 수 있어야 하기 때문.
+//   구 "💰 주문정산"의 값은 CSV로 확정된 실측치가 아니라 대시보드 추정치였으므로, 일일정산에
+//   이미 '확정'으로 들어간 행은 절대 덮어쓰지 않는다(lensDailySettleEstimate와 동일 원칙).
+function lensMigrateSettleToDaily(ss) {
   try {
-    const s = _settleSheet(ss);
-    const last = s.getLastRow();
-    // 기존 주문번호 맵 (중복 방지 — 같은 주문번호면 업데이트)
-    const existing = {};
-    if (last > 1) {
-      const ono = s.getRange(2,1,last-1,1).getValues();
-      ono.forEach((v,i) => { if(v[0]) existing[String(v[0])] = i+2; });
+    const old = ss.getSheetByName('💰 주문정산');
+    if (!old) return { ok:true, migrated:0, msg:'구 주문정산 시트 없음 — 이관할 데이터 없음' };
+    const last = old.getLastRow();
+    const s = _dailySettleSheet(ss);
+    _clearSheetFilter(s);
+    const map = _dsettleOrderMap(s);
+    const now = new Date().toLocaleString('ko-KR');
+    let added=0, updated=0, skipped=0;
+    if (last >= 2) {
+      const vals = old.getRange(2,1,last-1,15).getValues();
+      vals.forEach(r => {
+        const key = String(r[0]||'').trim();
+        if (!key) return;
+        const goodsName=r[3]||'', itemCode=r[4]||'', priceKrw=+r[7]||0,
+              sourcingKrw=+r[9]||0, shipKrw=+r[10]||0, packKrw=+r[11]||0, profitKrw=+r[13]||0;
+        const costKrw = sourcingKrw + shipKrw + packKrw;
+        const m = map[key];
+        if (m) {
+          if (m.status === '확정') { skipped++; return; }
+          if (itemCode) _setCell(s,m.row,DSETTLE_COL_CODE,String(itemCode));
+          _setCell(s,m.row,DSETTLE_COL_COST  ,costKrw);
+          _setCell(s,m.row,DSETTLE_COL_MARGIN,profitKrw);
+          updated++;
+        } else {
+          const orderDate = r[1] instanceof Date ? r[1].toISOString().slice(0,10) : String(r[1]||'');
+          // ★ 버그 수정(v1.9.5): 구 "💰 주문정산" H열은 원화(priceKrw)인데, 그걸 그대로
+          //   "표시결제금액(¥)" 열에 썼었다(단위 변환 없음) — 사장님이 실제 시트에서 발견.
+          //   엔화로 되돌리려면 매출환율로 나눠야 한다. 수량(D열)도 구 시트엔 아예 없던 데이터라
+          //   0을 지어내지 않고 빈 값으로 남긴다(0개 주문했다는 뜻으로 오해되는 걸 방지).
+          const exRate = _getConfigExchangeRate(ss) || 9.7;
+          const displayJpy = Math.round(priceKrw / exRate);
+          s.appendRow([ orderDate, key, goodsName, '', '', displayJpy, '', '', '', '', '', '가주문',
+                        '', '', String(itemCode), costKrw, profitKrw, now ]);
+          map[key] = { row:s.getLastRow(), display:displayJpy, status:'가주문' };
+          added++;
+        }
+      });
     }
-    let added=0, updated=0;
-    orders.forEach(o => {
-      const row = [
-        o.orderNo||'', o.orderDate||'', (o.orderDate||'').slice(0,7),
-        o.goodsName||'', o.itemCode||'', o.sellerCode||'',
-        +o.priceJpy||0, +o.priceKrw||0, +o.feeKrw||0, +o.sourcingKrw||0,
-        +o.shipAgencyKrw||0, +o.packAgencyKrw||0, +o.vatRefundKrw||0,
-        +o.profitKrw||0, o.memo||''
-      ];
-      const key = String(o.orderNo||'');
-      if (key && existing[key]) { s.getRange(existing[key],1,1,15).setValues([row]); updated++; }
-      else { s.appendRow(row); added++; }
-    });
-    return { ok:true, added, updated };
-  } catch (e) { return { ok:false, error:'손익 저장 실패: '+e.message }; }
+    const archiveName = '🗄️ (통합됨)주문정산_구';
+    if (!ss.getSheetByName(archiveName)) old.setName(archiveName);
+    return { ok:true, added, updated, skipped, archived:archiveName };
+  } catch (e) { return { ok:false, error:'주문정산 이관 실패: '+e.message }; }
 }
 
 /* ════════════════════════════════════════════════════════
@@ -2703,6 +3115,44 @@ function lensDailySettleAdd(ss, orders){
     return { ok:true, added, skipped };
   }catch(e){ return { ok:false, error:'일일정산 기록 실패: '+e.message }; }
 }
+// ── 대시보드 "손익계산(2차)" 추정치 upsert (v1.9.3) ──
+//   rows[i] = { orderNo, buyDate, goodsName, qty, option, displayAmt, itemCode, costKrw, marginKrw }
+//   이미 있는 주문번호는 구입원가(P)/마진(Q)만 갱신(상태는 안 건드림), 단 상태='확정'이면 실측치
+//   보존을 위해 스킵한다. 없는 주문번호는 '가주문'으로 새로 추가(배경폴링이 아직 못 만든 경우 대비).
+function lensDailySettleEstimate(ss, rows){
+  try{
+    const s = _dailySettleSheet(ss);
+    _clearSheetFilter(s);
+    const map = _dsettleOrderMap(s);
+    const now = new Date().toLocaleString('ko-KR');
+    let added=0, updated=0, skipped=0;
+    (rows||[]).forEach(r=>{
+      const key = String(r.orderNo||'').trim();
+      if(!key){ skipped++; return; }
+      const m = map[key];
+      if(m){
+        if(m.status === '확정'){ skipped++; return; }   // 실측 정산 데이터 보존
+        const row = m.row;
+        // ★ v1.9.6: 예전 확장 버그(priceKrw를 엔화 열에 그대로 저장)로 F열(표시결제금액)이
+        //   원화 크기로 잘못 박혀 있던 '가주문' 행을, 확장이 이제 올바른 엔화(r.displayAmt)를
+        //   보내주므로 여기서 같이 고쳐 쓴다. '확정'행은 위에서 이미 skip되어 실측 보존됨.
+        if(+r.displayAmt>0) _setCell(s,row,6,+r.displayAmt);
+        if(r.itemCode) _setCell(s,row,DSETTLE_COL_CODE,String(r.itemCode));
+        _setCell(s,row,DSETTLE_COL_COST  ,+r.costKrw||0);
+        _setCell(s,row,DSETTLE_COL_MARGIN,+r.marginKrw||0);
+        updated++;
+      } else {
+        s.appendRow([ r.buyDate||'', key, r.goodsName||'', +r.qty||0, r.option||'',
+          +r.displayAmt||0, '', '', '', '', '', '가주문', '', '', String(r.itemCode||''),
+          +r.costKrw||0, +r.marginKrw||0, now ]);
+        map[key] = { row:s.getLastRow(), display:+r.displayAmt||0, status:'가주문' };
+        added++;
+      }
+    });
+    return { ok:true, added, updated, skipped };
+  }catch(e){ return { ok:false, error:'일일정산 추정치 저장 실패: '+e.message }; }
+}
+
 // ── 2단계: 정산CSV 대조 확정 ──
 //   rows[i] = { orderNo, settleAmt, sellerDiscount, qoo10Discount, realFee, settleDate, errorYen, shipFee, costKrw, marginKrw }
 //   (계산값은 확장이 QM 정본으로 산출해 전달)
@@ -2925,50 +3375,6 @@ function lensDsettleNaApply(ss, rows){
   }catch(e){ return { ok:false, error:'마진계산불가 반영 실패: '+e.message }; }
 }
 
-// ── 정산 로드 (월 필터 + 요약) ──
-function lensSettleLoad(ss, month) {
-  try {
-    const s = _settleSheet(ss);
-    const last = s.getLastRow();
-    let orders = [];
-    if (last >= 2) {
-      const vals = s.getRange(2,1,last-1,15).getValues();
-      orders = vals.filter(r => r[0]).map(r => ({
-        orderNo:r[0], orderDate: r[1] instanceof Date ? r[1].toISOString().slice(0,10):String(r[1]),
-        month:r[2], goodsName:r[3], itemCode:r[4], sellerCode:r[5],
-        priceJpy:+r[6]||0, priceKrw:+r[7]||0, feeKrw:+r[8]||0, sourcingKrw:+r[9]||0,
-        shipAgencyKrw:+r[10]||0, packAgencyKrw:+r[11]||0, vatRefundKrw:+r[12]||0,
-        profitKrw:+r[13]||0, memo:r[14]||''
-      }));
-    }
-    if (month) orders = orders.filter(o => String(o.month)===month || String(o.orderDate).startsWith(month));
-
-    // 세금계산서 매입 합 (월 필터)
-    const tax = lensTaxLoad(ss).invoices || [];
-    const taxFiltered = month ? tax.filter(t => String(t.month)===month) : tax;
-    const taxTotal = taxFiltered.reduce((s,t)=>s+(+t.total||0),0);
-    const taxVat   = taxFiltered.reduce((s,t)=>s+(+t.vat||0),0);
-
-    // 요약
-    const sum = (k)=>orders.reduce((a,o)=>a+(+o[k]||0),0);
-    const summary = {
-      orderCount: orders.length,
-      revenueKrw: sum('priceKrw'),
-      feeKrw:     sum('feeKrw'),
-      sourcingKrw:sum('sourcingKrw'),
-      shipKrw:    sum('shipAgencyKrw'),
-      packKrw:    sum('packAgencyKrw'),
-      vatRefundKrw: sum('vatRefundKrw'),
-      profitKrw:  sum('profitKrw'),
-      taxPurchaseTotal: taxTotal,
-      taxPurchaseVat:   taxVat,
-      // 세금계산서 매입 부가세 환급 반영한 최종 순익
-      netProfitKrw: sum('profitKrw') + taxVat,
-    };
-    return { ok:true, orders, summary };
-  } catch (e) { return { ok:false, error:'정산 로드 실패: '+e.message }; }
-}
-
 // ── 세금계산서 ──
 function lensTaxLoad(ss) {
   try {
@@ -3026,11 +3432,20 @@ function lensTaxDelete(ss, id) {
    ════════════════════════════════════════════════════════ */
 function 정산시트_생성() {
   const ss = SpreadsheetApp.openById(SHEET_ID);
-  _settleSheet(ss);       // 💰 주문정산
   _taxSheet(ss);          // 🧾 세금계산서
   _agencyRateSheet(ss);   // 📋 대행요율 (기본 요율 포함)
-  Logger.log('✅ 정산 시트 3개 생성 완료: 💰 주문정산, 🧾 세금계산서, 📋 대행요율');
-  return '정산 시트 3개 생성 완료';
+  Logger.log('✅ 정산 시트 2개 생성 완료: 🧾 세금계산서, 📋 대행요율 (💰 주문정산은 일일정산으로 통합됨)');
+  return '정산 시트 2개 생성 완료';
+}
+
+// ★ v1.9.3: 구 "💰 주문정산" 이관용 수동 실행 래퍼 — script.google.com에서 이 함수 선택 후 ▶ 실행
+//   (또는 LENS_MIGRATE_SETTLE_TO_DAILY 액션). 재배포 후 딱 한 번만 돌리면 된다. 멱등적이라
+//   여러 번 실행해도 이미 옮겨진 행은 건드리지 않는다(주문번호로 매칭).
+function 주문정산_일일정산으로_이관() {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  const r = lensMigrateSettleToDaily(ss);
+  Logger.log(JSON.stringify(r));
+  return r;
 }
 
 /* ════════════════════════════════════════════════════════

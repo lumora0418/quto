@@ -30,6 +30,9 @@ chrome.runtime.onInstalled.addListener(() => {
 
   // 🔔 건3: 신규 주문 실시간 알림 폴링 알람
   _setupOrderPollAlarm();
+
+  // 📅 월말 정산 알림
+  _setupSettleReminderAlarm();
 });
 
 // 시작 시에도 사이드패널 동작 유지
@@ -38,6 +41,7 @@ chrome.runtime.onStartup.addListener(() => {
   _setupFuelSurchargeAlarm();       // 알람 재등록 (Chrome 재시작 시 알람이 사라질 수 있음)
   _setupAnalyticsRetentionAlarm();  // QSM Analytics 보존기간 체크 알람
   _setupOrderPollAlarm();           // 🔔 건3: 주문 폴링 알람 재등록
+  _setupSettleReminderAlarm();      // 📅 월말 정산 알림 재등록
 });
 
 // 🔄 v4 마이그레이션: 구 masterSheetUrl → 통합 sheetsWebhookUrl
@@ -176,6 +180,11 @@ chrome.alarms.onAlarm.addListener(alarm => {
   // ── 🔔 건3: 신규 주문 폴링 알람 ──
   if (alarm.name === 'q10_order_poll') {
     _pollNewOrders();
+  }
+
+  // ── 📅 월말 정산 알림 ──
+  if (alarm.name === 'q10_settle_reminder') {
+    _checkSettleReminder();
   }
 });
 
@@ -369,6 +378,67 @@ function _checkAnalyticsRetention() {
   });
 }
 
+// ═══════════════════════════════════════
+//  📅 월말 정산 알림 — 매일 오전 10시 30분에 체크
+//  사장님 요청: "말일이 되면 정산해야 한다고 알림" — CSV 업로드 여부는 확인하지 않고
+//  (유류할증 알람과 동일 철학: 확장이 "했는지 여부"를 갖고 있지 않음 → 그냥 매달 알린다)
+//  ① 오늘이 이번 달 마지막 날이면 "이번 달" 알림
+//  ② 다음 달 1~3일인데 지난달 알림을 아직 못 보냈으면(그날 컴퓨터를 안 켰을 수도 있으니) 보정 알림
+// ═══════════════════════════════════════
+function _setupSettleReminderAlarm() {
+  try {
+    chrome.alarms.get('q10_settle_reminder', existing => {
+      if (existing) return;
+      const now  = new Date();
+      const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 10, 30, 0);
+      chrome.alarms.create('q10_settle_reminder', {
+        when: next.getTime(),
+        periodInMinutes: 60 * 24  // 매일 반복
+      });
+      console.log('[Q10-Alarm] 월말 정산 알림 등록:', next.toLocaleString('ko-KR'));
+    });
+  } catch (e) {
+    console.warn('[Q10-Alarm] 정산 알림 등록 실패:', e.message);
+  }
+}
+
+function _isLastDayOfMonth(d) {
+  const t = new Date(d);
+  t.setDate(t.getDate() + 1);
+  return t.getMonth() !== d.getMonth();
+}
+
+async function _checkSettleReminder() {
+  try {
+    const now = new Date();
+    const thisMonthKey = now.toISOString().slice(0, 7);
+    const prevMonthDate = new Date(now.getFullYear(), now.getMonth(), 0);   // 이번 달 0일 = 지난달 말일
+    const prevMonthKey = prevMonthDate.toISOString().slice(0, 7);
+
+    let targetMonth = null;
+    if (_isLastDayOfMonth(now)) targetMonth = thisMonthKey;          // ① 오늘이 말일
+    else if (now.getDate() <= 3) targetMonth = prevMonthKey;         // ② 새 달 1~3일 보정
+
+    if (!targetMonth) return;
+
+    const { q10_settleReminder } = await chrome.storage.local.get(['q10_settleReminder']);
+    const notified = (q10_settleReminder && q10_settleReminder.lastNotifiedMonth) || '';
+    if (notified === targetMonth) return;   // 이미 이 달치는 알림 보냄
+
+    try {
+      chrome.notifications.create('q10_settle_reminder_' + targetMonth, {
+        type: 'basic',
+        iconUrl: chrome.runtime.getURL('assets/icons/q10-128.png'),
+        title: '📅 정산할 때가 됐어요',
+        message: `${targetMonth} 판매내역 CSV를 QSM에서 받아 상품관리 탭의 [📊 정산CSV 수수료율] 버튼으로 올려주세요.`,
+        priority: 2, requireInteraction: true
+      }, () => { if (chrome.runtime.lastError) console.warn('[Q10-Notif] 알림 실패:', chrome.runtime.lastError.message); });
+    } catch (e) { console.warn('[Q10-Notif] 정산 알림 오류:', e.message); }
+
+    await chrome.storage.local.set({ q10_settleReminder: { lastNotifiedMonth: targetMonth } });
+  } catch (e) { console.warn('[Q10-Alarm] 정산 알림 체크 오류:', e.message); }
+}
+
 // 알림 클릭 시 해당 페이지 열기
 chrome.notifications?.onClicked?.addListener(id => {
   if (id.startsWith('q10_fuel_alert_')) {
@@ -377,6 +447,10 @@ chrome.notifications?.onClicked?.addListener(id => {
   }
   if (id.startsWith('q10_analytics_cleanup_')) {
     chrome.tabs.create({ url: chrome.runtime.getURL('pages/qsm_analytics.html') });
+    chrome.notifications.clear(id);
+  }
+  if (id.startsWith('q10_settle_reminder_')) {
+    chrome.tabs.create({ url: chrome.runtime.getURL('qlens/item_manager.html') });
     chrome.notifications.clear(id);
   }
 });
@@ -1805,6 +1879,330 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
     })();
     return true;
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  //  📈 QOO10_SHOP_SNAPSHOT — 경쟁샵 추적 (v5.13.47)
+  //    샵 URL(https://www.qoo10.jp/shop/{샵아이디}) → 랭킹순 상품목록 fetch
+  //    → 상품코드/제목/브랜드/가격/리뷰수/썸네일/순위 추출.
+  //    ⚠️ 큐텐은 정확한 누적판매수를 공개하지 않음(실제 샵 페이지 fetch로 확인 —
+  //    판매수 배지는 없고 리뷰수 "(N)"만 노출) → 순위·리뷰수를 트렌드 대체지표로 사용.
+  //    fetch()로 백그라운드에서 직접 가져오므로 탭이 열리지 않는다(수동 버튼 클릭 트리거).
+  // ══════════════════════════════════════════════════════════════
+  if (msg.type === 'QOO10_SHOP_SNAPSHOT') {
+    (async () => {
+      try {
+        const shopUrl = (msg.url || '').trim();
+        if (!shopUrl) { sendResponse({ ok: false, error: 'URL 없음' }); return; }
+
+        const JA_HEADERS = {
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'ja-JP,ja;q=0.9',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        };
+
+        const r = await fetch(shopUrl, { headers: JA_HEADERS });
+        if (!r.ok) { sendResponse({ ok: false, error: `페이지 요청 실패 (HTTP ${r.status})` }); return; }
+        const html = await r.text();
+        if (html.length < 1000) { sendResponse({ ok: false, error: '페이지 내용이 비어있습니다 — URL을 확인하세요' }); return; }
+
+        // 샵 이름 (<h1> 또는 og:site_name)
+        let shopName = '';
+        const shopNameM = html.match(/<h1[^>]*>\s*(?:<a[^>]*>)?\s*([^<\n]{1,60})/i)
+                        || html.match(/property="og:site_name"[^>]*content="([^"]{1,60})"/i);
+        if (shopNameM) shopName = shopNameM[1].trim();
+
+        const items = _extractShopItems(html);
+        if (!items.length) {
+          sendResponse({ ok: false, error: '상품 목록을 추출하지 못했습니다 — 큐텐재팬 샵 페이지 URL인지 확인하세요(예: qoo10.jp/shop/샵아이디)' });
+          return;
+        }
+
+        sendResponse({ ok: true, items, shopName });
+      } catch (err) {
+        console.error('[ShopSnapshot]', err);
+        sendResponse({ ok: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
+  // ── 경쟁샵 페이지 HTML → 상품 목록(랭킹순) 추출 ──
+  //   ⚠️ 실제 셀렉터/클래스명은 콘솔 확인 전이라 다중 폴백 정규식으로 최대한 방어했지만,
+  //   실제 경쟁샵 URL로 테스트 후 추출이 비거나 부정확하면 콘솔 로그(console.warn) 참고해
+  //   패턴을 조정할 것 — 다른 사이트 스캐너들도 전부 이 방식으로 다듬어졌음.
+  function _extractShopItems(html) {
+    const _clean = s => s
+      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#\d+;/g, '')
+      .replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+
+    const items = [];
+    const seenCodes = new Set();
+
+    // /item/{제목-슬러그}/{상품코드} 링크를 앵커로 각 상품 블록 경계를 나눈다.
+    // ⚠️ 2026-07-30 확정: 실제 샵 페이지는 상품 하나당 /item/ 링크가 2개(썸네일 + 제목)
+    //   연속으로 나온다(실측 400개=200상품×2). dedup 없이 그대로 anchors[i+1]을 블록 끝으로
+    //   쓰면 "같은 상품의 두번째 링크"에서 블록이 끊겨 썸네일~제목 사이 좁은 구간만 잡히고,
+    //   가격(div.prc)·리뷰수 등 뒤쪽 정보가 통째로 블록 밖으로 빠져 가격이 전부 0으로 나왔다.
+    //   → 연속으로 같은 코드가 나오면 첫 등장만 남겨서, 블록 끝이 "다음 상품"의 시작점이 되게 함.
+    const itemLinkPat = /href="https?:\/\/(?:www\.)?qoo10\.jp\/item\/[^"?]*?\/(\d{6,12})(?:[?"])/gi;
+    const rawAnchors = [];
+    let am;
+    while ((am = itemLinkPat.exec(html)) !== null) {
+      rawAnchors.push({ code: am[1], idx: am.index });
+    }
+    const anchors = [];
+    for (const a of rawAnchors) {
+      if (anchors.length && anchors[anchors.length - 1].code === a.code) continue;
+      anchors.push(a);
+    }
+    if (!anchors.length) {
+      console.warn('[ShopSnapshot] /item/ 링크를 하나도 못 찾음 — 셀렉터 점검 필요');
+      return items;
+    }
+
+    for (let i = 0; i < anchors.length; i++) {
+      const { code } = anchors[i];
+      if (seenCodes.has(code)) continue;
+
+      const start = anchors[i].idx;
+      const end   = i + 1 < anchors.length ? anchors[i + 1].idx : Math.min(html.length, start + 3000);
+      const block = html.slice(Math.max(0, start - 200), end);
+
+      // 제목: 이미지 alt 우선, 없으면 링크 텍스트
+      let title = '';
+      const altM = block.match(/alt="([^"]{5,150})"/);
+      if (altM) title = _clean(altM[1]);
+      if (!title) {
+        const linkTextM = block.match(/>([^<>\n]{5,150})<\/a>/);
+        if (linkTextM) title = _clean(linkTextM[1]);
+      }
+      if (!title || title.length < 3) continue;
+
+      // 브랜드: Brand.aspx?brandno= 링크 텍스트
+      let brand = '';
+      const brandM = block.match(/Brand\.aspx\?brandno=\d+[^>]*>([^<]{1,40})</i);
+      if (brandM) brand = _clean(brandM[1]);
+
+      // 가격: 정가/할인가 순서로 円 단위 숫자 최대 2개 (1개뿐이면 할인 없음)
+      const prices = [...block.matchAll(/([\d,]{3,10})\s*円/g)]
+        .map(p => parseInt(p[1].replace(/,/g, ''), 10)).filter(p => p > 0);
+      const priceOrig = prices.length >= 2 ? prices[0] : (prices[0] || 0);
+      const priceNow  = prices.length >= 2 ? prices[1] : (prices[0] || 0);
+
+      // 리뷰수: "レビュー" 근처 괄호 숫자, 없으면 단독 괄호 숫자로 폴백
+      let reviewCount = 0;
+      const revM = block.match(/レビュー[^0-9]{0,10}\(?(\d{1,6})\)?/) || block.match(/\((\d{1,4})\)/);
+      if (revM) reviewCount = parseInt(revM[1], 10) || 0;
+
+      // 썸네일 (로딩 플레이스홀더 이미지 제외)
+      let thumb = '';
+      const imgM = block.match(/src="(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i);
+      if (imgM && !/loading_2017|qoo10_loading/.test(imgM[1])) thumb = imgM[1];
+
+      seenCodes.add(code);
+      items.push({ code, title, brand, priceOrig, priceNow, reviewCount, thumb, rank: items.length + 1 });
+    }
+
+    return items;
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  //  🔥 QOO10_BESTSELLER_SNAPSHOT — 실시간 인기상품 (v5.13.49)
+  //    큐텐 공식 베스트셀러 랭킹(qoo10.jp/gmkt.inc/BestSellers/?g={카테고리ID})을
+  //    fetch로 가져와 순위/제목/가격/이미지 추출. 최대 200위까지 공개.
+  //    ⚠️ 페이지 안내문구 확인: "販売数や売上高、サービスポイントなどを参考にした順位"
+  //    — 큐텐이 직접 계산한 공식 순위(경쟁샵 추적의 리뷰수 프록시보다 신뢰도 높음).
+  //    다만 정확한 판매수 자체는 여전히 비공개, 순위만 공개.
+  //    fetch()로 백그라운드에서 직접 가져오므로 탭이 열리지 않는다(수동 버튼 클릭 트리거).
+  // ══════════════════════════════════════════════════════════════
+  if (msg.type === 'QOO10_BESTSELLER_SNAPSHOT') {
+    (async () => {
+      try {
+        const catId = String(msg.catId ?? '0');
+        const url = `https://www.qoo10.jp/gmkt.inc/BestSellers/?g=${encodeURIComponent(catId)}`;
+
+        const JA_HEADERS = {
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'ja-JP,ja;q=0.9',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        };
+
+        const r = await fetch(url, { headers: JA_HEADERS });
+        if (!r.ok) { sendResponse({ ok: false, error: `페이지 요청 실패 (HTTP ${r.status})` }); return; }
+        const html = await r.text();
+        if (html.length < 1000) { sendResponse({ ok: false, error: '페이지 내용이 비어있습니다' }); return; }
+
+        const items = _extractBestsellerItems(html);
+        if (!items.length) {
+          sendResponse({ ok: false, error: '랭킹 목록을 추출하지 못했습니다 — 큐텐 페이지 구조가 바뀌었을 수 있음' });
+          return;
+        }
+        sendResponse({ ok: true, items });
+      } catch (err) {
+        console.error('[TrendRank]', err);
+        sendResponse({ ok: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
+  // ── 베스트셀러 랭킹 페이지 HTML → 순위 목록 추출 ──
+  //   구조: <li> <span class="rank">N</span> <a href=".../item/.../{코드}" title="제목">
+  //         <span class="thmb"><img src="..."></span> <span class="prc"><dfn>price</dfn>NNN円</span>
+  //         </a> </li>
+  //   ⚠️ 실제 페이지 라이브 확인 완료(2026-07-30, Claude in Chrome으로 총합/g=0 200개 확인).
+  //   실제 카테고리로 테스트 후 항목이 비거나 부정확하면 console.warn 로그 참고해 패턴 조정.
+  function _extractBestsellerItems(html) {
+    const _clean = s => s
+      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#\d+;/g, '')
+      .replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+
+    const items = [];
+    const seenCodes = new Set();
+
+    // ⚠️ 2026-07-30 확정: 베스트셀러 랭킹도 상품 하나당 /item/ 링크가 2개(썸네일+제목)
+    //   연속으로 나온다(실측 g=2에서 400개=200상품×2). _extractShopItems와 동일한 원인으로
+    //   dedup 없이 anchors[i+1]을 블록 끝으로 쓰면 가격이 좁은 구간에 잘려 0으로 나옴 — 동일 수정.
+    const itemLinkPat = /href="https?:\/\/(?:www\.)?qoo10\.jp\/item\/[^"?]*?\/(\d{6,12})(?:[?"])/gi;
+    const rawAnchors = [];
+    let am;
+    while ((am = itemLinkPat.exec(html)) !== null) {
+      rawAnchors.push({ code: am[1], idx: am.index });
+    }
+    const anchors = [];
+    for (const a of rawAnchors) {
+      if (anchors.length && anchors[anchors.length - 1].code === a.code) continue;
+      anchors.push(a);
+    }
+    if (!anchors.length) {
+      console.warn('[TrendRank] /item/ 링크를 하나도 못 찾음 — 셀렉터 점검 필요');
+      return items;
+    }
+
+    for (let i = 0; i < anchors.length; i++) {
+      const { code, idx } = anchors[i];
+      if (seenCodes.has(code)) continue;
+
+      // 순위 배지: 앵커 직전 구간(최대 300자 앞)에서 class="rank">N< 탐색
+      const backWindow = html.slice(Math.max(0, idx - 300), idx);
+      const rankM = backWindow.match(/class="rank"[^>]*>\s*(\d{1,3})\s*</i);
+      const rank = rankM ? parseInt(rankM[1], 10) : (items.length + 1);
+
+      const end = i + 1 < anchors.length ? anchors[i + 1].idx : Math.min(html.length, idx + 2000);
+      const block = html.slice(idx, end);
+
+      const titleM = block.match(/title="([^"]{5,150})"/) || block.match(/alt="([^"]{5,150})"/);
+      const title = titleM ? _clean(titleM[1]) : '';
+      if (!title || title.length < 3) continue;
+
+      const prices = [...block.matchAll(/([\d,]{3,10})\s*円/g)]
+        .map(p => parseInt(p[1].replace(/,/g, ''), 10)).filter(p => p > 0);
+      const priceOrig = prices.length >= 2 ? prices[0] : (prices[0] || 0);
+      const priceNow  = prices.length >= 2 ? prices[1] : (prices[0] || 0);
+
+      let thumb = '';
+      const imgM = block.match(/src="(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i);
+      if (imgM && !/loading_2017|qoo10_loading/.test(imgM[1])) thumb = imgM[1];
+
+      let href = '';
+      const hrefM = block.match(/href="(https?:\/\/(?:www\.)?qoo10\.jp\/item\/[^"]+)"/i);
+      if (hrefM) href = hrefM[1];
+
+      seenCodes.add(code);
+      items.push({ code, rank, title, priceOrig, priceNow, thumb, href });
+    }
+
+    items.sort((a, b) => a.rank - b.rank);
+    return items;
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  //  🔍 QOO10_HOTKEYWORD_SNAPSHOT — 인기검색어 / 핫트렌드 (v5.13.50)
+  //    큐텐재팬 메인 홈페이지(www.qoo10.jp) 하단의 "人気検索ワード"(인기검색어)
+  //    / "ホットトレンド"(핫트렌드) 2단 위젯을 fetch로 가져와 파싱.
+  //    ⚠️ 로그인/QSM 불필요 — 완전 공개 페이지(라이브 확인 완료, 2026-07-30).
+  //      (한때 QSM 전용 기능으로 착각했었음 — 사장님이 공개 홈페이지 스크린샷으로 정정)
+  //    ⚠️ 별도 AJAX 없이 서버 렌더링 원본 HTML에 그대로 포함됨(fetch 원문에서 직접 확인).
+  //    구조: <div class="group_kywd">
+  //            <div class="grp_pplrnk"> <ol class="lst_rankbox"><li><a>
+  //              <i class="num">N</i><span class="txt">키워드</span></a> ...
+  //            <div class="grp_hotrnk"> (동일 구조 + <span class="grd up/down"><em>UP/DOWN</em>NNN</span>)
+  //    ⚠️ "grd down"(하락) 배지는 실측 페이지에 없어서 아직 실물 확인은 못했음 — 정규식은 up/down 둘 다 대응.
+  //    ⚠️ UP 뒤 숫자(예: UP442)의 정확한 의미(검색량 지수? 증가율?)는 큐텐이 공개하지 않아 미확인 —
+  //       화면에는 큐텐이 준 값 그대로("UP442") 표시만 하고 임의로 해석하지 않는다.
+  // ══════════════════════════════════════════════════════════════
+  if (msg.type === 'QOO10_HOTKEYWORD_SNAPSHOT') {
+    (async () => {
+      try {
+        const url = 'https://www.qoo10.jp/';
+        const JA_HEADERS = {
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'ja-JP,ja;q=0.9',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        };
+        const r = await fetch(url, { headers: JA_HEADERS });
+        if (!r.ok) { sendResponse({ ok: false, error: `페이지 요청 실패 (HTTP ${r.status})` }); return; }
+        const html = await r.text();
+        if (html.length < 1000) { sendResponse({ ok: false, error: '페이지 내용이 비어있습니다' }); return; }
+
+        const result = _extractHotKeywords(html);
+        if (!result.pplrnk.length && !result.hotrnk.length) {
+          sendResponse({ ok: false, error: '인기검색어/핫트렌드를 추출하지 못했습니다 — 큐텐 페이지 구조가 바뀌었을 수 있음' });
+          return;
+        }
+        sendResponse({ ok: true, pplrnk: result.pplrnk, hotrnk: result.hotrnk });
+      } catch (err) {
+        console.error('[HotKeyword]', err);
+        sendResponse({ ok: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
+  // ── 인기검색어(그룹1) / 핫트렌드(그룹2) 2단 위젯 HTML → 파싱 ──
+  function _extractHotKeywords(html) {
+    const _clean = s => s
+      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#\d+;/g, '')
+      .replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+
+    function parseBlock(block, withTrend) {
+      const out = [];
+      const itemPat = /<i class="num">\s*(\d{1,3})\s*<\/i>\s*<span class="txt">\s*([^<]*)<\/span>/g;
+      let m;
+      while ((m = itemPat.exec(block)) !== null && out.length < 10) {
+        const rank = parseInt(m[1], 10);
+        const keyword = _clean(m[2]);
+        if (!keyword) continue;
+        const entry = { rank, keyword };
+        if (withTrend) {
+          const after = block.slice(itemPat.lastIndex, itemPat.lastIndex + 200);
+          const trendM = after.match(/class="grd (up|down)">\s*<em>\s*(UP|DOWN)\s*<\/em>\s*(\d+)/i);
+          entry.dir = trendM ? trendM[1].toLowerCase() : '';
+          entry.score = trendM ? parseInt(trendM[3], 10) : 0;
+        }
+        out.push(entry);
+      }
+      return out;
+    }
+
+    const pplIdx = html.indexOf('grp_pplrnk');
+    const hotIdx = html.indexOf('grp_hotrnk');
+    if (pplIdx === -1 && hotIdx === -1) {
+      console.warn('[HotKeyword] grp_pplrnk/grp_hotrnk 컨테이너를 찾지 못함 — 셀렉터 점검 필요');
+      return { pplrnk: [], hotrnk: [] };
+    }
+
+    const pplBlock = (pplIdx !== -1) ? html.slice(pplIdx, hotIdx !== -1 ? hotIdx : pplIdx + 8000) : '';
+    const hotBlock = (hotIdx !== -1) ? html.slice(hotIdx, hotIdx + 20000) : '';
+
+    return {
+      pplrnk: parseBlock(pplBlock, false),
+      hotrnk: parseBlock(hotBlock, true),
+    };
   }
 
   // ── 상품명 추출 (검색결과 페이지 HTML) ──

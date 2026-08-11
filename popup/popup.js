@@ -33,7 +33,16 @@ const SITES = {
   'smartstore.naver.com': { name: '스마트스토어',  icon: '🟢' },
   'brand.naver.com':      { name: '브랜드스토어', icon: '🟢' },
   'store.kakao.com':      { name: '카카오쇼핑',   icon: '🟡' },
-  'gift.kakao.com':       { name: '카카오선물하기', icon: '🎁' }
+  'gift.kakao.com':       { name: '카카오선물하기', icon: '🎁' },
+  // ⭐ v5.13.48: 경쟁샵 추적(dzero.run 벤치마킹) 스크린샷 기준 "수집 가능 쇼핑몰" 12곳 중
+  //   미연동 7곳 추가 (기본: 상품명/가격/이미지만 — 옵션/리뷰는 추후)
+  'gmarket.co.kr':        { name: 'G마켓',       icon: '🛍️' },
+  'ktown4u.com':          { name: 'Ktown4u',     icon: '🎤' },
+  'yes24.com':            { name: 'YES24',       icon: '📚' },
+  'aladin.co.kr':         { name: '알라딘',      icon: '📖' },
+  'shop.weverse.io':      { name: '위버스샵',    icon: '💜' },
+  'makestar.com':         { name: '메이크스타',  icon: '⭐' },
+  'app.fans':             { name: 'FANS',        icon: '🎫' }
 };
 
 const TMPLS = [
@@ -157,14 +166,18 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('btnScan').disabled = true;
       await new Promise(r => setTimeout(r, 400)); // 탭 로드 대기
       await detectSite();
-      // ★ 새 탭 URL과 저장된 스캔 URL이 같으면 자동 복원 (다르면 그대로 두고 사용자가 스캔하도록)
-      // S.product 자체는 건드리지 않음 (UI 깜빡임 방지)
-      // 다만, 새 사이트가 다른 URL이고 사용자 명시 스캔이 없었다면 자연스럽게 새 데이터로 덮어쓰게 됨
-      const newUrl = S.site?.url;
-      if (newUrl && prevUrl && newUrl !== prevUrl) {
-        // URL 변경 — 저장된 데이터가 새 URL과 매치되면 복원, 아니면 그대로 유지
-        await safeAsync(restoreLastScan, 'restoreLastScan-onTabSwitch');
-      }
+      // ⛔ v5.13.74: onActivated에서 restoreLastScan() 자동 호출 제거 (2026-08-03 사건)
+      //   증상: 토너+세럼 A+B 기획을 각각 스캔했는데 상세페이지가 세럼 2개로 만들어짐.
+      //   원인: 올리브영 탭 여러 개(토너/세럼)를 열어둔 채 QSM·미리캔버스·다른 탭을
+      //   클릭할 때마다 이 리스너가 발동 → detectSite()가 "미지원 탭"이면
+      //   "가장 최근 접근한 지원 탭"으로 자동 전환 → 그 탭 URL이 이전과 다르면
+      //   여기서 restoreLastScan()을 자동 호출해 S.product를 조용히 다른 상품으로
+      //   덮어썼음. 사용자가 실제로 "스캔"을 누른 적이 없는데도, 그냥 다른 탭을
+      //   클릭하기만 해도(작업 상품과 무관하게) 작업 중이던 상품 데이터가 바뀐 것.
+      //   S.product/S.koDetail 등은 오직 사용자가 "🔍 스캔" 버튼을 눌렀을 때만
+      //   바뀌어야 한다 — 탭 활성화 이벤트만으로는 절대 바꾸지 않는다.
+      //   (참고용으로만 남김 — 실제로는 아래에서 restoreLastScan을 호출하지 않음)
+      void prevUrl;
     });
 
     // URL 변경 시 재감지 (같은 탭에서 상품 페이지 이동)
@@ -536,11 +549,23 @@ async function restoreLastScan() {
 const _isExtUrl = (url) => !url || /^(chrome-extension|chrome):\/\//.test(url);
 
 // URL이 지원 사이트인지 빠르게 확인
+// ⭐ v5.13.70 — 카페24(Cafe24) 플랫폼 자사몰 범용 감지
+//   사장님 요청: "저런 구조의 자사몰도 스캔할 수 있도록" — 도메인을 일일이 등록하는 대신
+//   카페24 플랫폼 표준 URL 시그니처(/product/detail.html?product_no=...)로 감지한다.
+//   카페24는 국내 자사몰 상당수가 쓰는 호스팅사라 이 패턴이면 도메인과 무관하게 대부분 맞다.
+function _isCafe24Url(url) {
+  try {
+    const u = new URL(url);
+    return /\/product\/detail\.html/i.test(u.pathname) && /product_no=/i.test(u.search);
+  } catch { return false; }
+}
+
 function _isSupportedSite(url) {
   if (!url || _isExtUrl(url)) return false;
   try {
     const host = new URL(url).hostname;
-    return Object.keys(SITES).some(domain => host.includes(domain));
+    if (Object.keys(SITES).some(domain => host.includes(domain))) return true;
+    return _isCafe24Url(url);
   } catch { return false; }
 }
 
@@ -648,7 +673,7 @@ async function detectSite() {
         //    - 올리브영: ?goodsNo=A000000...
         //    - 무신사: /products/123, /products/123/...
         //    - 다이소: ?pdNo=PROD..., ?prdNo=..., ?goodsNo=...
-        const idMatch = tab.url.match(/\/products?\/(\d+)|itemId=(\d+)|goodsNo=([A-Z0-9]+)|\/item\/(\d+)|[?&](?:pdNo|prdNo|productNo)=([A-Z0-9]+)/i);
+        const idMatch = tab.url.match(/\/products?\/(\d+)|itemId=(\d+)|goodsNo=([A-Z0-9]+)|\/item\/(\d+)|[?&](?:pdNo|prdNo|productNo|product_no)=([A-Z0-9]+)/i);
         const productId = idMatch ? (idMatch[1] || idMatch[2] || idMatch[3] || idMatch[4] || idMatch[5]) : '';
         document.getElementById('siteUrl').textContent = productId ? `${host} · ID: ${productId}` : host;
         const tag = document.getElementById('siteTag');
@@ -657,6 +682,22 @@ async function detectSite() {
         console.log('[Q10] 사이트 감지 성공:', domain, 'tabId:', tab.id, 'productId:', productId);
         return true;
       }
+    }
+
+    // ⭐ v5.13.70 — 카페24 자사몰 범용 감지 (SITES 목록에 없어도 URL 시그니처로 지원)
+    //   사장님 요청: "저런 구조의 자사몰도 스캔할 수 있도록" — 도메인 하드코딩 없이 전체 자동지원.
+    if (_isCafe24Url(tab.url)) {
+      S.site = { domain: host, tabId: tab.id, url: tab.url, name: '자사몰(카페24)', icon: '🏬' };
+      document.getElementById('siteIcon').textContent = '🏬';
+      document.getElementById('siteName').textContent = '자사몰(카페24)';
+      const idMatch = tab.url.match(/product_no=(\d+)/i);
+      const productId = idMatch ? idMatch[1] : '';
+      document.getElementById('siteUrl').textContent = productId ? `${host} · ID: ${productId}` : host;
+      const tag = document.getElementById('siteTag');
+      tag.textContent = '지원됨 ✓'; tag.classList.add('ok');
+      document.getElementById('btnScan').disabled = false;
+      console.log('[Q10] 사이트 감지 성공(카페24 범용):', host, 'tabId:', tab.id, 'productId:', productId);
+      return true;
     }
 
     // 미지원 사이트
@@ -800,6 +841,48 @@ function applyCanonRates() {
   if (typeof calcPrices === 'function') calcPrices();
 }
 
+// ⭐ v5.13.64: 환율 변동 알람 — 사장님 요청: 큐토 실행할 때마다 실시간 환율과 시트 정본 환율을
+//   비교해서 100엔당 50원 이상 벌어지면 알려준다.
+//   ⚠️ 마진 계산 자체는 여전히 시트 정본(QC.exchangeRate())만 쓴다 — 이건 계산 입력을 바꾸는
+//   기능이 아니라 "얼마나 벌어졌는지 알려주는 알람"이다(CLAUDE.md: 스팟 환율을 계산에 쓰지 말 것).
+//   방향: 환율(100엔당 원)이 하락 = 엔화 매출을 원화로 바꿀 때 받는 돈이 줄어듦 → 가격방어
+//   어려워지니 판매가 인상 검토. 환율 상승 = 받는 돈이 늘어남 → 판매가 인하 여력 생김.
+//   하루에 한 번만 알림(같은 세션에서 계속 뜨면 성가시므로 날짜 기준 dedup).
+async function _checkExchangeRateAlert(krwPer100Spot) {
+  if (!krwPer100Spot || typeof QC === 'undefined') return;
+  // ⚠️ loadExchangeRateUi()는 initShipConfig()(QC 캐시 로드)보다 먼저 실행될 수 있어
+  //   QC.ready()가 아직 false일 수 있다 — 여기서 한 번 더 로드를 보장한다(멱등이라 안전).
+  if (!QC.ready?.()) { try { await QC.loadFromStorage(); } catch (_) {} }
+  if (!QC.ready?.()) return;   // 그래도 없으면 시트 정본을 모르니 비교 자체를 보류
+  const configuredPer100 = Math.round(QC.exchangeRate() * 100);
+  const diff = krwPer100Spot - configuredPer100;   // + 상승 / - 하락
+  const THRESHOLD = 50;                             // 100엔당 50원
+  if (Math.abs(diff) < THRESHOLD) return;
+
+  const todayKey = new Date().toISOString().slice(0, 10);
+  chrome.storage.local.get(['q10_fxAlertShownDate'], d => {
+    if (d.q10_fxAlertShownDate === todayKey) return;   // 오늘 이미 안내함
+
+    const dir = diff < 0 ? '하락 📉' : '상승 📈';
+    const advice = diff < 0
+      ? '엔화 매출을 원화로 환산했을 때 받는 돈이 줄어든 상태입니다.\n가격 방어가 어려울 수 있으니 판매가 인상을 검토해보세요.'
+      : '엔화 매출을 원화로 환산했을 때 받는 돈이 늘어난 상태입니다.\n가격 경쟁력을 위해 판매가 인하 여력이 있습니다.';
+
+    if (typeof showErrorModal === 'function') {
+      showErrorModal(
+        `💱 환율 ${dir} 알림\n\n` +
+        `실시간 환율: 100엔 = ${krwPer100Spot.toLocaleString()}원\n` +
+        `현재 설정 환율(시트 정본): 100엔 = ${configuredPer100.toLocaleString()}원\n` +
+        `차이: ${diff > 0 ? '+' : ''}${diff}원\n\n` +
+        advice + '\n\n' +
+        `⚠️ 참고: 마진 계산 자체는 여전히 시트 정본(${QC.exchangeRate()})으로 고정됩니다. ` +
+        `실제로 계산 기준을 바꾸려면 시트 Config!B2를 고치고 [🔄 유류할증 갱신]을 눌러주세요.`
+      );
+    }
+    chrome.storage.local.set({ q10_fxAlertShownDate: todayKey });
+  });
+}
+
 async function fetchExchangeRate() {
   const refreshIcon = document.getElementById('mcRateRefresh');
   if (refreshIcon) refreshIcon.style.transform = 'rotate(360deg)';
@@ -834,6 +917,7 @@ async function fetchExchangeRate() {
         q10_exchange_time: Date.now()
       });
       toast(`✅ 시세 갱신: 100¥ = ${krwPer100.toLocaleString()}원 (참고용 · 계산은 ${QM.DEFAULTS.exchangeRate})`, 'ok');
+      _checkExchangeRateAlert(krwPer100);
     } else {
       toast(`❌ 환율 조회 실패: ${res.error || '알 수 없음'}`, 'err');
     }
@@ -856,6 +940,7 @@ async function loadExchangeRateUi() {
     // ★ 표시 전용. #exchangeRate(계산용)에 쓰지 않는다 — fetchExchangeRate 주석 참조.
     if (subEl) subEl.textContent =
       `${d.q10_exchange_date || '오늘'} 시세 (참고) · 마진 계산은 정본 ${QM.DEFAULTS.exchangeRate} 고정`;
+    _checkExchangeRateAlert(krwPer100);
   } else {
     // 자동으로 첫 조회
     fetchExchangeRate();
@@ -1389,6 +1474,11 @@ function renderComboUI() {
   // ── 추가 상품 (extras) 렌더
   const listEl = document.getElementById('comboExtras');
   if (listEl) {
+    // ⛔ v5.13.77: B/C(추가상품)의 일본어명은 지금까지 등록 버튼을 눌러야 비로소
+    //   AI가 번역해서(그 전엔 항상 빈 값) 등록 직전에야 결과를 알 수 있었다. 사장님이
+    //   미리 확인·수정할 방법이 없었던 게 문제라, 카드마다 "🌐 일본어 번역" 버튼 +
+    //   번역 후 직접 고칠 수 있는 입력칸을 추가한다(등록 시 AI 자동번역 로직은 그대로 유지 —
+    //   여기서 먼저 번역해두면 그 값을 그대로 씀).
     listEl.innerHTML = extras.map((e, i) => `
       <div class="combo-item combo-extra" data-idx="${i}">
         <div class="combo-item-badge">${String.fromCharCode(66 + i)}</div>
@@ -1396,6 +1486,13 @@ function renderComboUI() {
         <div class="combo-item-info">
           <div class="combo-item-title" title="${escapeHtml(e.title || '')}">${escapeHtml(e.title || '(제목 없음)')}</div>
           <div class="combo-item-meta">${e.priceNum ? '₩' + e.priceNum.toLocaleString() : '-'} · ${e.weight ? e.weight + 'g' : '무게-'} · ${e.siteIcon || ''} ${e.site || ''}</div>
+          <div class="combo-item-ja-row" style="margin-top:4px;display:flex;gap:6px;align-items:center">
+            ${e.titleJa
+              ? `<input type="text" class="combo-item-ja-input" data-combo-ja-input="${i}" value="${escapeHtml(e.titleJa)}" maxlength="100" placeholder="일본어명 직접 수정 가능" style="flex:1;min-width:0;font-size:11px;padding:3px 6px;background:var(--bg2);border:1px solid var(--border);border-radius:5px;color:var(--text)">
+                 <button class="combo-item-ja-btn" data-combo-ja-btn="${i}" title="다시 번역">🔄</button>`
+              : `<span style="font-size:10px;color:var(--text3)">🇯🇵 미번역 — 등록 시 자동 번역됨</span>
+                 <button class="combo-item-ja-btn" data-combo-ja-btn="${i}" title="지금 미리 번역">🌐 지금 번역</button>`}
+          </div>
         </div>
         <input type="number" class="combo-item-qty" data-combo-qty="${i}" value="${e.qty || 1}" min="1" max="99" title="수량">
         <button class="combo-item-rm" data-combo-rm="${i}" title="제거">🗑️</button>
@@ -1422,6 +1519,10 @@ function renderComboUI() {
       summaryEl.style.display = 'none';
     }
   }
+
+  // ⭐ 2026-07-30: 콤보(B/C..) 추가·제거 시 "상품 이미지 선택" 그리드도 즉시 갱신
+  //   — 별 탭 전환/재스캔 없이 B 썸네일이 바로 선택 가능해지도록
+  try { if (typeof renderDesignImgGrid === 'function') renderDesignImgGrid(); } catch (_) {}
 }
 
 // 💾 콤보 상태 저장 (storage)
@@ -1450,6 +1551,14 @@ function bindComboEvents() {
       if (e.target?.id !== 'comboEnabled') return;
       if (!S.bundle) S.bundle = {};
       if (!S.bundle.combo) S.bundle.combo = { enabled: false, extras: [] };
+      // ⭐ 상호 배타 (기획상품 쪽 주석 참조) — 2026-07-26
+      if (e.target.checked && S.bundle.enabled) {
+        S.bundle.enabled = false;
+        const bundleCb = document.getElementById('bundleEnabled');
+        if (bundleCb) bundleCb.checked = false;
+        try { if (typeof updateBundlePreview === 'function') updateBundlePreview(); } catch {}
+        toast('⚠️ 기획상품(묶음)은 A+B 콤보와 동시 사용할 수 없어 자동으로 껐어요.', 'info');
+      }
       S.bundle.combo.enabled = e.target.checked;
       console.log('[Q10-Combo] 토글 변경:', S.bundle.combo.enabled);
       try { _saveComboState(); } catch (err) { console.warn('[Q10-Combo] 상태 저장 실패:', err); }
@@ -1565,6 +1674,39 @@ function bindComboEvents() {
         if (typeof toast === 'function') toast(`🗑️ ${removed?.title || ''} 제거됨`, '');
       }
     }
+
+    // 🌐 v5.13.77: B/C 상품 일본어명 미리 번역 — 등록 버튼을 누르기 전에 확인·수정 가능하도록
+    const jaBtn = e.target.closest('[data-combo-ja-btn]');
+    if (jaBtn) {
+      const idx = parseInt(jaBtn.dataset.comboJaBtn, 10);
+      const ex = S.bundle?.combo?.extras || [];
+      if (idx >= 0 && idx < ex.length) {
+        (async () => {
+          const item = ex[idx];
+          const origLabel = jaBtn.textContent;
+          jaBtn.disabled = true;
+          jaBtn.textContent = '⏳';
+          try {
+            const prompt = `次の韓国語の商品名を日本語に翻訳してください。商品名のみ、説明や引用符なし、簡潔に:\n\n${item.title || ''}`;
+            const ja = (await _callAiWithFallback(prompt, 80)).trim()
+              .replace(/^["'「『]+|["'」』]+$/g, '')
+              .replace(/\n.*$/s, '')
+              .slice(0, 100);
+            if (!ja) throw new Error('빈 번역 결과');
+            item.titleJa = ja;
+            _saveComboState();
+            renderComboUI();
+            if (typeof calcPrices === 'function') calcPrices();
+            toast(`✅ "${item.title}" 일본어명 번역 완료`, 'ok');
+          } catch (err) {
+            console.warn('[Q10-Combo] B/C 일본어명 번역 실패:', err.message);
+            toast('❌ 번역 실패: ' + (err.message || ''), 'err');
+            jaBtn.disabled = false;
+            jaBtn.textContent = origLabel;
+          }
+        })();
+      }
+    }
   });
   document.addEventListener('change', e => {
     const qtyInp = e.target.closest('[data-combo-qty]');
@@ -1577,6 +1719,20 @@ function bindComboEvents() {
         qtyInp.value = ex[idx].qty;
         _saveComboState();
         renderComboUI();
+        if (typeof calcPrices === 'function') calcPrices();
+      }
+    }
+
+    // ✏️ v5.13.77: B/C 일본어명 직접 수정 — blur/enter(change) 시 저장
+    //   (input 이벤트로 매 타이핑마다 저장하면 renderComboUI()의 innerHTML 재생성 때문에
+    //   커서/포커스가 튐 — change로만 반영해 타이핑 중엔 재렌더 안 되게 한다)
+    const jaInp = e.target.closest('[data-combo-ja-input]');
+    if (jaInp) {
+      const idx = parseInt(jaInp.dataset.comboJaInput, 10);
+      const ex = S.bundle?.combo?.extras || [];
+      if (idx >= 0 && idx < ex.length) {
+        ex[idx].titleJa = jaInp.value.trim().slice(0, 100);
+        _saveComboState();
         if (typeof calcPrices === 'function') calcPrices();
       }
     }
@@ -1686,6 +1842,16 @@ async function loadBundleState() {
 function bindBundleEvents() {
   // 토글
   document.getElementById('bundleEnabled')?.addEventListener('change', e => {
+    // ⭐ 기획상품(동일상품 N매 묶음)과 A+B콤보(다른상품 묶음)는 둘 다 costPrice 입력란에
+    //   서로 다른 방식으로 값을 덮어써서(단가×수량 vs 구성품 합산) 동시 사용 시 구입가가
+    //   조용히 틀어진다(신뢰 불가). 상호 배타로 강제한다 — 2026-07-26.
+    if (e.target.checked && S.bundle?.combo?.enabled) {
+      S.bundle.combo.enabled = false;
+      const comboCb = document.getElementById('comboEnabled');
+      if (comboCb) comboCb.checked = false;
+      try { renderComboUI(); } catch {}
+      toast('⚠️ A+B 콤보는 기획상품과 동시 사용할 수 없어 자동으로 껐어요.', 'info');
+    }
     S.bundle.enabled = e.target.checked;
     applyBundleAndRecalc();
   });
@@ -2178,33 +2344,44 @@ function updateRegProductSummary() {
       imgSource = '직접입력 URL';
     }
 
-    // 2순위: 디자인탭 thumbCanvas
+    // ⭐ 2순위: 디자인탭에서 실제 업로드 완료한 합성본 (= QSM 등록 시 그대로 쓰이는 URL, line ~27133)
+    //   근본원인 수정(2026-07-26): 예전엔 이 값을 전혀 확인하지 않고 바로 3순위(thumbCanvas.toDataURL)로
+    //   넘어갔는데, 캔버스에 외부 URL 이미지가 그려져 있으면 CORS taint로 toDataURL()이 예외를 던져
+    //   조용히 실패(catch)하고 오버레이 없는 4순위 베이스 이미지나 원본 썸네일로 빠져버렸다.
+    //   결과: "업로드했는데 등록탭엔 안 보임" — 실제로는 보이긴 했으나 업로드한 합성본이 아니라
+    //   전혀 다른(오버레이 없는) 이미지가 표시됐던 것. 업로드 완료본이 있으면 그걸 최우선으로 쓴다.
+    if (!imgSrc && DS?.driveThumbUrl) {
+      imgSrc = DS.driveThumbUrl;
+      imgSource = '✅ 업로드 완료본 (QSM 등록용과 동일)';
+    }
+
+    // 3순위: 디자인탭 thumbCanvas (아직 업로드 전 — 미리보기용, taint 시 조용히 다음 순위로)
     if (!imgSrc) {
       try {
         const designedCanvas = document.getElementById('thumbCanvas');
         if (designedCanvas && designedCanvas.width > 100 && designedCanvas.height > 100) {
           imgSrc = designedCanvas.toDataURL('image/jpeg', 0.7);
-          imgSource = '✅ 디자인탭 작업본';
+          imgSource = '✅ 디자인탭 작업본 (업로드 전 미리보기)';
         }
       } catch(e) {
-        console.warn('[Q10-RegSummary] thumbCanvas toDataURL 실패:', e.message);
+        console.warn('[Q10-RegSummary] thumbCanvas toDataURL 실패(CORS taint 추정) — 베이스 이미지로 대체:', e.message);
       }
     }
 
-    // 3순위: 디자인탭 베이스 데이터
+    // 4순위: 디자인탭 베이스 데이터
     if (!imgSrc && typeof DS !== 'undefined' && DS.thumbBaseDataUrl) {
       imgSrc = DS.thumbBaseDataUrl;
       imgSource = '디자인탭 베이스';
     }
 
-    // 4순위: 원본 첫 썸네일
+    // 5순위: 원본 첫 썸네일
     if (!imgSrc) {
       imgSrc = (p.thumbnails || []).find(u => u && /^https?:\/\//.test(u)) || '';
       if (imgSrc) imgSource = '⚠️ 원본 (디자인탭 작업 권장)';
     }
 
     // 🎁 콤보: 사용자가 디자인탭 작업본을 아직 안 만든 경우 A·B(·C) 원본 썸네일 분할 표시
-    const _designed = imgSource.includes('디자인탭') || imgSource.includes('직접입력');
+    const _designed = imgSource.includes('디자인탭') || imgSource.includes('직접입력') || imgSource.includes('업로드 완료본');
     if (_isCombo && !_designed) {
       const _firstHttp = arr => (arr || []).find(u => u && /^https?:\/\//.test(u)) || '';
       const urls = [
@@ -2240,6 +2417,9 @@ function updateRegProductSummary() {
   };
   // 🎁 콤보: 합성 상품명(A + B 세트) / 단품: 원본 상품명
   $$('rpsTitle', _isCombo ? applyComboTitleKo(p.title) : p.title);
+  // ⛔ v5.13.75: 우선순위 자체는 그대로 둔다(S.jaDetail이 사용자의 직접 수정/AI 정제본일 수
+  //   있어 여전히 우선해야 함) — 대신 콤보 병합 시점(_finishBundleCart)에 S.jaDetail을
+  //   반드시 비워서, 여기 도달할 때는 항상 "지금의 메인 상품"에 대한 값만 남아있게 한다.
   $$('rpsJaTitle', _isCombo ? applyComboTitleJa(S.jaDetail?.jaTitle || p.titleJa || '') : (S.jaDetail?.jaTitle || p.titleJa || '-'));
   $$('rpsBrand', p.brand);
   // 카테고리 — 큐텐 카테고리 우선, 없으면 원본 카테고리
@@ -2267,7 +2447,14 @@ function updateRegProductSummary() {
   const jaCount = document.getElementById('regJaTitleCount');
   if (jaCard && jaInput) {
     jaCard.style.display = 'block';
-    const jaVal = S.jaDetail?.jaTitle || p.titleJa || '';
+    // ⛔ v5.13.75: 콤보일 땐 실제 등록에 쓰일 합성 제목(applyComboTitleJa)을 보여준다.
+    //   이전엔 여기서 콤보 합성을 아예 안 해서 "최종 일본어 상품명" 편집칸이 메인 상품
+    //   이름만 보여주고 있었다 — 이 칸 값이 그대로 등록에 쓰이므로 실제로 잘못된
+    //   상품명이 등록될 위험이 있었다. (S.jaDetail 우선순위 자체는 유지 — 콤보 병합
+    //   시점에 이미 비워지므로 여기 도달할 땐 항상 메인 상품 기준의 값이다.)
+    const jaVal = _isCombo
+      ? applyComboTitleJa(S.jaDetail?.jaTitle || p.titleJa || '')
+      : (S.jaDetail?.jaTitle || p.titleJa || '');
     if (jaInput.value !== jaVal) jaInput.value = jaVal;
     if (jaCount) jaCount.textContent = `${jaVal.length}/100자`;
   }
@@ -2331,15 +2518,23 @@ function calcPrices(costOverride, optionMinOverride) {
   }
 
   // ─── 단일 베이스 비용 계산 함수 ───
+  // ★ 2026-07-26: 배송사(carrierSelect)에 따라 포장 방식이 배타적이다 — 사장님 확인:
+  //   KSE/MIR REG(직접포장 후 배대지 발송) = 포장비+국내배송비만, 캐리투제이(포장·국내배송까지
+  //   대행) = 포장대행비만. 예전엔 배송사 상관없이 셋 다 무조건 더해서(스크린샷 확인: 포장대행지비
+  //   2,000+포장비 300+국내배송비 500 동시 계상) 이중계상되고 있었다 — item_manager.js/GAS와
+  //   같은 usePackAgent 분기를 여기(큐토)에도 반영한다.
+  const _carrierVal = document.getElementById('carrierSelect')?.value || '';
+  const usePackAgent = /캐리투제이/.test(_carrierVal);
   const calcOne = (baseCost) => {
     // ★ 정본: common/margin.js 의 QM 단일 소스 (큐토·큐렌즈·GAS 공유)
-    //   총원가 = 구입가+국내배송비+포장비+포장대행비+국제배송비+유류할증료+수출신고비
+    //   총원가 = 구입가+[국내배송비+포장비 또는 포장대행비]+국제배송비+유류할증료+수출신고비
     //   부가세환급 = 소싱가 × 10/110 · 수수료 = floor(판매가¥ × 표기율) · 마진율 분모 = 총원가
     const _qmIn = {
       sourcePriceKrw:    baseCost,
       domesticShipKrw:   shippingCostKrw,
       packCostKrw:       packCost,
       packAgentCostKrw:  packAgentFee,
+      usePackAgent:      usePackAgent,
       exportDeclCostKrw: exportFee,
       intlShipKrw:       intlShippingKrw,
       fuelSurchargeKrw:  fuelSurchargeKrw,
@@ -2385,7 +2580,7 @@ function calcPrices(costOverride, optionMinOverride) {
 
     return {
       // 입력
-      baseCost, packAgentFee, exportFee, packCost,
+      baseCost, packAgentFee, exportFee, packCost, usePackAgent,
       shippingCostKrw,  // ⭐ v2.5.29: 국내배송비 포함
       intlShippingKrw,  // ★ 국제배송비 포함
       fuelSurchargeKrw, // ★ 유류할증료 포함
@@ -2411,48 +2606,16 @@ function calcPrices(costOverride, optionMinOverride) {
   setCard4(1, r1, false);
   setCard4(3, r1, true);  // 노마진
 
-  // 옵션 최저가 기준
-  // ⭐ v2.5.44: 필드명 정정 (price → totalPrice) + 개당 단가(unitPrice) 우선 정렬
-  //   사용자 요청: "개당 최저단가" 옵션을 명확히 우선시
-  // ⭐ v2.5.55: o.selected !== false 인 옵션만 고려 (사용자가 체크 해제한 옵션 제외)
-  const validOpts = (S.product?.options || []).filter(o => !o.soldOut && o.totalPrice > 0 && o.selected !== false);
-  let optMin = optionMinOverride;
-  if (!optMin && validOpts.length > 0) {
-    // 단가 최저 옵션이 명시되어 있으면 그것을 사용 (모달 스캔에서 표시됨)
-    const cheapest = validOpts.find(o => o.isCheapestUnit);
-    if (cheapest) {
-      // 사용자가 6개 옵션을 사서 1개씩 팔 때의 최저 단가 = totalPrice / 수량 (개당)
-      // 하지만 우리는 "옵션 1단위 구입가" 기준 마진을 계산해야 하므로 totalPrice 사용
-      optMin = cheapest.totalPrice;
-    } else {
-      optMin = validOpts.map(o => o.totalPrice).sort((a, b) => a - b)[0];
-    }
-  }
-  const hasOpt = optMin && optMin > 0 && optMin !== cost;
-
-  const card2 = document.getElementById('mc4card2');
-  const card4 = document.getElementById('mc4card4');
-  if (hasOpt) {
-    const r2 = calcOne(optMin);
-    setCard4(2, r2, false);
-    setCard4(4, r2, true);
-    if (card2) card2.style.opacity = '1';
-    if (card4) card4.style.opacity = '1';
-  } else {
-    if (card2) { document.getElementById('mc4p2').textContent = '옵션없음'; card2.style.opacity = '0.4'; }
-    if (card4) { document.getElementById('mc4p4').textContent = '옵션없음'; card4.style.opacity = '0.4'; }
-    document.getElementById('mc4krw2').textContent = '';
-    document.getElementById('mc4krw4').textContent = '';
-    document.getElementById('mc4r2').textContent = '';
-    document.getElementById('mc4r4').textContent = '';
-  }
+  // ★ 2026-07-26: 옵션 최저가 기준 카드(구 2·4번)는 사장님 요청으로 삭제.
+  //   실제로 안 쓰인다고 확인됨 — 구입가 기준 카드(1·3번)만 남긴다.
+  //   (optionMinOverride 매개변수는 이전 호출부 호환을 위해 시그니처만 유지, 내부에서는 미사용)
 
   document.getElementById('marginCards4').style.display = 'block';
 
   // 📦 묶음 모드일 때 카드 라벨에 'N매 세트' 배지 추가
   const bundleLabel = (S.bundle?.enabled && S.bundle.qty > 1)
     ? `<br><small style="color:#a78bfa;font-weight:700">📦 ${S.bundle.qty}매 세트</small>` : '';
-  ['1','2','3','4'].forEach(n => {
+  ['1','3'].forEach(n => {
     const cardLabelEl = document.querySelector(`#mc4card${n} .mc4-label`);
     if (!cardLabelEl) return;
     // 기존 라벨에서 묶음 배지만 갱신 (없으면 추가, 있으면 교체)
@@ -2480,7 +2643,11 @@ function renderMarginBar(r, isNoMargin) {
   const costKrw   = Math.round(r.baseCost || 0);                        // 매입가
   const shipKrw   = Math.max(0, Math.round((r.totalKrw || 0) - (r.baseCost || 0))); // 배송·포장·기타 (총비용 - 매입)
   const feeKrw    = Math.round((r.qFeeJpy || 0) * ex);                  // Qoo10 수수료
-  const profitKrw = Math.round((isNoMargin ? r.noProfitKrw : r.finalProfitKrw) || 0); // 순이익
+  // ★ 2026-07-26: "순이익" 표기 통일(환급전=주) 적용 — 예전엔 환급후(finalProfitKrw/noProfitKrw)를
+  //   써서 (a) 카드 요약과 다른 정의를 쓰고 있었고 (b) 매입가+배송·포장+수수료+순이익 4구역 합이
+  //   매출(=총원가+수수료+환급전이익)과 안 맞아 막대 비율이 틀어졌다. 환급전으로 바꾸면
+  //   4구역 합 = 총원가+수수료+환급전이익 = 매출과 정확히 일치한다.
+  const profitKrw = Math.round((isNoMargin ? r.noProfitBeforeVatKrw : r.profitKrw) || 0); // 순이익(환급전)
   const loss = profitKrw < 0;
   const denom = (costKrw + shipKrw + feeKrw + Math.abs(profitKrw)) || 1;
   const pct = v => `${Math.max(0, (v / denom) * 100).toFixed(2)}%`;
@@ -2506,7 +2673,10 @@ function setCard4(cardNum, r, isNoMargin) {
   // 📊 마진 바는 대표 카드(1=구입가기준)로 그림
   if (cardNum === 1) { try { renderMarginBar(r, isNoMargin); } catch (e) { console.warn('[Q10-MarginBar]', e.message); } }
   const saleJpy = isNoMargin ? r.noMarginSaleJpy : r.saleJpy;
-  const profitKrw = isNoMargin ? r.noProfitKrw : r.finalProfitKrw;
+  // ★ 2026-07-26: 사장님 확인 — "순이익"은 부가세 환급을 뺀(=현금으로 바로 남는) 금액이어야
+  //   하고, 환급 포함액은 "환급후 순이익"으로 뒤에 별도 표기한다. 예전엔 반대(환급후가 주 표기)였다.
+  const profitAfterVatKrw  = isNoMargin ? r.noProfitKrw : r.finalProfitKrw;             // 환급 후 (부기)
+  const profitBeforeVatKrw = isNoMargin ? r.noProfitBeforeVatKrw : r.profitKrw;         // 환급 전 (주 표기 = 순이익)
   const saleKrw = saleJpy * r.exchangeRate;
 
   const pEl = document.getElementById(`mc4p${cardNum}`);
@@ -2515,12 +2685,9 @@ function setCard4(cardNum, r, isNoMargin) {
 
   if (pEl) pEl.textContent = `¥${saleJpy.toLocaleString()}`;
   if (krwEl) krwEl.textContent = `≈ ${Math.round(saleKrw).toLocaleString()}원`;
-  // 환급 전 현금이익 (병기용)
-  const profitBeforeVatKrw = isNoMargin ? r.noProfitBeforeVatKrw : r.profitKrw;
   if (profitEl) {
-    // ★ 순이익은 부가세환급 포함(정본). 환급 전 현금이익을 함께 표기해 체감 수익성도 보이게 한다.
-    profitEl.innerHTML = `💰 예상 순이익: <strong style="margin:0 4px">${Math.round(profitKrw).toLocaleString()}원</strong>`
-      + `<small style="opacity:.8">(환급후) · 환급전 ${Math.round(profitBeforeVatKrw).toLocaleString()}원</small>`;
+    profitEl.innerHTML = `💰 예상 순이익: <strong style="margin:0 4px">${Math.round(profitBeforeVatKrw).toLocaleString()}원</strong>`
+      + `<small style="opacity:.8">· 환급후 순이익 ${Math.round(profitAfterVatKrw).toLocaleString()}원</small>`;
   }
 
   // 마진율 셀 (mc4m1~4) — ★ 정본 QM.evaluate.
@@ -2533,6 +2700,7 @@ function setCard4(cardNum, r, isNoMargin) {
       domesticShipKrw:   r.shippingCostKrw,
       packCostKrw:       r.packCost,
       packAgentCostKrw:  r.packAgentFee,
+      usePackAgent:      r.usePackAgent,
       exportDeclCostKrw: r.exportFee,
       intlShipKrw:       r.intlShippingKrw,
       fuelSurchargeKrw:  r.fuelSurchargeKrw,
@@ -2541,12 +2709,14 @@ function setCard4(cardNum, r, isNoMargin) {
       shipFeeRatePct:    (typeof QC !== 'undefined' && QC.shipFeeRatePct) ? QC.shipFeeRatePct() : QM.DEFAULTS.shipFeeRatePct,   // ★ 배송비는 다른 요율 (시트 Config!B11)
       exchangeRate:      r.exchangeRate,
     });
-    const marginPct = _m.marginPct != null ? _m.marginPct : 0;
+    // ★ 2026-07-26: 순이익 표기 방향과 통일 — 환급 전(=순이익 주 표기) 마진율을 주로,
+    //   환급후 마진율을 병기.
+    const afterPct  = _m.marginPct != null ? _m.marginPct : 0;
     const beforePct = _m.marginBeforeVatPct != null ? _m.marginBeforeVatPct : 0;
-    marginEl.innerHTML = `${marginPct.toFixed(2)}%`
-      + `<small style="opacity:.7;font-weight:500;margin-left:4px">(환급전 ${beforePct.toFixed(2)}%)</small>`;
-    marginEl.title = '마진율 = 순이익 / 총원가 (총원가 기준)';
-    marginEl.style.color = marginPct >= 0 ? 'var(--green)' : 'var(--red)';
+    marginEl.innerHTML = `${beforePct.toFixed(2)}%`
+      + `<small style="opacity:.7;font-weight:500;margin-left:4px">(환급후 ${afterPct.toFixed(2)}%)</small>`;
+    marginEl.title = '마진율 = 순이익(부가세 미포함) / 총원가 (총원가 기준)';
+    marginEl.style.color = beforePct >= 0 ? 'var(--green)' : 'var(--red)';
     marginEl.style.fontWeight = '700';
   }
 
@@ -2560,6 +2730,7 @@ function setCard4(cardNum, r, isNoMargin) {
     shippingCostKrw:  r.shippingCostKrw || 0,
     packCost:         r.packCost || 0,
     packAgentFee:     r.packAgentFee || 0,
+    usePackAgent:     !!r.usePackAgent,
     exportFee:        r.exportFee || 0,
     fuelSurchargeKrw: r.fuelSurchargeKrw || 0,
     buyerShipFeeJpy:  r.buyerShipFeeJpy || 0,
@@ -2586,12 +2757,32 @@ function renderFormulaBox(r, isNoMargin) {
   // ★ 판매자 할인율 제거 후: discountedJpy === saleJpy (호환용)
   // ★ v2.4.3: 매출 = 판매가 + 구매자 부담 배송비 (수수료 부과 기준)
   const _buyerShipJpy = +r.buyerShipFeeJpy || 0;
-  const _grossJpy = saleJpy + _buyerShipJpy;
-  const qFeeJpy = _grossJpy * r.qFeeRate;
-  const ctRate = r.ctRate || 0;
-  const consumptionTaxJpy = qFeeJpy * ctRate;   // 일본 소비세 (수수료에 대한)
-  const profitJpy = _grossJpy - qFeeJpy - consumptionTaxJpy - r.totalJpy;
-  const profitKrw = profitJpy * r.exchangeRate;
+  // ★ 2026-07-26 근본원인 수정: 이 블록이 예전엔 수수료를 반올림 없이 단일 요율로 직접
+  //   재계산해서(§4가 확정한 "요율 2종·건별 round" 규칙을 어김) 카드 요약(QM 정본)과 다른
+  //   숫자를 보여주고 있었다(사장님 확인: 카드 3,672원 vs 계산식보기 3,526원 — ₩146 어긋남).
+  //   "계산식 보기"도 QM.evaluate 정본을 그대로 호출해 카드와 항상 같은 숫자가 나오게 한다.
+  const _fm = QM.evaluate(saleJpy, {
+    sourcePriceKrw:    r.baseCost,
+    domesticShipKrw:   r.shippingCostKrw,
+    packCostKrw:       r.packCost,
+    packAgentCostKrw:  r.packAgentFee,
+    usePackAgent:      r.usePackAgent,
+    exportDeclCostKrw: r.exportFee,
+    intlShipKrw:       r.intlShippingKrw,
+    fuelSurchargeKrw:  r.fuelSurchargeKrw,
+    custShipJpy:       _buyerShipJpy,
+    feeRatePct:        (r.qFeeRate || 0) * 100,
+    shipFeeRatePct:    (typeof QC !== 'undefined' && QC.shipFeeRatePct) ? QC.shipFeeRatePct() : QM.DEFAULTS.shipFeeRatePct,
+    exchangeRate:      r.exchangeRate,
+  });
+  const _grossJpy = _fm.grossJpy;                     // 매출¥ (정본)
+  const qFeeJpy = _fm.feeJpy;                         // 수수료¥ (정본 — 요율 2종·round)
+  const ctRate = 0;                                   // §4: 일본 소비세 별도 가산 없음(해외사업자 부가세율 0%) — 표시 호환용
+  const consumptionTaxJpy = 0;
+  const profitBeforeVatKrw = _fm.profitBeforeVatKrw;  // 환급 전(현금) — 이제 "순이익" 주 표기
+  const profitAfterVatKrw  = _fm.profitKrw;            // 환급 후 — 병기용
+  const vatRefundKrwFm     = _fm.vatRefundKrw;
+  const profitKrw = profitBeforeVatKrw;               // (하위 렌더링 호환용 별칭)
 
   const purchJpy = r.baseCost / r.exchangeRate;
   const packAgentJpy = r.packAgentFee / r.exchangeRate;
@@ -2669,7 +2860,7 @@ function renderFormulaBox(r, isNoMargin) {
   const buyerShipJpy = +r.buyerShipFeeJpy || 0;
   const grossJpy = saleJpy + buyerShipJpy;
   html += `<div class="formula-section">
-    <div class="formula-title">💰 순이익 계산 ${isNoMargin ? '<small style="color:var(--green);font-weight:600">— 부가세 환급 포함</small>' : '<small style="color:var(--text3);font-weight:600">— 부가세 환급 미포함</small>'}</div>
+    <div class="formula-title">💰 순이익 계산 <small style="color:var(--text3);font-weight:600">— 순이익은 부가세 환급 제외, 환급후 순이익은 별도 표기</small></div>
     <div class="formula-row"><span class="k">상품 판매가</span><span class="v">¥${fmtJpy(saleJpy)}</span></div>`;
   if (buyerShipJpy > 0) {
     html += `<div class="formula-row"><span class="k">+ 구매자 부담 배송비 <span style="background:rgba(61,158,255,.18);color:var(--blue);padding:0 5px;border-radius:3px;font-size:9px;font-weight:700;margin-left:3px">매출</span></span><span class="v" style="color:var(--blue)">+¥${fmtJpy(buyerShipJpy)}</span></div>
@@ -2678,18 +2869,16 @@ function renderFormulaBox(r, isNoMargin) {
   html += `<div class="formula-row"><span class="k">- 큐텐 수수료 <small style="color:var(--text3)">${buyerShipJpy > 0 ? '(매출 합계 × ' : '(판매가 × '}${(r.qFeeRate * 100).toFixed(1)}%)</small></span><span class="v">-¥${fmtJpy(qFeeJpy)}</span></div>
     ${consumptionTaxJpy > 0 ? `<div class="formula-row"><span class="k">- 일본 소비세 <small style="color:var(--text3)">(수수료 × ${(ctRate * 100).toFixed(0)}%)</small></span><span class="v">-¥${fmtJpy(consumptionTaxJpy)}</span></div>` : ''}
     <div class="formula-row"><span class="k">- 총비용 <small style="color:var(--text3)">(국제배송비 포함)</small></span><span class="v">-¥${fmtJpy(r.totalJpy)}</span></div>
-    <div class="formula-row sum"><span class="k">= 이익 (부가세 전)</span><span class="v">${fmt(profitKrw)}원</span></div>`;
+    <div class="formula-row final"><span class="k">= 순이익 <small style="opacity:.7">(부가세 환급 제외)</small></span><span class="v">${fmt(profitBeforeVatKrw)}원</span></div>`;
+  // ★ 2026-07-26: 사장님 확인 — "순이익"은 환급 제외 금액이 주 표기(위), 환급후 순이익은
+  //   뒤에 별도 부기. 노마진가는 이 순이익이 0에 가깝게 설계된 가격이라, 사실상 남는 돈은
+  //   환급후 순이익(≈부가세환급분)뿐이라는 걸 문구로 명시한다.
+  html += `<div class="formula-row" style="margin-top:6px"><span class="k">+ 부가세 환급 (${(9.090909).toFixed(0)}%)</span><span class="v" style="color:var(--green)">+${fmt(vatRefundKrwFm)}원</span></div>
+    <div class="formula-row sum"><span class="k">= 환급후 순이익</span><span class="v">${fmt(profitAfterVatKrw)}원</span></div>`;
   if (isNoMargin) {
-    // 노마진 — 부가세 환급 포함
-    html += `<div class="formula-row"><span class="k">+ 부가세 환급 (9%)</span><span class="v" style="color:var(--green)">+${fmt(r.vatRefundKrw)}원</span></div>
-    <div class="formula-row final"><span class="k">= 최종 순이익</span><span class="v">${fmt(profitKrw + r.vatRefundKrw)}원</span></div>
-  </div>`;
-  } else {
-    // 큐텐판매가 — 부가세 환급 별도 표시 (참고)
-    html += `<div class="formula-row final"><span class="k">= 최종 순이익 <small style="opacity:.7">(부가세 미포함)</small></span><span class="v">${fmt(profitKrw)}원</span></div>
-    <div class="formula-row" style="margin-top:6px;color:var(--text3);font-size:10px"><span class="k">📌 참고: 부가세 환급 (9%, 사업자 셀러 수령)</span><span class="v" style="color:var(--green)">+${fmt(r.vatRefundKrw)}원</span></div>
-  </div>`;
+    html += `<div class="formula-row" style="margin-top:4px;color:var(--text3);font-size:10px"><span class="k">📌 노마진가 — 순이익(부가세 제외)이 0에 가깝도록 잡은 가격이라, 실제 남는 돈은 사실상 환급후 순이익뿐입니다.</span></div>`;
   }
+  html += `</div>`;
 
   // ─── 환율 정보 ───
   html += `<div class="formula-section" style="text-align:center;color:var(--text3);font-size:10px">
@@ -3060,8 +3249,16 @@ function bindAll() {
   document.querySelectorAll('.inner-tab').forEach(btn =>
     btn.addEventListener('click', () => _switchInnerTab(btn.dataset.innerTab)));
   document.getElementById('btnCalc')?.addEventListener('click', () => {
+    // ⭐ 2026-07-30: 예전엔 여기서 무조건 S.product.priceNum(낱개 단가)로 costPrice를
+    //   덮어썼다 — 기획상품(묶음, 예: 18,500원×6매) 상태에서 "판매가 계산하기"를 누르면
+    //   applyBundleAndRecalc()가 방금 세팅해둔 111,000원(묶음 총액)이 조용히 18,500원으로
+    //   되돌아가 총원가·판매가가 몽땅 1/6로 축소돼 있었다(사장님 실측 스크린샷으로 확인 —
+    //   "18500원짜리를 6개 기획해서 했는데 단가가 18500원 이잖음?"). A+B콤보는 이미
+    //   _syncComboCostInput()로 사후 복구하고 있었지만, 같은 상품 N매 묶음(콤보 아님)은
+    //   그 복구 대상이 아니었다. 묶음/콤보 여부에 따라 배수를 반영한 값으로 덮어쓴다.
     if (S.product?.priceNum) {
-      document.getElementById('costPrice').value = S.product.priceNum;
+      const _bundleAwareCost = applyComboCost(applyBundleCost(S.product.priceNum));
+      document.getElementById('costPrice').value = _bundleAwareCost;
     }
     calcPrices();
     chrome.storage.local.set({ calcSettings: {
@@ -3160,6 +3357,9 @@ function bindAll() {
     });
   });
 
+  // 🎯 v5.13.53: 상세페이지 유형 드롭다운 — 최초 1회만 바인딩
+  if (typeof bindDpTypeSelectEvents === 'function') bindDpTypeSelectEvents();
+
   // ★ 등록 탭의 무게 입력 (iWeightReg) ↔ 스캔 탭 (iWeight) 양방향 동기화
   //    국제배송비 자동 산정에 사용 (포장 후 무게 g → 요율표 → 원화)
   const iWeightReg = document.getElementById('iWeightReg');
@@ -3243,21 +3443,41 @@ function bindAll() {
   document.getElementById('btnScan')?.addEventListener('click', doScan);
 
   // 📦/🎁 단품·기획 토글 (AI 프롬프트는 상품관리 화면에서 담당)
+  // ★ 2026-07-26 근본원인 수정: "카트에 상품이 담긴 채 1+1/단품으로 전환하면 confirm()을
+  //   눌러서 카트를 비운다"는 안전장치가, 사용자가 confirm 문구를 오독하고 실수로 눌렀을 때
+  //   카트(예: 샴푸)가 조용히 사라지고 다음 스캔(트리트먼트)이 엉뚱하게 '1+1'로 처리되는
+  //   사고로 이어졌다(사장님 확인). confirm 한 번으로 되돌릴 수 없는 전환이 가능했던 게 문제라,
+  //   **카트가 비어있지 않으면 1+1/단품 전환 자체를 막는다.** 카트를 취소하려면 아래
+  //   "🗑️ 담긴 상품 취소" 버튼을 명시적으로 눌러야 한다.
   document.getElementById('btnTypeSingle')?.addEventListener('click', async () => {
-    // 단품으로 전환 시 담긴 카트가 있으면 확인 후 비움
     const cart = await _getBundleCart();
-    if (cart.length && !confirm(`담긴 기획 상품 ${cart.length}개가 있습니다.\n단품으로 전환하면 카트를 비웁니다. 계속할까요?`)) return;
-    if (cart.length) await _clearBundleCart();
+    if (cart.length) {
+      toast(`⚠️ 담긴 기획 상품 ${cart.length}개가 있어 전환할 수 없어요 — 먼저 "🗑️ 담긴 상품 취소"를 눌러주세요`, 'err');
+      return;
+    }
     _setScanType('single');
   });
   document.getElementById('btnType1p1')?.addEventListener('click', async () => {
-    // 1+1로 전환 시 담긴 A+B 카트가 있으면 확인 후 비움 (모드 혼선 방지)
     const cart = await _getBundleCart();
-    if (cart.length && !confirm(`담긴 기획 상품 ${cart.length}개가 있습니다.\n1+1 세트로 전환하면 카트를 비웁니다. 계속할까요?`)) return;
-    if (cart.length) await _clearBundleCart();
+    if (cart.length) {
+      toast(`⚠️ 담긴 기획 상품 ${cart.length}개가 있어 전환할 수 없어요 — 먼저 "🗑️ 담긴 상품 취소"를 눌러주세요`, 'err');
+      return;
+    }
     _setScanType('1plus1');
   });
   document.getElementById('btnTypeBundle')?.addEventListener('click', () => _setScanType('bundle'));
+
+  // 🗑️ 담긴 상품 취소 — 카트를 비우는 유일한 명시적 경로 (실수 방지용 confirm 필수)
+  document.getElementById('btnCancelBundleCart')?.addEventListener('click', async () => {
+    const cart = await _getBundleCart();
+    if (!cart.length) return;
+    const names = cart.map(c => c.title).filter(Boolean).join(', ');
+    if (!confirm(`담긴 기획 상품 ${cart.length}개를 취소할까요?\n(${names})\n\n이 작업은 되돌릴 수 없습니다.`)) return;
+    await _clearBundleCart();
+    _setScanType('single');
+    _updateScanCartBadge(0);
+    toast('🗑️ 담긴 기획 상품을 모두 취소했어요', 'ok');
+  });
 
   // 🎁 연속 스캔 카트: 팝업 재오픈 시 담긴 상품이 있으면 기획 모드 복원 + 스캔 버튼 라벨 갱신
   _getBundleCart().then(cart => {
@@ -3357,35 +3577,50 @@ function bindAll() {
     });
   })();
 
-  // 👁️ [통합 v4] 큐렌즈 분석뷰어 탭 — 전체화면/새로고침
+  // 👁️ [통합 v4] 큐렌즈 분석뷰어 탭 — 전체화면 열기 (⭐ 2026-07-27: 안 쓰는 새로고침 버튼·핸들러 삭제)
   document.getElementById('btnOpenAnalytics')?.addEventListener('click', () => {
     try { chrome.tabs.create({ url: chrome.runtime.getURL('qlens/item_manager.html') }); } catch (e) { window.open('../qlens/item_manager.html', '_blank'); }
   });
-  document.getElementById('btnReloadAnalytics')?.addEventListener('click', () => {
-    const f = document.getElementById('analyticsFrame'); if (f) f.src = f.src;
-  });
 
-  // 🔍 [통합 v4] 큐텐 등록용 SEO 타이틀(#q10FinalTitleInput) — 카운터·S.product.q10FinalTitle 동기화·키워드 칩 주입
+  // 🔍 [v5.13.5] 외부 유입용 검색 키워드(#q10FinalTitleInput) — 콤마 구분 최대 10개, 브랜드/상품명 제외
+  //   ★ 근본원인 수정(2026-07-26): 예전엔 이 칸이 "SEO 100자 타이틀"과 "키워드 소스" 두 역할을
+  //     겸하고 있어서 100자 하드제한이 걸려 있었다. 하지만 실제 등록 시점(doRegister)엔
+  //     `S.product.q10FinalTitle = jaTitle`로 매번 덮어써서(§상품명 이원화) 이 칸 값은
+  //     ItemTitle에 절대 안 쓰이고 오직 collectRegisterKeywords()의 키워드 소스로만 쓰인다.
+  //     즉 이 칸의 실제 정체는 "키워드 목록"인데 UI만 "100자 타이틀"처럼 보였다 — 사용자 요청대로
+  //     콤마(,) 구분 최대 10개 키워드 입력칸으로 명확히 바꾼다.
   (function bindFinalTitle() {
     const el = document.getElementById('q10FinalTitleInput');
     const cnt = document.getElementById('q10FinalTitleCount');
     if (el) {
       const sync = () => {
-        const v = (el.value || '').slice(0, 100);   // ★ 100자 하드제한
-        if (el.value !== v) el.value = v;
-        if (cnt) { cnt.textContent = `${v.length}/100자`; cnt.style.color = v.length > 90 ? 'var(--orange)' : 'var(--text3)'; }
-        if (S.product) S.product.q10FinalTitle = v;   // 등록 페이로드 ItemTitle 전용 (상세 본문엔 안 씀)
+        const tokens = (el.value || '').split(',').map(s => s.trim()).filter(Boolean);
+        if (cnt) {
+          cnt.textContent = `${tokens.length}/10개`;
+          cnt.style.color = tokens.length > 10 ? 'var(--red)' : (tokens.length > 8 ? 'var(--orange)' : 'var(--text3)');
+        }
       };
+      // 입력 중엔 개수만 표시(타이핑 방해 X), blur 시 10개 초과분만 정리
       el.addEventListener('input', sync);
-      el.addEventListener('change', sync);
+      el.addEventListener('change', () => {
+        const tokens = (el.value || '').split(',').map(s => s.trim()).filter(Boolean);
+        if (tokens.length > 10) {
+          el.value = tokens.slice(0, 10).join(', ');
+          toast('⚠️ 키워드는 최대 10개까지만 등록돼요 — 초과분을 정리했어요.', 'info');
+        }
+        sync();
+      });
+      sync();
     }
-    // 키워드 칩 클릭 → 타이틀 끝에 주입 (이벤트 위임)
+    // 키워드 칩 클릭 → 콤마로 구분해 끝에 추가 (이벤트 위임, 최대 10개)
     document.getElementById('q10KwChips')?.addEventListener('click', (e) => {
       const chip = e.target?.closest?.('.q10-kw-chip');
       if (!chip || !el) return;
       const kw = chip.dataset.kw || chip.textContent.trim();
-      const next = (el.value ? el.value.trim() + ' ' : '') + kw;
-      el.value = next.slice(0, 100);
+      const tokens = (el.value || '').split(',').map(s => s.trim()).filter(Boolean);
+      if (tokens.length >= 10) { toast('⚠️ 키워드는 최대 10개까지예요.', 'info'); return; }
+      if (!tokens.includes(kw)) tokens.push(kw);
+      el.value = tokens.join(', ');
       el.dispatchEvent(new Event('input', { bubbles: true }));
       chip.classList.add('q10-kw-used');
     });
@@ -3489,8 +3724,16 @@ function bindAll() {
   document.getElementById('btnAnalytics')?.addEventListener('click', () =>
     chrome.tabs.create({ url: chrome.runtime.getURL('pages/qsm_analytics.html') }));
 
-  // 🔄 수동 재감지 버튼
+  // 🔄 수동 재감지 버튼 — v5.13.84: 사장님 요청으로 "모든 정보 초기화하기"도 여기서 같이 실행.
+  //   기존엔 사이트 재감지만 했는데, 이제 클릭 시 4개 탭(스캔/상세페이지/디자인/등록) 데이터를
+  //   전부 비운 뒤 사이트를 다시 감지한다(doScan()이 쓰는 것과 동일한 _resetAllTabsData()).
+  //   병합된 A+B 콤보가 남아있으면 doScan()과 동일하게 먼저 확인받는다(안전장치 공유).
   document.getElementById('btnRedetect')?.addEventListener('click', async () => {
+    if (!_confirmDiscardExistingCombo()) return;
+    _resetAllTabsData();
+    if (typeof toast === 'function') {
+      try { toast('🔄 모든 정보 초기화 완료 — 사이트 재감지 중', 'info'); } catch {}
+    }
     document.getElementById('siteName').textContent = '감지 중...';
     document.getElementById('siteUrl').textContent = '';
     document.getElementById('siteTag').textContent = '대기중';
@@ -4214,6 +4457,50 @@ async function _autoBrandColorFromProduct() {
   } catch (e) {}
 }
 
+// 🎨 [2026-08-10 신규] 컬러 테두리 썸네일 — hex ↔ HSL 변환 (기존 유틸 없어 신규 작성)
+function _hexToHsl(hex) {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex || '');
+  if (!m) return null;
+  let r = parseInt(m[1], 16) / 255, g = parseInt(m[2], 16) / 255, b = parseInt(m[3], 16) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  let h = 0, s = 0, l = (mx + mn) / 2;
+  const d = mx - mn;
+  if (d !== 0) {
+    s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    switch (mx) {
+      case r: h = ((g - b) / d + (g < b ? 6 : 0)); break;
+      case g: h = ((b - r) / d + 2); break;
+      case b: h = ((r - g) / d + 4); break;
+    }
+    h *= 60;
+  }
+  return { h, s: s * 100, l: l * 100 };
+}
+function _hslToHex(h, s, l) {
+  s /= 100; l /= 100;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs((h / 60) % 2 - 1));
+  const m = l - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; }
+  else if (h < 180) { g = c; b = x; } else if (h < 240) { g = x; b = c; }
+  else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+  const clampByte = (v) => Math.max(0, Math.min(255, Math.round((v + m) * 255)));
+  return '#' + [r, g, b].map(v => clampByte(v).toString(16).padStart(2, '0')).join('');
+}
+// 상품 대표색(hex)을 받아 "흰 배경 위 테두리"로 어울리는 톤으로 보정한 색을 반환.
+// 원색을 그대로 쓰면 너무 어둡거나(무거워 보임) 너무 연하면(모바일에서 안 보임) 둘 다 문제라
+// 채도·명도를 모바일 목록 가시성 기준(중간톤, 적당한 채도)으로 클램프한다.
+function _pickMobileBorderColor(dominantHex) {
+  const DEFAULT = '#3d9eff';   // 추출 실패 시 폴백 — 기존 디자인 시스템 --blue
+  if (!dominantHex) return DEFAULT;
+  const hsl = _hexToHsl(dominantHex);
+  if (!hsl) return DEFAULT;
+  const s = Math.min(72, Math.max(45, hsl.s));   // 너무 무채색(회색)이거나 과포화면 클램프
+  const l = Math.min(58, Math.max(40, hsl.l));   // 너무 어둡거나(70%+ 검정끼) 너무 밝으면(흰색에 묻힘) 클램프
+  return _hslToHex(hsl.h, s, l);
+}
+
 // 🔢 v4.9: AI 빌더 단계 인디케이터 — 현재 진행 단계를 강조 표시
 function _setAiBuilderStep(n) {
   const el = document.getElementById('aiBuilderSteps');
@@ -4267,6 +4554,106 @@ function _confirmDetailToRegister() {
 // ✨ v4.8: AI 상세페이지 빌더 — 순차 워크플로우(한국어 생성 → 이미지 업로드 → 일본어 변환)
 //   lang='ko': 상품정보+브랜드컬러로 한국어 HTML 뼈대 생성 → S.product.htmlKo
 //   lang='ja': 한국어 HTML(이미지 포함)의 텍스트만 일본어로 1:1 번역 (태그/클래스/img src 보존) → S.product.html
+// 🎁 [2026-07-26] 스캔 시 수집한 실제 고객 리뷰(S.product.reviews: {rating,text,author,date,images})를
+//   AI 상세페이지 빌더 프롬프트에 넣을 텍스트 블록으로 변환. 사장님 요청: "실제 고객의 리뷰와
+//   사진 부분 추가해줬으면 좋겠음(스캔때 읽어오니까)" — 지어내지 않고 스캔된 실데이터만 사용.
+//   닉네임은 가운데 글자를 *로 마스킹(레거시 q10-auto의 관례를 그대로 계승).
+function _maskAuthorName(name) {
+  const s = String(name || '').trim();
+  if (!s) return '고객';
+  if (s.length === 1) return s;
+  if (s.length === 2) return s[0] + '*';
+  return s[0] + '*'.repeat(s.length - 2) + s.slice(-1);
+}
+function _buildRealReviewBlock(maxReviews = 3, maxImages = 4) {
+  const reviews = (S.product?.reviews || []).filter(r => r && r.text && String(r.text).trim().length >= 4);
+  if (!reviews.length) return { text: '', imageUrls: [], count: 0 };
+  const picked = reviews.slice(0, maxReviews);
+  const imageUrls = [];
+  picked.forEach(r => (r.images || []).forEach(u => { if (u && imageUrls.length < maxImages) imageUrls.push(u); }));
+  const lines = picked.map(r => {
+    const stars = '★'.repeat(Math.max(1, Math.min(5, Math.round(+r.rating || 5)))) + '☆'.repeat(5 - Math.max(1, Math.min(5, Math.round(+r.rating || 5))));
+    const who = _maskAuthorName(r.author);
+    return `- ${stars} (${who}) "${String(r.text).slice(0, 150).trim()}"`;
+  });
+  return {
+    text: lines.join('\n') + (imageUrls.length ? `\n\n[리뷰 실제 이미지 URL — 아래 그대로 <img src="URL"> 로 삽입, 새로 만들거나 다른 이미지로 바꾸지 말 것]\n${imageUrls.join('\n')}` : ''),
+    imageUrls,
+    count: reviews.length,   // ⭐ v5.13.11: S.product.reviews 중 유효 리뷰 총 개수 (0이면 호출부에서 사용자에게 경고)
+  };
+}
+
+// 🗑️ 2026-07-28: AI 상세페이지(#aiHtmlResult) 섹션 단위 삭제 — 사장님 요청.
+//   #aiHtmlResult는 contenteditable이라 텍스트야 드래그로 지울 수 있지만, 배경색이 있는
+//   섹션(예: "SPECIAL GIFT" 프로모션 배너) 전체를 깔끔히 드래그 선택해서 지우기는 어렵고
+//   실수로 옆 섹션까지 망가뜨리기 쉽다. 섹션(#aiHtmlResult의 직계 자식 요소) 위에 마우스를
+//   올리면 삭제 버튼이 뜨고, 누르면 그 섹션 전체가 통째로 삭제된다.
+//   ★ 섹션마다 버튼을 심지 않고 버튼 1개를 재사용 — contenteditable 콘텐츠를 오염시키지 않음
+//   (이미지칸 원자화와 같은 이유). 이벤트 위임이라 매번 재바인딩할 필요 없어 idempotent.
+function _initSectionDeleteUI() {
+  const out = document.getElementById('aiHtmlResult');
+  if (!out || out._secDelBound) return;
+  out._secDelBound = true;
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = '✕ 섹션 삭제';
+  btn.contentEditable = 'false';
+  btn.style.cssText = 'position:absolute; z-index:99999; display:none; background:#ff3b3b; color:#fff; border:none; border-radius:5px; padding:4px 10px; font-size:11px; font-weight:700; cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,.3); font-family:inherit;';
+  document.body.appendChild(btn);
+
+  let hoveredSection = null;
+  let _lastRemoved = null;   // { node, next, parent } — 1단계 실행취소(Ctrl+Z)
+  let hideTimer = null;
+
+  const positionBtn = (section) => {
+    const r = section.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return;   // 화면 밖/숨김 섹션은 건너뜀
+    btn.style.top  = Math.max(4, window.scrollY + r.top + 6) + 'px';
+    btn.style.left = Math.max(4, window.scrollX + r.right - 100) + 'px';
+    btn.style.display = 'block';
+  };
+
+  out.addEventListener('mouseover', (e) => {
+    const section = [...out.children].find(c => c === e.target || c.contains(e.target));
+    if (!section) return;
+    clearTimeout(hideTimer);
+    hoveredSection = section;
+    positionBtn(section);
+  });
+  const scheduleHide = () => {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      if (!btn.matches(':hover')) { btn.style.display = 'none'; hoveredSection = null; }
+    }, 200);
+  };
+  out.addEventListener('mouseleave', scheduleHide);
+  btn.addEventListener('mouseleave', scheduleHide);
+  btn.addEventListener('mouseover', () => clearTimeout(hideTimer));
+
+  btn.addEventListener('click', () => {
+    if (!hoveredSection || !hoveredSection.parentElement) return;
+    if (!confirm('이 섹션을 삭제할까요?\n(바로 다음에 Ctrl+Z를 누르면 되돌릴 수 있어요)')) return;
+    _lastRemoved = { node: hoveredSection, next: hoveredSection.nextSibling, parent: hoveredSection.parentElement };
+    hoveredSection.remove();
+    btn.style.display = 'none';
+    hoveredSection = null;
+    toast('🗑️ 섹션 삭제됨 (Ctrl+Z로 되돌리기 가능)', 'ok');
+  });
+
+  // Ctrl+Z로 직전 섹션삭제 복원 — 삭제 직후 1회만 유효(그 사이 다른 텍스트 편집을 하면 취소)
+  out.addEventListener('keydown', (e) => {
+    if (!_lastRemoved) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      _lastRemoved.parent.insertBefore(_lastRemoved.node, _lastRemoved.next);
+      toast('↩️ 섹션 삭제 취소됨', 'ok');
+      _lastRemoved = null;
+    }
+  });
+  out.addEventListener('input', () => { _lastRemoved = null; });
+}
+
 async function _generateAIHtml(lang = 'ko') {
   const btnKo = document.getElementById('btnGenAiHtmlKo');
   const btnJa = document.getElementById('btnGenAiHtmlJa');
@@ -4275,6 +4662,9 @@ async function _generateAIHtml(lang = 'ko') {
     if (btnKo) btnKo.disabled = on;
     if (btnJa) btnJa.disabled = on || !(S.product?.htmlKo);
   };
+  // ⭐ v5.13.11: 실제 리뷰 반영 개수 진단용 — ko 생성 분기에서 세팅, 완료 토스트에 노출해
+  //   "리뷰가 있었는데도 안 들어갔는지" vs "애초에 스캔된 리뷰가 0건이었는지"를 바로 구분할 수 있게 함.
+  let _reviewCountForToast = null;
   try {
     if (!S.product || !(S.product.title || S.product.titleJa)) { toast('먼저 상품을 스캔하세요', 'err'); return; }
     const cfg = await new Promise(r => chrome.storage.local.get(
@@ -4311,11 +4701,20 @@ ${protectedHtml}`;
       const featTxt = feats.filter(Boolean).map(String).slice(0, 8).join(' / ') || (p.title || '');
       // 📝 사용자 추가 정보(리뷰/소구점) 동적 주입
       const reviewCtx = (document.getElementById('ai-review-context')?.value || '').trim();
+      // 🎁 [2026-07-26] 스캔 시 수집한 실제 고객 리뷰 — 지어낸 리뷰가 아니라 진짜 스캔 데이터
+      const _realReview = _buildRealReviewBlock();
+      _reviewCountForToast = _realReview.count;   // ⭐ v5.13.11: 완료 토스트에서 0건이면 바로 경고
+      const realReviewRule = _realReview.text
+        ? `\n[필수 추가 규칙] 아래 [실제 고객 리뷰]에 있는 내용만 사용해 "고객 후기" 섹션을 만들 것 — 리뷰를 지어내지 말고, 주어진 문구를 자연스럽게 다듬어 별점(★)과 마스킹된 닉네임과 함께 배치할 것. 리뷰 이미지 URL이 주어졌다면 그 URL을 그대로 <img src="실제URL" style="display:inline-block;width:150px;height:150px;object-fit:cover;vertical-align:top;margin:6px 8px 6px 0;border-radius:12px;box-shadow:0 4px 14px rgba(0,0,0,.12)"> 형태로, 한 리뷰에 사진이 여러 장이면 이 스타일의 &lt;img&gt;를 나란히(줄바꿈 없이) 이어 붙여 작은 정사각형 썸네일들이 가로로 배열되게 삽입할 것 — ⚠️ width:100%나 max-width:300px 이상의 큰 사이즈로 만들지 말 것(과거 이렇게 했다가 사진 1장이 화면을 거의 다 채울 만큼 지나치게 커 보이는 문제가 사장님 보고로 확인됐음). 반드시 위 150×150 고정 크기(object-fit:cover)로, 작은 썸네일 갤러리처럼 보이게 할 것(플레이스홀더 금지, 새 이미지 URL 생성 금지).`
+        : '';
       // 🎁 기획(콤보) 여부 → 세트 전용 프롬프트로 분기 (단품은 기존 로직 그대로)
       const _isCombo = !!(S.bundle?.combo?.enabled && (S.bundle.combo.extras || []).length);
       const _cExtras = _isCombo ? S.bundle.combo.extras : [];
       const _cCount  = _isCombo ? _cExtras.length + 1 : 1;
       const _is1p1 = _isCombo && S.bundle?.combo?.mode === '1plus1';
+      // 🏷️ 2026-07-31: 메가와리 키워드뱅크(100선) 매칭 — 상품명/브랜드에 겹치는 게 있을 때만 힌트로 주입
+      await _loadMegaWariKeywords();
+      const _mwBlock = _buildMegaWariPromptBlock(_matchMegaWariForProduct(p));
       if (_is1p1) {
         // 👯 1+1 — 동일 상품 2개. 시너지 대신 가성비·대용량·나눠쓰기 강조
         const _egA = (p.title || '이 상품').slice(0, 14);
@@ -4332,6 +4731,7 @@ ${protectedHtml}`;
 8. 결과물은 마크다운(\`\`\`html)을 제외하고 순수 HTML 코드만 텍스트로 반환할 것.
 9. ★ 가장 상단의 메인 타이틀(배너)은 단순 상품명 나열 대신, '1+1'과 '가성비·대용량'을 직관적으로 보여주는 매력적인 카피로 창작할 것. (예: "[${_egA}] 지금이 쟁일 타이밍! 1+1 초특가 대용량 기획 세트")
 10. '왜 1+1 세트인가(가성비·쟁여두기 혜택)', '친구·가족과 나눠 쓰기 좋은 이유', '2개를 넉넉하고 오래 쓰는 활용 팁' 섹션을 반드시 포함할 것.
+${_mwBlock}${realReviewRule}
 
 [상품 정보 — 동일 상품 2개(1+1)]
 - 상품명(한국어): ${p.title || ''}
@@ -4343,6 +4743,9 @@ ${protectedHtml}`;
 
 [사용자 추가 정보(리뷰/소구점)]
 ${reviewCtx || '(없음 — 상품 정보만으로 작성)'}
+
+[실제 고객 리뷰]
+${_realReview.text || '(스캔된 리뷰 없음 — 후기 섹션은 생략할 것)'}
 
 위 10가지 규칙을 100% 지켜 순수 HTML만 반환하라.`;
       } else if (_isCombo) {
@@ -4366,6 +4769,7 @@ ${reviewCtx || '(없음 — 상품 정보만으로 작성)'}
 8. 결과물은 마크다운(\`\`\`html)을 제외하고 순수 HTML 코드만 텍스트로 반환할 것.
 9. ★ 가장 상단의 메인 타이틀(배너)은 절대 개별 상품명을 단순 나열하지 말고, 이 세트가 어떤 피부 고민을 해결해 주는지 한눈에 보여주는 매력적인 '컨셉 타이틀'로 창작하여 출력할 것. (예: "[${_egA}+${_egB}] 무너짐 없는 완벽 수분 장벽 시너지 기획 세트") — 단일 상품명 단독 노출 금지.
 10. 각 구성품(A/B)의 핵심 역할을 각각 소개하는 섹션과, 함께 썼을 때의 결합 시너지를 설명하는 섹션을 반드시 포함할 것.
+${_mwBlock}${realReviewRule}
 
 [세트 구성 — 총 ${_cCount}종]
 ${compLines}
@@ -4374,6 +4778,9 @@ ${compLines}
 
 [사용자 추가 정보(리뷰/소구점)]
 ${reviewCtx || '(없음 — 세트 구성 정보만으로 작성)'}
+
+[실제 고객 리뷰]
+${_realReview.text || '(스캔된 리뷰 없음 — 후기 섹션은 생략할 것)'}
 
 위 10가지 규칙을 100% 지켜 순수 HTML만 반환하라.`;
       } else {
@@ -4387,6 +4794,7 @@ ${reviewCtx || '(없음 — 세트 구성 정보만으로 작성)'}
 6. "장바구니에 담기", "찜하기", "구매하기" 등 실제로 작동하지 않는 가짜 쇼핑 버튼은 절대 만들지 말 것 (상세 설명/이미지/카피만 작성).
 7. 상세페이지 맨 하단에 <div class="seo-keywords" style="display:none;">키워드1, 키워드2, ...</div> 를 반드시 추가하고, 상품을 가장 잘 표현하는 검색 키워드 10개를 쉼표로 구분해 포함할 것.
 8. 결과물은 마크다운(\`\`\`html)을 제외하고 순수 HTML 코드만 텍스트로 반환할 것.
+${_mwBlock}${realReviewRule}
 
 [상품 스펙]
 - 상품명(한국어): ${p.title || ''}
@@ -4398,6 +4806,9 @@ ${reviewCtx || '(없음 — 세트 구성 정보만으로 작성)'}
 
 [사용자 추가 정보(리뷰/소구점)]
 ${reviewCtx || '(없음 — 상품 스펙만으로 작성)'}
+
+[실제 고객 리뷰]
+${_realReview.text || '(스캔된 리뷰 없음 — 후기 섹션은 생략할 것)'}
 
 위 8가지 규칙을 100% 지켜 순수 HTML만 반환하라.`;
       }
@@ -4413,7 +4824,10 @@ ${reviewCtx || '(없음 — 상품 스펙만으로 작성)'}
     }
     if (out) { out.style.display = 'block'; out.innerHTML = `<div style="padding:16px;color:#999;font-size:12px">⏳ AI가 ${lang === 'ja' ? '일본어로 번역' : '한국어 상세페이지를 생성'} 중...</div>`; }
 
-    let result = await callAI(prompt, apiKey, ai, lang === 'ja' ? 8000 : 4000);
+    // ⭐ 2026-07-30: 한국어도 8000으로 상향(기존 4000) — 리뷰 이미지 카드 등이 많으면
+    //   4000토큰으로는 부족해 응답이 중간에 잘리는 사례 확인(사장님 스크린샷: 두번째 리뷰가
+    //   "리쥬란 포어 타이트"에서 잘림, 이미지도 없음 — MAX_TOKENS로 응답이 끊긴 것).
+    let result = await callAI(prompt, apiKey, ai, 8000);
     if (!result) throw new Error('AI 응답 없음');
     result = result.replace(/```html/gi, '').replace(/```/g, '').trim();
     // 🚫 ③층: AI가 규칙을 어기고 영상을 넣어도 여기서 제거한다(프롬프트 금지만 믿지 않는다).
@@ -4455,6 +4869,7 @@ ${reviewCtx || '(없음 — 상품 스펙만으로 작성)'}
       }
     } catch (e) { console.warn('[Q10-SEO] 키워드 추출 오류:', e.message); }
     _bindAiImagePlaceholders();   // 이미지칸 클릭 업로드 바인딩
+    _initSectionDeleteUI();       // 🗑️ 섹션 단위 삭제(마우스 올리면 ✕ 버튼) 바인딩 — idempotent
     { const teBtn = document.getElementById('btnAiTextEdit'); if (teBtn) teBtn.style.display = ''; }   // ✏️ ③ 텍스트 수정 버튼 노출
     busy(false);
     // ★ v5.0: 일본어 변환 완료 시에만 [등록 탭 이동] 버튼 활성화 (게이팅)
@@ -4463,11 +4878,41 @@ ${reviewCtx || '(없음 — 상품 스펙만으로 작성)'}
     _setAiBuilderStep(lang === 'ja' ? 3 : 2);   // 단계 진행 표시
     toast(`✨ ${lang === 'ja' ? '일본어 변환' : '한국어 상세'} 완료 — 이미지칸 클릭해 사진을 넣으세요`, 'ok');
     console.log(`[Q10-AIHtml] ✅ ${lang} 생성 완료:`, result.length, '자 | 모델:', ai);
+    // ⭐ v5.13.11: 한국어 생성 시 실제 리뷰가 몇 건 반영됐는지 명시적으로 알림
+    //   (0건이면 "코드가 빼먹은 건지" "애초에 스캔된 리뷰가 없었는지" 바로 구분 가능하도록)
+    if (lang !== 'ja' && _reviewCountForToast !== null) {
+      if (_reviewCountForToast > 0) {
+        toast(`📝 실제 고객 리뷰 ${_reviewCountForToast}건이 상세페이지에 반영됐습니다`, 'ok');
+      } else {
+        toast('⚠️ 스캔된 고객 리뷰가 0건이라 후기 섹션 없이 생성됐습니다 — ① 스캔 탭의 "베스트리뷰" 카드를 확인해보세요', 'err');
+      }
+    }
   } catch (e) {
     busy(false);
     if (out) out.innerHTML = '<div style="padding:16px;color:#c00;font-size:12px">생성 실패: ' + e.message + '</div>';
     toast('AI HTML 생성 실패: ' + e.message, 'err');
     console.error('[Q10-AIHtml] 실패:', e);
+  }
+}
+
+// ⭐ v5.13.14: 등록 직전 — 채우지 않은 이미지 슬롯([클릭해서 이미지 삽입] 회색 박스) 제거.
+//   근본원인: 이미지를 클릭해서 채우면 _placeAiImage()가 .img-slot/.img-placeholder 요소를
+//   통째로 .q10-img-wrap(진짜 <img>)로 replaceWith() 하므로, 등록 시점까지 .img-slot/.img-placeholder
+//   클래스가 남아있는 요소는 100% "사용자가 안 채운 슬롯"이다 — 채워졌다면 이 클래스 자체가 없다.
+//   이걸 그대로 등록하면 실제 큐텐 페이지에 빈 회색 placeholder 박스가 고객에게 그대로 노출된다
+//   (사장님 스크린샷으로 확인). 등록 시 이 요소들을 통째로 제거해 텍스트만 남긴다.
+function _stripUnfilledImgSlots(html) {
+  if (!html) return html;
+  try {
+    const doc = new DOMParser().parseFromString(String(html), 'text/html');
+    const slots = doc.querySelectorAll('.img-slot, .img-placeholder');
+    if (!slots.length) return html;
+    slots.forEach(el => el.remove());
+    console.log('[Q10-Register] 🧹 미삽입 이미지 슬롯', slots.length, '개 제거 (텍스트만 등록)');
+    return doc.body.innerHTML;
+  } catch (e) {
+    console.warn('[Q10-Register] 이미지 슬롯 정리 실패(원본 그대로 진행):', e.message);
+    return html;
   }
 }
 
@@ -4602,10 +5047,19 @@ function _syncAiHtmlToProduct() {
   if (!S.product.htmlJa) S.product.htmlKo = clean;
 }
 // 🚀 등록 유효성: AI 빌더 상세 HTML 본문이 하나라도 있으면 true (필드명 편차 방어)
+// ⭐ v5.13.55: S.product 필드가 비어도 #aiHtmlResult DOM에 생성물이 남아있으면 '있음'으로 판정.
+//   근본원인: 사장님이 AI 상세페이지(한국어+일본어)를 분명히 생성했다고 스크린샷으로 확인시켜줬는데도
+//   "본문 캔버스가 없습니다" 경고가 뜨고, 실제 등록해보니 큐텐 페이지에 헤더/푸터만 있고 본문이
+//   비어 있었음 — S.product.html이 어떤 경로로든(기획세트 병합·재스캔 등 특정 못함) DOM과
+//   어긋난 것으로 추정. _confirmDetailToRegister()가 이미 "DOM을 진실 소스로 우선 확인"하는
+//   패턴을 쓰고 있어 여기도 동일하게 DOM을 최종 안전망으로 둠(실제 페이로드 복구는 doRegister의
+//   bodyHtmlForApi 계산부에서 별도 수행).
 function _hasAiDetailHtml() {
   const p = S.product || {};
   const cands = [p.html, p.htmlJa, p.htmlKo, p.htmlDetail];
-  return cands.some(h => typeof h === 'string' && h.trim().length > 30);
+  if (cands.some(h => typeof h === 'string' && h.trim().length > 30)) return true;
+  const out = document.getElementById('aiHtmlResult');
+  return !!(out && out.innerHTML && out.innerHTML.trim().length > 30);
 }
 
 // ✏️ ③ 상세 텍스트 인라인 수정 — 상호배타 2모드(이미지 편집 ↔ 텍스트 편집, 동시 ON 금지).
@@ -4769,27 +5223,40 @@ function _forceShowPanel(panelId) {
 }
 
 let _ordersLoading = false;
-let _orderSourceMap = null;   // ★ 항목3: ItemCode(숫자) → sourceUrl (시트 1회 패치 캐시)
+let _orderSourceMap = null;   // ★ 항목3: ItemCode(숫자) → sourceUrl (시트 1회 패치 캐시, 단품/A만)
+let _orderBundleMap = null;   // ⭐ 2026-07-30: ItemCode(숫자) → [{name,site,url,memo,...}, ...] (A+B콤보 등 구성품 전체)
 
 // ★ 항목3: 큐렌즈 시트를 1회 패치해 ItemCode→소싱URL 맵 구성 (주문표 '소싱처 발주가기' 링크용)
+// ⭐ 2026-07-30 근본원인 수정: A+B콤보(기획세트) 상품은 Items 시트엔 A(메인)의 소싱URL만
+//   기록되고(syncToSpreadsheet의 소싱처_링크 필드는 item.url 단일값), B의 소싱URL은 별도인
+//   "🎁 기획세트" 시트(세트QSM코드별 구성품 목록, _syncComboBundleToSheet가 등록 시 저장)에만
+//   있었다 — 그래서 주문관리 화면은 항상 A 링크 하나만 보여줬다. LENS_BUNDLE_LOAD로 이 시트를
+//   함께 읽어와서, 구성품이 2개 이상인(=콤보) 상품은 A/B/C 링크를 전부 보여주도록 함.
 async function _ensureOrderSourceMap() {
   if (_orderSourceMap) return _orderSourceMap;
   try {
     const d = await chrome.storage.local.get(['sheetsWebhookUrl', 'lensSheetsWebhookUrl']);
     const url = d.sheetsWebhookUrl || d.lensSheetsWebhookUrl;
-    if (!url) { console.warn('[Q10-Orders] 시트 webhook 미설정 — 소싱링크 생략'); return (_orderSourceMap = {}); }
-    const res = await new Promise(resolve => {
-      chrome.runtime.sendMessage({ type: 'LENS_WEBHOOK_PROXY', url, body: { action: 'LENS_LOAD' } },
-        r => { if (chrome.runtime.lastError) { console.warn('[Q10-Orders] 시트 패치 오류:', chrome.runtime.lastError.message); resolve(null); } else resolve(r); });
-    });
+    if (!url) { console.warn('[Q10-Orders] 시트 webhook 미설정 — 소싱링크 생략'); _orderBundleMap = {}; return (_orderSourceMap = {}); }
+    const [itemsRes, bundleRes] = await Promise.all([
+      new Promise(resolve => {
+        chrome.runtime.sendMessage({ type: 'LENS_WEBHOOK_PROXY', url, body: { action: 'LENS_LOAD' } },
+          r => { if (chrome.runtime.lastError) { console.warn('[Q10-Orders] 시트 패치 오류:', chrome.runtime.lastError.message); resolve(null); } else resolve(r); });
+      }),
+      new Promise(resolve => {
+        chrome.runtime.sendMessage({ type: 'LENS_WEBHOOK_PROXY', url, body: { action: 'LENS_BUNDLE_LOAD' } },
+          r => { if (chrome.runtime.lastError) { console.warn('[Q10-Orders] 기획세트 시트 패치 오류:', chrome.runtime.lastError.message); resolve(null); } else resolve(r); });
+      }),
+    ]);
     const map = {};
-    ((res && res.items) || []).forEach(s => {
+    ((itemsRes && itemsRes.items) || []).forEach(s => {
       const c = String(s.code || '').replace(/[^\d]/g, '');
       if (c && s.sourceUrl) map[c] = s.sourceUrl;
     });
     _orderSourceMap = map;
-    console.log('[Q10-Orders] 🔗 소싱URL 맵 로드:', Object.keys(map).length, '건');
-  } catch (e) { console.warn('[Q10-Orders] 소싱맵 구성 실패:', e.message); _orderSourceMap = {}; }
+    _orderBundleMap = (bundleRes && bundleRes.bundles) || {};
+    console.log('[Q10-Orders] 🔗 소싱URL 맵 로드:', Object.keys(map).length, '건 / 🎁 기획세트 구성품 맵:', Object.keys(_orderBundleMap).length, '세트');
+  } catch (e) { console.warn('[Q10-Orders] 소싱맵 구성 실패:', e.message); _orderSourceMap = {}; _orderBundleMap = {}; }
   return _orderSourceMap;
 }
 
@@ -4926,11 +5393,25 @@ function _renderOrdersTable(orders) {
     const price = +(pick(o, ['OrderPrice', 'orderPrice', 'paymentAmt', 'settleAmt', 'price', 'sellPrice', 'payAmt'], ['orderprice', 'paymentamt', 'settleamt', 'payamt', 'amount']) || 0);
     const buyer = esc(pick(o, ['BuyerName', 'buyerName', 'buyer', 'receiverName', 'ReceiverName', 'Receiver', 'OrdererName', 'ordererName', 'buyerNm', 'receiverNm'], ['buyername', 'buyernm', 'receivername', 'receivernm', 'orderer']) || '-');
     // ★ 항목3: ItemCode로 시트 소싱URL 매칭 → '발주가기' 링크
+    // ⭐ 2026-07-30: A+B콤보(기획세트)는 구성품이 2개 이상 — "🎁 기획세트" 시트 구성품 목록이
+    //   있으면 A/B/C를 각각 링크로 보여준다(사장님 지적: "소싱처가 2군데인데 하나만 나온다").
+    //   구성품 목록이 없는(=단품) 상품은 기존처럼 Items 시트 소싱URL 1개만 보여줌.
     const itemCode = String(pick(o, ['ItemCode', 'itemCode', 'GoodsCode', 'goodsCode', 'sellerItemCode'], ['itemcode', 'goodscode']) || '').replace(/[^\d]/g, '');
-    const srcUrl = (_orderSourceMap && _orderSourceMap[itemCode]) || '';
-    const srcCell = srcUrl
-      ? `<a href="${esc(srcUrl)}" target="_blank" rel="noopener" title="소싱처에서 발주하기" style="color:var(--blue);font-weight:700;text-decoration:none">🔗 발주가기</a>`
-      : (itemCode ? `<a href="https://www.qoo10.jp/g/${itemCode}" target="_blank" rel="noopener" title="큐텐 상품페이지" style="color:var(--text3);font-size:10px">큐텐↗</a>` : '<span style="color:var(--text3)">-</span>');
+    const bundleComps = (_orderBundleMap && _orderBundleMap[itemCode]) || [];
+    let srcCell;
+    if (bundleComps.length > 1) {
+      srcCell = bundleComps.map((c, i) => {
+        const label = (c.memo || String.fromCharCode(65 + i)).trim().charAt(0) || String.fromCharCode(65 + i);
+        return c.url
+          ? `<a href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(c.name || label)} 소싱처에서 발주하기" style="color:var(--blue);font-weight:700;text-decoration:none;margin-right:6px">🔗${esc(label)}</a>`
+          : `<span style="color:var(--text3);font-size:10px;margin-right:6px">${esc(label)}:URL없음</span>`;
+      }).join('');
+    } else {
+      const srcUrl = (_orderSourceMap && _orderSourceMap[itemCode]) || '';
+      srcCell = srcUrl
+        ? `<a href="${esc(srcUrl)}" target="_blank" rel="noopener" title="소싱처에서 발주하기" style="color:var(--blue);font-weight:700;text-decoration:none">🔗 발주가기</a>`
+        : (itemCode ? `<a href="https://www.qoo10.jp/g/${itemCode}" target="_blank" rel="noopener" title="큐텐 상품페이지" style="color:var(--text3);font-size:10px">큐텐↗</a>` : '<span style="color:var(--text3)">-</span>');
+    }
     // ★ 발송 워크플로 — 상태별 2단계 UI
     //   1단계(배송요청 _stat==='2'): 발송예정일 → [배송준비 전환] (SetSellerCheckYN_V2)
     //   2단계(배송준비 _stat==='3'): 택배사+송장번호 → [발송 처리] (SetSendingInfo)
@@ -5100,9 +5581,13 @@ function switchTab(name) {
   if (name === 'history' && typeof renderHistoryPanel === 'function') {
     renderHistoryPanel();
   }
-  // ⭐ v2.5.53: 소싱 탭 진입 시 초기화 + 자가진단 갱신
-  if (name === 'sourcing' && typeof initSourcingPanel === 'function') {
-    initSourcingPanel();
+  // ⭐ v5.13.47: 소싱 탭 → 경쟁샵 추적 탭으로 완전 교체 (진입 시 초기화)
+  if (name === 'sourcing' && typeof initBenchmarkPanel === 'function') {
+    initBenchmarkPanel();
+  }
+  // ⭐ v5.13.49: 실시간 인기상품 탭 진입 시 초기화 (v5.13.50: 인기검색어·핫트렌드 서브탭 포함)
+  if (name === 'trending' && typeof initTrendingPanel === 'function') {
+    initTrendingPanel();
   }
   // ⭐ v2.5.54: 키워드 관리 탭 진입
   if (name === 'keywords' && typeof initKeywordPoolPanel === 'function') {
@@ -5153,40 +5638,11 @@ function showScanDonePopup(d) {
 // ══════════════════════════════════════════
 //  STEP 1 : 스캔
 // ══════════════════════════════════════════
-async function doScan() {
-  if (!S.site) return;
-
-  // ★ 스캔 직전 다시 탭 정보 검증 — 사용자가 탭 전환했을 수도 있음
-  // (확장 창이 별도로 열려있을 때 사용자가 다른 탭으로 이동한 경우 방지)
-  await detectSite();
-  if (!S.site) {
-    toast('❌ 쇼핑몰 페이지를 감지할 수 없습니다', 'err');
-    return;
-  }
-
-  // 추가 검증: 현재 활성 탭의 URL이 S.site.url과 같은지 한 번 더 확인
-  try {
-    const currentTab = await chrome.tabs.get(S.site.tabId);
-    if (currentTab && currentTab.url && currentTab.url !== S.site.url) {
-      console.log('[Q10] 탭 URL 변경 감지:', S.site.url, '→', currentTab.url);
-      S.site.url = currentTab.url;
-    }
-    console.log('[Q10] 스캔 대상 확정 - tabId:', S.site.tabId, 'URL:', S.site.url?.slice(0, 100));
-  } catch(e) {
-    console.warn('[Q10] 탭 정보 재확인 실패:', e.message);
-  }
-
-  // ★★ v2.5.10: 새 스캔 시 모든 탭 완전 초기화 (사용자 명시 요청) ★★
-  //
-  // 사용자 요청:
-  //   "처음부터 다시 작업하고 싶을 수도 있으니까 스캔 탭에서 상품스캔을 다시하면
-  //    그동안 작업했던 상세페이지 탭, 디자인 탭, 등록 탭 모두 초기화하는 걸로 하자."
-  //
-  // 이전 (v2.5.6) 클리어와의 차이:
-  //   - v2.5.6: S 객체 + DS 객체 + 캔버스 + 일부 입력칸만 (데이터 레벨)
-  //   - v2.5.10: 위 + 상세페이지 섹션 UI + 마진 카드 + 가격 입력 + 옵션 (UI 레벨까지)
-  // ─────────────────────────────────────────────────────────────────────────
-
+// ⛔ v5.13.84: doScan()에 인라인으로만 있던 "모든 탭 완전 초기화"(v2.5.10, 1~11단계)를
+//   재사용 가능한 함수로 분리 — 사장님 요청: "모든 정보 초기화하기를 '지원됨' 옆 🔄(사이트
+//   재감지) 버튼으로도 실행되게 해달라." 기존 doScan() 안의 호출은 그대로 두고 여기로 옮긴
+//   본문을 호출하도록 바꾸고, btnRedetect 클릭 핸들러에서도 동일하게 호출한다.
+function _resetAllTabsData() {
   // (1) S 객체의 스캔 결과 리셋
   S.product = null;
   S.koDetail = null;
@@ -5245,6 +5701,8 @@ async function doScan() {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
+  // ⭐ 2026-07-29: 이전 상품의 브랜드 공식 확인 상태가 새 상품 화면에 남지 않도록 클리어
+  { const _bvs = document.getElementById('brandJaVerifyStatus'); if (_bvs) _bvs.innerHTML = ''; }
 
   // (5) 등록 탭 사용자 직접 입력 URL 클리어 (이전 상품 URL 재사용 방지)
   ['manualThumbnailUrl', 'manualDetailUrl', 'manualExtraImagesUrl'].forEach(id => {
@@ -5308,11 +5766,48 @@ async function doScan() {
   const _btnRefreshJa = document.getElementById('btnRefreshJa');
   if (_btnRefreshJa) _btnRefreshJa.style.display = 'none';
 
+  // ⭐ v5.13.15: AI 상세페이지 빌더(#aiHtmlResult) 잔존 버그 수정.
+  //   근본원인: 위 dpSections 리셋은 구(舊) 상세페이지 탭(품명/정보/리뷰 섹션)만 지웠고,
+  //   새 AI HTML 빌더(#aiHtmlResult, _generateAIHtml()가 채움)는 리셋 대상에서 빠져 있었다.
+  //   S.product.html은 S.product=null로 정상 초기화되지만, 화면의 #aiHtmlResult DOM에는
+  //   "이전 상품"의 생성 결과가 그대로 남아있어 사용자가 "이미 상세페이지가 있다"고 착각하게
+  //   만들었다 — 실제 등록 시엔 S.product.html이 비어있어 상품명만 덩그러니 들어간 상세페이지로
+  //   등록되는 사고로 이어짐(사장님 보고: "상세에 왜 상품명만 들어가있어? 판매페이지에 안 올라가있음").
+  const _aiHtmlResultEl = document.getElementById('aiHtmlResult');
+  if (_aiHtmlResultEl) { _aiHtmlResultEl.innerHTML = ''; _aiHtmlResultEl.style.display = 'none'; }
+  // 텍스트 수정 모드 켜져 있었으면 해제 + 버튼 숨김(새 상품엔 아직 생성물이 없으므로)
+  if (typeof _aiTextEditOn !== 'undefined') { try { _aiTextEditOn = false; } catch {} }
+  const _btnAiTextEdit = document.getElementById('btnAiTextEdit');
+  if (_btnAiTextEdit) {
+    _btnAiTextEdit.style.display = 'none';
+    _btnAiTextEdit.textContent = '✏️ 텍스트 수정';
+    _btnAiTextEdit.classList.remove('btn-green');
+    _btnAiTextEdit.classList.add('btn-ghost');
+  }
+  // 한/일 생성 버튼 초기 상태로 (일본어 버튼은 한국어 생성 전까지 비활성)
+  const _btnGenKo = document.getElementById('btnGenAiHtmlKo');
+  if (_btnGenKo) _btnGenKo.disabled = false;
+  const _btnGenJa = document.getElementById('btnGenAiHtmlJa');
+  if (_btnGenJa) _btnGenJa.disabled = true;
+  // 등록 탭 이동 확정 버튼 다시 잠금(일본어 생성 완료 전까지)
+  const _btnConfirmDetail = document.getElementById('btnConfirmDetailToRegister');
+  if (_btnConfirmDetail) _btnConfirmDetail.disabled = true;
+  // 사용자 추가 정보(리뷰/소구점) 입력칸도 이전 상품 내용 남지 않게 클리어
+  const _aiReviewCtx = document.getElementById('ai-review-context');
+  if (_aiReviewCtx) _aiReviewCtx.value = '';
+  // AI 빌더 단계 표시 1단계로 복귀
+  if (typeof _setAiBuilderStep === 'function') { try { _setAiBuilderStep(1); } catch {} }
+
   // ⭐ (8-2) v2.5.10: 디자인 탭 라이브러리 / 미리보기 초기화
   const _designPreviewImg = document.getElementById('designPreviewImg');
   if (_designPreviewImg) _designPreviewImg.src = '';
   const _designLibrary = document.getElementById('designLibrary');
   if (_designLibrary) _designLibrary.innerHTML = '';
+  // ⭐ v5.13.12: "상품 이미지 선택" 그리드에 남은 이전 상품의 직접 업로드 이미지( __upload__ 슬롯) 제거.
+  const _designImgGrid = document.getElementById('designImgGrid');
+  if (_designImgGrid) _designImgGrid.innerHTML = '';
+  const _designPreviewWrap = document.getElementById('designPreviewWrap');
+  if (_designPreviewWrap) _designPreviewWrap.style.display = 'none';
   // 활성 템플릿 강조 해제
   document.querySelectorAll('#templateGallery .tpl-active').forEach(el => el.classList.remove('tpl-active'));
 
@@ -5333,7 +5828,61 @@ async function doScan() {
   try { chrome.storage.local.remove(['q10_lastScan', 'q10_lastDesign']); } catch {}
 
   // ⭐ (11) v2.5.10: 사용자에게 명확한 피드백 — 모든 탭 초기화 완료
-  console.log('[Q10] ✅ 새 스캔 시작 — 4개 탭 모두 초기화 완료 (스캔/상세페이지/디자인/등록)');
+  console.log('[Q10] ✅ 모든 탭 초기화 완료 (스캔/상세페이지/디자인/등록)');
+}
+
+// ⛔ v5.13.76 안전장치용 헬퍼: 이미 병합 완료된 A+B 콤보가 있으면 초기화 전에 확인받는다.
+//   doScan()과 btnRedetect(사이트 재감지 겸 전체초기화, v5.13.84) 양쪽에서 공유.
+//   반환값 true = 초기화 진행해도 됨 / false = 사용자가 취소함(호출부에서 return 처리할 것)
+function _confirmDiscardExistingCombo() {
+  const _existingCombo = S.bundle?.combo?.enabled && (S.bundle.combo.extras || []).length > 0;
+  if (!_existingCombo) return true;
+  const _comboNames = [S.product?.title, ...S.bundle.combo.extras.map(e => e.title)]
+    .filter(Boolean).join(' + ');
+  const _keep = confirm(
+    `⚠️ 지금 스캔과는 별개로, 이전에 만들어둔 A+B 기획 세트가 아직 메모리에 남아있습니다.\n(${_comboNames})\n\n` +
+    `이대로 새로 스캔을 진행하면 이 예전 기획 세트는 사라지고, 지금 누르신 스캔이 깨끗하게 새로 시작됩니다.\n\n` +
+    `[확인] → 예전 기획 세트를 지우고 지금 스캔 진행\n[취소] → 지금 스캔을 하지 않고 예전 기획 세트를 그대로 둠`
+  );
+  if (!_keep) {
+    toast('🎁 기존 기획 세트를 유지했습니다 — 스캔이 취소됐어요', 'ok');
+    return false;
+  }
+  return true;
+}
+
+async function doScan() {
+  if (!S.site) return;
+
+  // ★ 스캔 직전 다시 탭 정보 검증 — 사용자가 탭 전환했을 수도 있음
+  // (확장 창이 별도로 열려있을 때 사용자가 다른 탭으로 이동한 경우 방지)
+  await detectSite();
+  if (!S.site) {
+    toast('❌ 쇼핑몰 페이지를 감지할 수 없습니다', 'err');
+    return;
+  }
+
+  // 추가 검증: 현재 활성 탭의 URL이 S.site.url과 같은지 한 번 더 확인
+  try {
+    const currentTab = await chrome.tabs.get(S.site.tabId);
+    if (currentTab && currentTab.url && currentTab.url !== S.site.url) {
+      console.log('[Q10] 탭 URL 변경 감지:', S.site.url, '→', currentTab.url);
+      S.site.url = currentTab.url;
+    }
+    console.log('[Q10] 스캔 대상 확정 - tabId:', S.site.tabId, 'URL:', S.site.url?.slice(0, 100));
+  } catch(e) {
+    console.warn('[Q10] 탭 정보 재확인 실패:', e.message);
+  }
+
+  // ⛔ v5.13.76 안전장치(v5.13.84: 공용 함수 _confirmDiscardExistingCombo로 분리) —
+  //   이미 병합 완료된 A+B 콤보가 있는 상태에서 스캔을 또 누르면 아래 전체초기화가
+  //   콤보를 경고 없이 날려버리는 걸 막는다.
+  if (!_confirmDiscardExistingCombo()) return;
+
+  // ★★ v2.5.10(→ v5.13.84: _resetAllTabsData()로 분리) — 새 스캔 시 모든 탭 완전 초기화.
+  //   사용자 요청: "처음부터 다시 작업하고 싶을 수도 있으니까 스캔 탭에서 상품스캔을
+  //   다시하면 그동안 작업했던 상세페이지 탭, 디자인 탭, 등록 탭 모두 초기화하는 걸로 하자."
+  _resetAllTabsData();
   if (typeof toast === 'function') {
     try { toast('🔄 모든 탭 초기화 완료 — 새 상품 스캔 시작', 'info'); } catch {}
   }
@@ -6906,7 +7455,23 @@ async function doScan() {
     hideLoading();
 
     S.product = data;
+    // ⭐ 2026-07-30: "낱개 분할" 원본 스냅샷. handleSplitCalc()가 base를 #costPrice/priceNum에서
+    //   읽으면, 그 필드는 분할 버튼 자신이 이미 덮어쓴 결과라 다시 누를 때마다 그 값을 또
+    //   나눠버려 원가가 계속 작아지는 복리 버그가 난다(사장님 실측: "누를 때마다 원가가
+    //   달라짐"). 스캔 직후 단 한 번, 절대 건드리지 않는 원본 단가를 따로 박아두고
+    //   handleSplitCalc()는 항상 이 값을 base로 쓴다.
+    S.product._rawPriceNum = data.priceNum;
     S._autoTranslateOptsTriggered = false;  // ⭐ v2.5.44: 새 스캔 시 자동 번역 다시 가능
+
+    // ⭐ 2026-07-27 근본원인 수정: 소싱처/URL을 스캔 시점에 S.product에 스냅샷.
+    //   과거엔 등록 시점에 syncToSpreadsheet()가 살아있는 S.site(현재 활성 탭 기준)를
+    //   그대로 읽었는데, chrome.tabs.onActivated 리스너가 "탭 전환마다" S.site = null로
+    //   초기화한다(사이드패널 켠 채로 다른 탭 보면 매번 발생). 스캔 후 등록 전에 탭을
+    //   한 번이라도 바꾸면(예: 분석뷰어 확인, QSM 관리자 페이지 확인 등) S.site가 null이 되고,
+    //   그 상태로 등록하면 상품명/가격은 S.product에 남아있어 정상 등록되는데 소싱처·URL만
+    //   빈 채로 시트에 기록됐다(사장님 보고: "정보가 안 들어있네"). 스캔 시점(S.site가 반드시
+    //   유효한 순간)에 캡처해두면 이후 탭을 얼마나 바꾸든 안전하다.
+    if (S.site) { data.sourceSite = S.site.name || ''; data.sourceUrl = S.site.url || ''; }
 
     // 📦 새 스캔 시 재고 입력칸 기본 20으로 리셋 (사장님 정책: 항상 20으로 시작) + S.product.stock 동기화
     try {
@@ -7031,6 +7596,8 @@ async function doScan() {
     // 🔪 기획세트 낱개(1/n) 분할 — 체크 시 가격을 개당가로 환산 (renderScanResult/구입자동채움 전에 적용)
     applySplitSetIfEnabled(data);
     renderScanResult(data);
+    // 🎯 v5.13.53: 상세페이지 유형(비교/추천/성분/사용법/고민해결) AI 추천 — 텍스트 전용, fire-and-forget
+    try { renderDpTypeUI(); recommendDetailPageType(); } catch (e) { console.warn('[Q10-DPType] 트리거 실패:', e.message); }
     // 🎨 v5.3: 대표 이미지에서 브랜드 대표색 자동 추출 → S.brandHex / 빌더 컬러 (fire-and-forget)
     try { _autoBrandColorFromProduct(); } catch (e) {}
     // ✅ 스캔 완료 토스트 (사이트 인식형) — 우측 패널에 수집 성공을 확실히 알림
@@ -7072,6 +7639,12 @@ async function doScan() {
         if (be.en) { data.brandEng = be.en; if (S.product) S.product.brandEng = be.en; const el = document.getElementById('designBrandEn'); if (el) { el.value = be.en; el.dataset.manual = '1'; } }
         console.log('[Q10-사전] 🔒 브랜드 수동본 적용:', koBrand, '→', be);
         try { toast('🔒 저장된 브랜드 교정본 적용', 'ok'); } catch (e2) {}
+        // ⭐ 2026-07-29: 확인 상태 표시줄도 함께 갱신 — "직접 확인 후 저장한 브랜드명"으로 표시
+        try {
+          if (!DS.translationVerifyCache) DS.translationVerifyCache = {};
+          DS.translationVerifyCache[koBrand] = { verified: true, brandNo: null, source: 'user' };
+          if (typeof _renderBrandVerifyStatus === 'function') _renderBrandVerifyStatus(true, null, 'user');
+        } catch (e3) {}
       }
       // [상품명 폴백] 사전에 있으면 자동번역 차단 + 일본어 상품명 강제 주입 + 수동잠금
       const te = koTitle && titleDict[koTitle];
@@ -7166,12 +7739,20 @@ function applySplitSetIfEnabled(data) {
     if (!chk || !chk.checked || !data) return;
     const title = String(data.title || '');
 
-    // 수량(n) 감지 — 사장님 지정 패턴: "2개·3입·N병·N팩" 또는 "1+1·2+1"(합산)
-    //   정규식: 그룹1=개/입/병/팩 수량, 그룹2+3=N+M 합산
+    // 수량(n) 감지 — 사장님 지정 패턴: "2개·3입·N병·N팩·N매" 또는 "1+1·2+1"(합산)
+    //   정규식: 그룹1=개/입/병/팩/매 수량, 그룹2+3=N+M 합산
+    // ⭐ 2026-07-30: 마스크팩류(대부분 "N매" 표기)가 아예 인식이 안 되던 버그 수정.
+    //   또한 기존엔 title.match()로 "첫 번째" 매치만 썼는데, 마케팅 문구가 제목 앞쪽에
+    //   붙는 상품("[NO1_앰플 1병을 1장에]...5매")은 진짜 묶음수량("5매")보다 앞서 나오는
+    //   무관한 숫자("1병")가 먼저 걸려 n=1(2 미만)로 판정 → 분할이 통째로 스킵됐다
+    //   (사장님 실제 상품으로 재현 확인). 묶음수량 표기는 관례상 제목 뒤쪽(상품명 다음)에
+    //   오므로, 매치 전체를 모아 "가장 마지막(뒤쪽) 매치"를 진짜 수량으로 채택한다.
     let n = 0, hitKind = '';
-    const m = title.match(/(?:(\d+)\s*(?:개입|개|입|병|팩)|(\d+)\s*\+\s*(\d+))/);
+    const _reAll = /(?:(\d+)\s*(?:개입|매입|개|입|병|팩|매)|(\d+)\s*\+\s*(\d+))/g;
+    const _hits = [...title.matchAll(_reAll)];
+    const m = _hits.length ? _hits[_hits.length - 1] : null;   // 마지막(뒤쪽) 매치 채택
     if (m) {
-      if (m[1]) { n = parseInt(m[1], 10) || 0; }                                   // 2개 / 3입 / N병 / N팩
+      if (m[1]) { n = parseInt(m[1], 10) || 0; }                                   // 2개 / 3입 / N병 / N팩 / N매
       else if (m[2] && m[3]) { n = (parseInt(m[2], 10) || 0) + (parseInt(m[3], 10) || 0); }  // 1+1 → 2
       hitKind = m[0];
     }
@@ -7195,10 +7776,18 @@ function applySplitSetIfEnabled(data) {
     // ★ 무게(data.weight)는 손대지 않음 (개당 무게 기준 보존)
 
     // 상품명에서 묶음 키워드 제거 → 개당(낱개) 판매명으로 정리
-    data.title = title
-      .replace(/\d+\s*\+\s*\d+/g, ' ')
-      .replace(/\d+\s*(개입|개|입|병|팩)/g, ' ')
-      .replace(/\s{2,}/g, ' ').trim();
+    // ⭐ 2026-07-30: 전역(/g) 치환에서 "실제로 채택한 매치(hitKind)만" 제거하는 방식으로 변경.
+    //   전역 치환은 제목 앞쪽의 무관한 숫자(예: "1병을 1장에" 같은 마케팅 문구)까지 같이
+    //   지워버려 상품명이 부자연스럽게 뭉개지는 부작용이 있었다 — hitKind(채택된 매치 문자열)의
+    //   마지막 등장 위치 1건만 제거해 나머지 문구는 그대로 보존한다.
+    let _cleaned = title;
+    if (hitKind) {
+      const _lastIdx = _cleaned.lastIndexOf(hitKind);
+      if (_lastIdx !== -1) {
+        _cleaned = _cleaned.slice(0, _lastIdx) + _cleaned.slice(_lastIdx + hitKind.length);
+      }
+    }
+    data.title = _cleaned.replace(/\s{2,}/g, ' ').trim();
     data._splitSet = n;
 
     console.log('[Q10-Split] 🔪 기획세트 1/' + n + ' 분할 적용 ("' + hitKind + '") → 개당가:', data.priceNum, '| 정리된 상품명:', data.title);
@@ -7217,8 +7806,15 @@ function handleSplitCalc() {
     const qty = parseInt(document.getElementById('split-qty')?.value, 10) || 0;
     const chk = document.getElementById('chk-split-set');
     const costEl = document.getElementById('costPrice');
-    // 원가 기준: 등록 탭 구입가 입력값 → 없으면 스캔된 priceNum
-    const base = Number(costEl?.value) || Number(S.product?.priceNum) || 0;
+    // ⭐ 2026-07-30: 원가 기준을 "스캔 직후 스냅샷(_rawPriceNum)" 최우선으로 변경.
+    //   예전엔 #costPrice(또는 S.product.priceNum)를 base로 썼는데, 이 필드는 분할연산
+    //   버튼 자신이 매번 덮어쓰는 대상이라 — 한 번 누르면 개당가로 바뀌고, 또 누르면
+    //   "이미 개당가가 된 값"을 또 나눠버리는 복리 버그가 있었다(사장님 실측: "누를 때마다
+    //   원가가 달라짐", 반복 클릭 끝에 ₩38,000·₩23,130 같은 엉뚱한 값이 나옴).
+    //   _rawPriceNum은 스캔 시 단 한 번만 기록되고 이후 어떤 계산에도 덮어써지지 않으므로,
+    //   qty를 바꿔가며 몇 번을 눌러도 항상 "진짜 원본가 ÷ qty"로 idempotent하게 계산된다.
+    //   (구스캔 데이터 등 _rawPriceNum이 없는 경우만 예전 방식으로 폴백)
+    const base = Number(S.product?._rawPriceNum) || Number(costEl?.value) || Number(S.product?.priceNum) || 0;
     if (qty < 2) { setMsg('⚠️ 개수를 2 이상 입력하세요', 'var(--orange)'); return; }
     if (!base)   { setMsg('⚠️ 구입가(원가)가 없습니다 — 먼저 스캔하거나 구입가를 입력하세요', 'var(--orange)'); return; }
 
@@ -8932,7 +9528,16 @@ function installNaverReviewSniffer() {
             else pushU(out, a.originImageUrl || a.imageUrl || a.url || a.smallImageUrl || a.thumbnailUrl || a.src || a.mediaUrl || a.bestImageUrl);
           });
           // 폴백: 아이템 전체 문자열에서 이미지 URL 추출 (텍스트 외 필드에 박힌 경우 대비)
-          if (!out.length) { try { const m = JSON.stringify(r).match(/https?:\/\/[^"'\s\\]+?\.(?:jpg|jpeg|png|gif|webp)/gi); if (m) m.forEach(u => pushU(out, u)); } catch (e) {} }
+          // ⚠️ writerProfileImageUrl류 필드는 URL 패턴만으론 못 걸러질 수 있어, 필드명 자체가
+          //   작성자/프로필 관련이면 값을 통째로 제거한 뒤 폴백 스캔 (프로필 사진 유입 방지)
+          if (!out.length) {
+            try {
+              const PROFILE_KEY_RE = /profile|writer|member|author|nickname|reviewer/i;
+              const safeJson = JSON.stringify(r, (k, v) => PROFILE_KEY_RE.test(k) ? undefined : v);
+              const m = safeJson.match(/https?:\/\/[^"'\s\\]+?\.(?:jpg|jpeg|png|gif|webp)/gi);
+              if (m) m.forEach(u => pushU(out, u));
+            } catch (e) {}
+          }
           return [...new Set(out)].slice(0, 4);
         };
         const arr = findArr(json, 0);
@@ -9249,15 +9854,28 @@ async function pageScan(domain) {
                       || findGroupArr(state.groupProduct, 0, new Set()) || findGroupArr(state, 0, new Set());
         log('그룹진단: stateGroupProduct keys=', state.groupProduct ? Object.keys(state.groupProduct).slice(0, 15) : 'NONE',
             '| 그룹배열 len=', groupArr?.length, '| raw[0]=', groupArr?.[0]);
+        // 🚫 비상품 UI 문구 제외(설정/글자 크기/배경색 등) — DOM 폴백과 동일 목록 공유(아래서 재선언 없이 재사용)
+        const OPT_NAME_GARBAGE = /^(설정|글자\s*크기|배경색|텍스트\s*크기|화면\s*설정|다크\s*모드|라이트\s*모드|접기|펼치기|더\s*보기|닫기|전체\s*보기|목록|메뉴|검색|필터|정렬|공유|신고|알림|전체화면|확대|축소|인쇄|다운로드|번역|자동재생|음소거)$/;
         if (!d.options.length && groupArr && groupArr.length) {
           const mainPrice = d.priceNum || d.priceOrig || 0;
+          const groupCandidates = [];
+          let anyRealGroupPrice = false;
           groupArr.forEach((cp, idx) => {
             if (!cp || typeof cp !== 'object') return;
-            const optName = cp.groupProductName || cp.productName || cp.name || cp.dispName || cp.optionName || ('옵션 ' + (idx + 1));
-            const cpPrice = numAny(cp.benefitsView?.discountedSalePrice || cp.benefitsView?.mobileDiscountedSalePrice
-                          || cp.mobileDiscountedSalePrice || cp.discountedSalePrice || cp.salePrice || cp.price) || mainPrice;
-            d.options.push({
-              name: String(optName).trim(),
+            const rawName = cp.groupProductName || cp.productName || cp.name || cp.dispName || cp.optionName || ('옵션 ' + (idx + 1));
+            const optName = String(rawName).trim();
+            // ⚠️ 2026-07-30: 이 groupArr 경로엔 가드가 전혀 없어서, findGroupArr()가 실제 그룹상품이
+            //   아닌 다른 UI/설정 배열을 groupProductName류 키 이름 우연 일치로 잘못 집어와도 그대로
+            //   옵션 3개(설정/글자 크기/배경색)로 등록되고 있었음. 이 경로가 아래 DOM 폴백(v5.13.42에서
+            //   가드 추가)보다 먼저 실행되고, 여기서 채워지면 `if (!d.options.length)` 조건 때문에
+            //   DOM 폴백은 아예 실행조차 안 됐던 것 — v5.13.42 수정이 이 경로엔 전혀 안 먹힌 근본원인.
+            if (!optName || optName.length < 2 || optName.length > 80 || OPT_NAME_GARBAGE.test(optName)) return;
+            const realPrice = numAny(cp.benefitsView?.discountedSalePrice || cp.benefitsView?.mobileDiscountedSalePrice
+                          || cp.mobileDiscountedSalePrice || cp.discountedSalePrice || cp.salePrice || cp.price);
+            if (realPrice > 0) anyRealGroupPrice = true;
+            const cpPrice = realPrice || mainPrice;
+            groupCandidates.push({
+              name: optName,
               addPrice: cpPrice - mainPrice,
               totalPrice: cpPrice,
               soldOut: cp.stockQuantity === 0 || cp.usable === false,
@@ -9265,18 +9883,47 @@ async function pageScan(domain) {
               image: cp.representativeImageUrl || cp.imageUrl || ''
             });
           });
-          if (d.options.length) { d.isSingleProduct = false; log('그룹상품 옵션:', d.options.length, '개'); }
+          // 진짜 그룹상품이면 최소 하나는 자기 가격이 있어야 정상 — 전부 mainPrice로 폴백됐으면
+          // groupProductName류 키 이름만 우연히 맞은 무관한 배열로 보고 통째로 버림
+          if (groupCandidates.length && !anyRealGroupPrice) {
+            log('⚠️ 그룹옵션(JSON) 결과 전부 가격 못 찾음 — 상품옵션 아닌 UI 오탐으로 판단해 폐기:', groupCandidates.map(o => o.name));
+          } else if (groupCandidates.length) {
+            d.options.push(...groupCandidates);
+            d.isSingleProduct = false;
+            log('그룹상품 옵션:', d.options.length, '개');
+          }
         }
         // ★ 지연로딩 그룹상품 DOM 폴백 (JSON products가 0일 때 화면에서 긁기)
+        //   ⚠️ 2026-07-29 수정: 이 폴백이 실제 상품옵션이 아니라 스마트에디터 뷰어의
+        //   "설정/글자 크기/배경색" 같은 화면 접근성 툴바를 옵션으로 잘못 긁어오는 사고가 있었음
+        //   (사장님 실측: 옵션 3개가 전부 설정/글자 크기/배경색으로 나오고 가격도 전부 기본가와
+        //   동일 — 진짜 옵션이면 옵션마다 가격이 다르거나 최소한 각자 표시되는데, 이건 가격을
+        //   하나도 못 찾아 전부 mainP로 폴백된 상태였음). 이제 ①흔한 비상품 UI 문구는 이름
+        //   단계에서 제외하고, ②매칭된 항목 전부가 자기 가격을 못 찾아 mainP로 채워졌으면
+        //   (=진짜 옵션이라면 있을 수 없는 패턴) 그룹 전체를 폐기한다.
+        //   (OPT_NAME_GARBAGE는 위 그룹옵션(JSON) 폴백에서 이미 선언됨 — 재사용)
         if (!d.options.length) {
           const mainP = d.priceNum || d.priceOrig || 0; const sn = new Set();
+          const domCandidates = [];
+          let anyRealPrice = false;
           document.querySelectorAll('[class*="GroupProductItem_"], [class*="standardGroup_" i] li, [class*="OptionItem_"], [class*="groupProduct" i] li, [class*="ProductGroup" i] li').forEach(n => {
             const nm = (((n.querySelector('[class*="name" i], [class*="title" i], strong') || {}).textContent) || n.textContent || '').replace(/\s+/g, ' ').trim();
-            if (!nm || nm.length < 2 || nm.length > 80 || sn.has(nm) || /^(선택|옵션|상품선택)/.test(nm)) return; sn.add(nm);
-            const cpPrice = numAny(((n.querySelector('[class*="price" i], em') || {}).textContent) || '') || mainP;
-            d.options.push({ name: nm, addPrice: cpPrice - mainP, totalPrice: cpPrice, soldOut: /품절/.test(n.textContent || ''), image: '' });
+            if (!nm || nm.length < 2 || nm.length > 80 || sn.has(nm) || /^(선택|옵션|상품선택)/.test(nm) || OPT_NAME_GARBAGE.test(nm)) return; sn.add(nm);
+            const priceRaw = ((n.querySelector('[class*="price" i], em') || {}).textContent) || '';
+            const foundPrice = numAny(priceRaw);
+            if (foundPrice > 0) anyRealPrice = true;
+            const cpPrice = foundPrice || mainP;
+            domCandidates.push({ name: nm, addPrice: cpPrice - mainP, totalPrice: cpPrice, soldOut: /품절/.test(n.textContent || ''), image: '' });
           });
-          if (d.options.length) { d.isSingleProduct = false; log('그룹 DOM 폴백:', d.options.length, '개'); }
+          // 진짜 옵션이면 최소 하나는 자기 가격이 표시돼야 정상 — 전부 mainP로 폴백됐으면
+          // 상품옵션이 아니라 페이지의 다른 UI 요소를 잘못 긁은 것으로 보고 통째로 버림
+          if (domCandidates.length && !anyRealPrice) {
+            log('⚠️ 그룹 DOM 폴백 결과 전부 가격 못 찾음 — 상품옵션 아닌 UI 오탐으로 판단해 폐기:', domCandidates.map(o => o.name));
+          } else if (domCandidates.length) {
+            d.options.push(...domCandidates);
+            d.isSingleProduct = false;
+            log('그룹 DOM 폴백:', d.options.length, '개');
+          }
         }
         if (!d.options.length) log('옵션진단: optionUsable=', prod.optionUsable,
           '| state.optionKeys=', state.option ? Object.keys(state.option).slice(0, 25) : 'NONE',
@@ -12293,7 +12940,13 @@ async function pageScan(domain) {
     klog('🟡 카카오 쇼핑 스캐너 시작 |', location.href.slice(0, 90));
 
     // ── ★ 비동기 동적 로딩 대응 가드: 핵심 요소(상품명/가격/JSON-LD)가 뜰 때까지 최대 1.5초 폴링 ──
-    const KK_TITLE_SEL = 'h3.tit_product, strong.txt_thumb, h2.tit_item, .tit_product, [class*="tit_product"], [class*="ProductName"], [class*="product-name"], [class*="tit_"]';
+    // ⭐ 2026-07-28: gift.kakao.com 리디자인 확인(사장님 스캔실패 신고, Claude in Chrome으로 실제
+    //   DOM 조사) — 기존 tit_product/txt_prdname/txt_name류 클래스가 전부 사라졌다. 지금은
+    //   `.pack_baseinfo h4.tit_subject`(상품명) / `.pack_baseinfo .link_brand`(브랜드)다.
+    //   구버전 셀렉터는 전부 매치 실패 → og:title("카카오톡 선물하기", 상품 무관 고정문구)로
+    //   빠지거나, 최악의 경우 document.title/본문폴백에서 로그인 정보(계정명) 같은 엉뚱한
+    //   텍스트를 주워옴 — "상품명이 사용자 이름으로 나온다"는 신고의 근본원인.
+    const KK_TITLE_SEL = 'h4.tit_subject, .pack_baseinfo h4.tit_subject, h3.tit_product, strong.txt_thumb, h2.tit_item, .tit_product, [class*="tit_product"], [class*="ProductName"], [class*="product-name"], [class*="tit_"]';
     const KK_PRICE_SEL = '.txt_num, .price_discount, .num_price, .txt_price, [class*="price_discount"], [class*="num_price"], [class*="txt_price"], [class*="salePrice"], [class*="sale_price"]';
     for (let _try = 0; _try < 10; _try++) {
       const tEl = document.querySelector(KK_TITLE_SEL);
@@ -12345,8 +12998,11 @@ async function pageScan(domain) {
       return (c.textContent || '').replace(/\s+/g, ' ').trim();
     };
     let kkTitleRaw = '';
-    // ★ 정밀 1순위: 실전 라이브 셀렉터 (가장 깊은 txt_name 우선)
-    const titleEl = document.querySelector('strong.tit_detail .txt_prdname .txt_name')
+    // ★ 정밀 1순위: 2026-07-28 리디자인 실제 DOM 확인(.pack_baseinfo > h4.tit_subject)
+    const titleEl = document.querySelector('.pack_baseinfo h4.tit_subject')
+      || document.querySelector('h4.tit_subject')
+      // ↓ 구 UI(2026-07 이전) 폴백 — 리디자인 전 페이지가 아직 남아있을 가능성 대비 보존
+      || document.querySelector('strong.tit_detail .txt_prdname .txt_name')
       || document.querySelector('.txt_prdname .txt_name')
       || document.querySelector('.txt_name')
       || document.querySelector('strong.tit_detail .txt_prdname')
@@ -12378,17 +13034,24 @@ async function pageScan(domain) {
     klog('카카오 상품명:', d.title, '| titleEl:', titleEl ? (titleEl.className || titleEl.tagName) : false);
 
     // ── 3) 브랜드 / 스토어명 ──
-    d.brand = (kkProd?.brand?.name || kkProd?.brand)
+    // ⭐ 2026-07-28: 리디자인 실제 DOM — `.pack_baseinfo .link_brand`(예: "스타벅스")가 1순위.
+    d.brand = document.querySelector('.pack_baseinfo .link_brand')?.textContent?.trim()
+      || document.querySelector('.wrap_brand .link_brand')?.textContent?.trim()
+      || (kkProd?.brand?.name || kkProd?.brand)
       || $t('[class*="brand"] [class*="name"]', '[class*="tit_store"]', '[class*="store_name"]', '[class*="seller"]', '.txt_brand', '[class*="brand"]')
       || document.querySelector('meta[property="product:brand"]')?.content
       || '-';
     if (typeof d.brand !== 'string') d.brand = String(d.brand || '-');
+    // ⭐ 서브카테고리(예: "부드러운 디저트") — 있으면 카테고리 힌트로 활용
+    const kkSubCat = document.querySelector('.pack_baseinfo .txt_sub')?.textContent?.trim() || '';
 
     // ── 4) 카테고리 ──
+    // ⭐ 2026-07-28: 리디자인 후 breadcrumb 자체가 없음 — `.pack_baseinfo .txt_sub`(서브카테고리
+    //   태그, 예: "부드러운 디저트")를 폴백으로 사용.
     d.category = [...document.querySelectorAll('[class*="breadcrumb"] a, [class*="location"] a, [class*="path"] a, [class*="category"] a, nav a')]
       .map(a => (a.textContent || '').trim())
       .filter(t => t && t.length > 1 && t.length < 30 && !/^(홈|home|카카오|쇼핑하기|선물하기|메인)$/i.test(t))
-      .join(' > ') || '-';
+      .join(' > ') || kkSubCat || '-';
 
     // ── 5) 가격 (할인가 우선 → 순수 숫자) ──
     if (kkProd?.offers) {
@@ -12397,8 +13060,16 @@ async function pageScan(domain) {
       d.priceOrig = num(String(offer.highPrice || offer.price || '')) || d.priceNum;
     }
     if (!d.priceNum) {
-      // 할인 레이블 풀커버(.txt_num/.price_discount/.num_price/.txt_price) → 쉼표 제거 순수 숫자
-      const kkDiscEl = document.querySelector('.price_discount, .num_price, .txt_price, .txt_num, [class*="price_discount"], [class*="num_price"], [class*="txt_price"], [class*="discount"] .txt_num, [class*="salePrice"], [class*="sale_price"]');
+      // ⭐ 2026-07-28: `.txt_price`가 페이지에 11~27개까지 있을 수 있음(옵션별 가격 + 추천상품
+      //   캐러셀 포함). 처음엔 `.info_prdunit`/`.inner_prdunit`로 좁혔는데, 실측해보니 그 안엔
+      //   `GC-PRODUCT-PRICE` 컴포넌트의 **엉뚱한 가격**(옵션/쿠폰적용 이전 값으로 보이는 다른
+      //   숫자)이 들어있어 오히려 틀렸음(사장님 실측: 20%할인 40,800원이 맞는데 39,200원이
+      //   나옴). 실제 "지금 표시되는 판매가" 는 `<app-price-info>` 컴포넌트의
+      //   `.group_total .txt_price`(할인가, 쿠폰별도)다 — 여기가 진짜 정본.
+      const kkDiscEl = document.querySelector('app-price-info .group_total .txt_price, app-price-info .group_total .num_price')
+        || document.querySelector('.info_prdunit .txt_price, .inner_prdunit .txt_price, .info_prdunit .num_price, .inner_prdunit .num_price')
+        // 할인 레이블 풀커버(.txt_num/.price_discount/.num_price/.txt_price) → 쉼표 제거 순수 숫자
+        || document.querySelector('.price_discount, .num_price, .txt_price, .txt_num, [class*="price_discount"], [class*="num_price"], [class*="txt_price"], [class*="discount"] .txt_num, [class*="salePrice"], [class*="sale_price"]');
       const kkOrigEl = document.querySelector('del, .price_origin, [class*="origin"] .txt_num, [class*="market"] .txt_num, [class*="strike"]');
       d.priceNum = num(kkDiscEl?.textContent || '');
       d.priceOrig = num(kkOrigEl?.textContent || '') || d.priceNum;
@@ -12433,7 +13104,8 @@ async function pageScan(domain) {
     const kkOg = document.querySelector('meta[property="og:image"]')?.content;
     if (kkOg) kkThumbs.push(kkOg);
     // ★ Part1: 메인 상품 영역(box_thumb/thumb_g/상단 프로덕트 컴포넌트) 내부 이미지만 격리 수집 — 타사 연관광고 썸네일 원천 차단
-    const KK_MAIN_THUMB = 'div.box_thumb, .box_thumb, div.thumb_g, .thumb_g, [class*="box_thumb"], [class*="thumb_g"], [class*="product_image"], [class*="ProductImage"], [class*="prdImage"], [class*="viewer"] [class*="thumb"], .swiper-container .swiper-slide';
+    // ⭐ 2026-07-28: 리디자인 실제 DOM — 대표이미지 컨테이너는 `.pack_prdvisual`(내부 `img.img_g`).
+    const KK_MAIN_THUMB = '.pack_prdvisual, div.box_thumb, .box_thumb, div.thumb_g, .thumb_g, [class*="box_thumb"], [class*="thumb_g"], [class*="product_image"], [class*="ProductImage"], [class*="prdImage"], [class*="viewer"] [class*="thumb"], .swiper-container .swiper-slide';
     const kkMainArea = document.querySelector(KK_MAIN_THUMB) || document.querySelector('[class*="box_thumb"], [class*="thumb_g"]');
     const kkThumbScope = kkMainArea
       ? [...kkMainArea.querySelectorAll('img')]
@@ -12522,6 +13194,330 @@ async function pageScan(domain) {
         d.reviews.push({ rating, text: text.slice(0, 500), author, date, images: rvImgs });
       });
     klog('카카오 스캔 완료: 가격', d.priceNum, '| 옵션', d.options.length, '| 썸네일', d.thumbnails.length, '| 상세img', d.images.length, '| 리뷰', d.reviews.length);
+  }
+
+  // ══════════════════════════════════════════
+  //  ⑦ G마켓 (item.gmarket.co.kr)  v1 — v5.13.48 신규
+  //  전략: JSON-LD Product 1순위(name/brand/image) → h1.itemtit/.price_real DOM 폴백
+  //  ⚠️ 실브라우저 확인 완료(2026-07-30, 상품번호 4742636962) — 단, 품절상품이라
+  //     가격 파싱은 .price_real의 num() 파싱(비숫자 텍스트→0)만 검증, 정상가 표시는 미검증.
+  //  옵션/리뷰는 1차 미구현(기본: 상품명/가격/이미지만)
+  // ══════════════════════════════════════════
+  else if (domain.includes('gmarket')) {
+    const glog = (...a) => { try { console.log('[Q10-Gmarket]', ...a); } catch (e) {} };
+    const gmMatch = location.href.match(/goodscode=(\d+)/i);
+    d.productCode = gmMatch ? gmMatch[1] : '';
+
+    const gmLds = [...document.querySelectorAll('script[type="application/ld+json"]')]
+      .map(s => { try { return JSON.parse(s.textContent); } catch { return null; } }).filter(Boolean);
+    const gmProd = gmLds.find(j => j['@type'] === 'Product')
+      || gmLds.flatMap(j => Array.isArray(j) ? j : [j]).find(j => j?.['@type'] === 'Product');
+
+    d.title = cleanTitle(
+      gmProd?.name
+      || $t('h1.itemtit')
+      || document.querySelector('meta[property="og:title"]')?.content
+      || document.title.replace(/\s*[:|-]\s*G마켓.*$/i, '').trim()
+    );
+    d.brand = gmProd?.brand?.name || '-';
+
+    // 가격: .price_real (품절 시 "SOLD OUT" 텍스트 → num()이 0 반환, 안전)
+    d.priceNum = num($t('.price_real, [class*="price_real"]'));
+    if (!d.priceNum) {
+      // 폴백: 본문 전체 "원" 가격 후보 중 첫 값
+      const allNums = [...document.body.innerText.matchAll(/([\d,]{3,})\s*원/g)]
+        .map(m => num(m[1])).filter(n => n >= 100 && n <= 50000000);
+      d.priceNum = allNums[0] || 0;
+    }
+    d.priceOrig = d.priceNum;
+
+    // 카테고리: breadcrumb ("열기" 등 확장버튼·"홈" 제외)
+    d.category = [...document.querySelectorAll('[class*="location" i] a, nav a, [class*="breadcrumb" i] a')]
+      .map(a => a.textContent.trim())
+      .filter(t => t && t.length > 1 && t.length < 20 && !['홈', '열기'].includes(t))
+      .join(' > ') || '-';
+
+    // 이미지: JSON-LD image + og:image + gdimg.gmarket.co.kr 도메인 패턴
+    const gmThumbs = [];
+    if (gmProd?.image) (Array.isArray(gmProd.image) ? gmProd.image : [gmProd.image]).forEach(u => gmThumbs.push(u));
+    const gmOg = document.querySelector('meta[property="og:image"]')?.content;
+    if (gmOg) gmThumbs.push(gmOg);
+    [...document.querySelectorAll('img')].forEach(img => {
+      const src = img.src || img.dataset.src;
+      if (src && /gdimg\.gmarket\.co\.kr/.test(src)) gmThumbs.push(src);
+    });
+    d.thumbnails = [...new Set(gmThumbs.map(u => u.startsWith('//') ? ('https:' + u) : u).filter(u => u && u.startsWith('http')))].slice(0, 8);
+    d.images = [];
+    d.options = [];
+    glog('스캔 완료:', d.title, '|', d.priceNum, '원 |', d.thumbnails.length, '장');
+  }
+
+  // ══════════════════════════════════════════
+  //  ⑧ Ktown4u (www.ktown4u.com / kr.ktown4u.com)  v1 — v5.13.48 신규
+  //  전략: data-testid="product-summary" 내부 텍스트 파싱 (React+Tailwind SPA, JSON-LD 없음)
+  //  ⚠️ 실브라우저 확인 완료(2026-07-30, goods_no=165996) — www 도메인은 기본 통화가
+  //     USD로 표시됨(국제 셀러용). kr.ktown4u.com은 KRW일 가능성이 높으나 미확인.
+  //     KRW가 아니면 d.priceCurrency='USD'로 표시하고 자동환산은 하지 않음 — 소싱가로
+  //     그대로 쓰면 안 됨(사용자 확인 필요).
+  // ══════════════════════════════════════════
+  else if (domain.includes('ktown4u')) {
+    const klog = (...a) => { try { console.log('[Q10-Ktown4u]', ...a); } catch (e) {} };
+    const ktMatch = location.href.match(/goods_no=(\d+)/i);
+    d.productCode = ktMatch ? ktMatch[1] : '';
+
+    const summary = document.querySelector('[data-testid="product-summary"]');
+    d.title = cleanTitle(
+      summary?.querySelector('h2')?.textContent
+      || document.querySelector('meta[property="og:title"]')?.content?.replace(/^ktown4u\.com\s*:\s*/i, '')
+      || document.title.replace(/^ktown4u\.com\s*:\s*/i, '').trim()
+    );
+    d.brand = summary?.querySelector('span')?.textContent?.trim() || '-';
+
+    const summaryText = summary ? summary.textContent : document.body.innerText;
+    const krwM = summaryText.match(/([\d,]{3,})\s*원/);
+    const usdM = summaryText.match(/USD\s?\$?\s?([\d,]+(?:\.\d+)?)/i);
+    if (krwM) {
+      d.priceNum = num(krwM[1]);
+      d.priceCurrency = 'KRW';
+    } else if (usdM) {
+      d.priceNum = parseFloat(usdM[1].replace(/,/g, '')) || 0;
+      d.priceCurrency = 'USD';
+      klog('⚠️ 가격이 KRW가 아니라 USD 표시 — 자동환산 없음, 소싱가로 쓰기 전 확인 필요:', d.priceNum);
+    } else {
+      d.priceNum = 0;
+      d.priceCurrency = '?';
+    }
+    d.priceOrig = d.priceNum;
+    d.category = '-';
+
+    const ktThumbs = [];
+    const ktOg = document.querySelector('meta[property="og:image"]')?.content;
+    if (ktOg) ktThumbs.push(ktOg);
+    [...document.querySelectorAll('[data-testid="product-main-images"] img')].forEach(img => {
+      const src = img.src || img.dataset.src;
+      if (src && /media\.ktown4u\.com/.test(src)) ktThumbs.push(src);
+    });
+    d.thumbnails = [...new Set(ktThumbs.filter(u => u && u.startsWith('http')))].slice(0, 8);
+    d.images = [];
+    d.options = [];
+    klog('스캔 완료:', d.title, '|', d.priceNum, d.priceCurrency, '|', d.thumbnails.length, '장');
+  }
+
+  // ══════════════════════════════════════════
+  //  ⑨ YES24 (www.yes24.com)  v1 — v5.13.48 신규
+  //  전략: JSON-LD ["Book","Product"] 1순위(offers.price가 KRW로 완비) → .nor_price DOM 폴백
+  //  ⚠️ 실브라우저 확인 완료(2026-07-30, goods/115802666) — offers.priceCurrency=KRW 확인.
+  //     이미지: image.yes24.com/goods/{productCode}/xl 패턴도 productCode만 있으면 직접 생성 가능.
+  // ══════════════════════════════════════════
+  else if (domain.includes('yes24')) {
+    const ylog = (...a) => { try { console.log('[Q10-YES24]', ...a); } catch (e) {} };
+    const yMatch = location.pathname.match(/\/product\/goods\/(\d+)/i);
+    d.productCode = yMatch ? yMatch[1] : '';
+
+    const yLds = [...document.querySelectorAll('script[type="application/ld+json"]')]
+      .map(s => { try { return JSON.parse(s.textContent); } catch { return null; } }).filter(Boolean);
+    const yProd = yLds.find(j => Array.isArray(j['@type']) ? j['@type'].includes('Product') : j['@type'] === 'Product');
+
+    d.title = cleanTitle(
+      yProd?.name
+      || document.querySelector('meta[property="og:title"]')?.content?.split('|')[0]?.trim()
+      || document.title.split('|')[0].trim()
+    );
+    d.brand = yProd?.author?.name || yProd?.brand?.name || '-';
+    d.priceNum = Number(yProd?.offers?.price) || num($t('.nor_price', '.gd_totalPrice', '.tot_price'));
+    d.priceOrig = d.priceNum;
+    d.category = '-';
+
+    let yImg = yProd?.image || document.querySelector('meta[property="og:image"]')?.content;
+    if (!yImg && d.productCode) yImg = `https://image.yes24.com/goods/${d.productCode}/xl`;
+    d.thumbnails = yImg ? [yImg] : [];
+    d.images = [];
+    d.options = [];
+    ylog('스캔 완료:', d.title, '|', d.priceNum, '원');
+  }
+
+  // ══════════════════════════════════════════
+  //  ⑩ 알라딘 (www.aladin.co.kr)  v1 — v5.13.48 신규
+  //  전략: JSON-LD Product 1순위(offers.price가 KRW로 완비) → .Ere_prod_price DOM 폴백
+  //  ⚠️ 실브라우저 확인 완료(2026-07-30, ItemId=397698292) — 단, 상품 상세 URL로 직접
+  //     진입 시 자체 리디렉트가 발생해 로드가 막힘(2회 재현) → 반드시 알라딘 내부 링크를
+  //     타고 들어가야 정상 로드됨. 사용자가 실제로 상품 상세 페이지를 열고 스캔하는
+  //     흐름(내부 클릭 후 도달)에서는 문제 없을 것으로 예상되나, 직접 URL 붙여넣기로
+  //     진입하는 경우 안 될 수 있음 — 재현되면 알려주시면 원인 재조사.
+  // ══════════════════════════════════════════
+  else if (domain.includes('aladin')) {
+    const alog = (...a) => { try { console.log('[Q10-Aladin]', ...a); } catch (e) {} };
+    const alMatch = location.href.match(/ItemId=(\d+)/i);
+    d.productCode = alMatch ? alMatch[1] : '';
+
+    const alLds = [...document.querySelectorAll('script[type="application/ld+json"]')]
+      .map(s => { try { return JSON.parse(s.textContent); } catch { return null; } }).filter(Boolean);
+    const alProd = alLds.find(j => j['@type'] === 'Product');
+
+    d.title = cleanTitle(
+      alProd?.name
+      || document.querySelector('meta[property="og:title"]')?.content
+      || document.title.split('|')[0].trim()
+    );
+    d.brand = alProd?.brand?.name || '-';
+    d.priceNum = Number(alProd?.offers?.price) || num($t('.Ere_prod_price', '.hd_PriceSales'));
+    d.priceOrig = d.priceNum;
+    d.category = '-';
+
+    const alImg = alProd?.image || document.querySelector('meta[property="og:image"]')?.content;
+    d.thumbnails = alImg ? [alImg] : [];
+    d.images = [];
+    d.options = [];
+    alog('스캔 완료:', d.title, '|', d.priceNum, '원');
+  }
+
+  // ══════════════════════════════════════════
+  //  ⑪ 위버스샵 (shop.weverse.io)  v1 — v5.13.48 신규
+  //  전략: JSON-LD Product 1순위(name/offers/image 완비)
+  //  ⚠️ 실브라우저 확인 완료(2026-07-30, artists/2/sales/54195) — 접속 locale/통화 경로
+  //     (/en/shop/USD/... 등)에 따라 offers.priceCurrency가 KRW가 아닐 수 있음(테스트 시 USD).
+  //     KRW 아니면 자동환산 없이 d.priceCurrency만 표시 — 소싱가로 쓰기 전 확인 필요.
+  // ══════════════════════════════════════════
+  else if (domain.includes('weverse')) {
+    const wlog = (...a) => { try { console.log('[Q10-Weverse]', ...a); } catch (e) {} };
+    const wMatch = location.pathname.match(/\/sales\/(\d+)/i);
+    d.productCode = wMatch ? wMatch[1] : '';
+
+    const wLds = [...document.querySelectorAll('script[type="application/ld+json"]')]
+      .map(s => { try { return JSON.parse(s.textContent); } catch { return null; } }).filter(Boolean);
+    const wProd = wLds.find(j => j['@type'] === 'Product');
+
+    d.title = cleanTitle(
+      wProd?.name
+      || document.querySelector('h1')?.textContent
+      || document.title.split('|').pop().trim()
+    );
+    d.brand = wProd?.brand?.name || (document.title.split('|')[0] || '').trim() || '-';
+    d.priceNum = Number(wProd?.offers?.price) || 0;
+    d.priceCurrency = wProd?.offers?.priceCurrency || (location.pathname.includes('/KRW/') ? 'KRW' : 'USD');
+    if (d.priceCurrency !== 'KRW') wlog('⚠️ 가격이 KRW가 아님(' + d.priceCurrency + ') — 자동환산 없음, 소싱가로 쓰기 전 확인 필요');
+    d.priceOrig = d.priceNum;
+    d.category = '-';
+
+    const wImgRaw = wProd?.image;
+    const wImg = (Array.isArray(wImgRaw) ? wImgRaw[0] : wImgRaw) || document.querySelector('meta[property="og:image"]')?.content;
+    d.thumbnails = wImg ? [wImg] : [];
+    d.images = [];
+    d.options = [];
+    wlog('스캔 완료:', d.title, '|', d.priceNum, d.priceCurrency);
+  }
+
+  // ══════════════════════════════════════════
+  //  ⑫ 메이크스타 (www.makestar.com)  v1 — v5.13.48 신규
+  //  전략: JSON-LD Product 1순위(name/brand/offers.price(KRW)/image 완비 — 가장 깨끗함)
+  //  ⚠️ 실브라우저 확인 완료(2026-07-30, product/9829) — offers.priceCurrency=KRW 확인.
+  //     ⚠️ 도메인 주의: makestar.co가 아니라 makestar.com — host_permissions도 .com.
+  // ══════════════════════════════════════════
+  else if (domain.includes('makestar')) {
+    const mlog = (...a) => { try { console.log('[Q10-Makestar]', ...a); } catch (e) {} };
+    const mMatch = location.pathname.match(/\/product\/(\d+)/i);
+    d.productCode = mMatch ? mMatch[1] : '';
+
+    const mLds = [...document.querySelectorAll('script[type="application/ld+json"]')]
+      .map(s => { try { return JSON.parse(s.textContent); } catch { return null; } }).filter(Boolean);
+    const mProd = mLds.find(j => j['@type'] === 'Product');
+
+    d.title = cleanTitle(
+      mProd?.name
+      || document.querySelector('meta[property="og:title"]')?.content?.split('|')[0]?.trim()
+      || document.title.split('|')[0].trim()
+    );
+    d.brand = mProd?.brand?.name || '-';
+    d.priceNum = Number(mProd?.offers?.price) || 0;
+    d.priceOrig = d.priceNum;
+    d.category = '-';
+
+    const mImgRaw = mProd?.image;
+    const mImg = (Array.isArray(mImgRaw) ? mImgRaw[0] : mImgRaw) || document.querySelector('meta[property="og:image"]')?.content;
+    d.thumbnails = mImg ? [mImg] : [];
+    d.images = [];
+    d.options = [];
+    mlog('스캔 완료:', d.title, '|', d.priceNum, '원');
+  }
+
+  // ══════════════════════════════════════════
+  //  ⑬ FANS (app.fans)  v1 — v5.13.48 신규
+  //  ⚠️ React Native Web 앱(Metro/Reanimated/react-navigation 전역변수 확인) — 클래스명이
+  //     전부 난수화돼 있고 JSON-LD도 없음. document.title/og:title만 상품별로 정확히 갱신됨
+  //     (단, 클라이언트 렌더 완료까지 약간의 지연 있음 — doScan의 재시도/대기 로직에 의존).
+  //     가격은 본문 텍스트 첫 "원" 값을 채택하는 휴리스틱이라 다른 7곳보다 신뢰도가 낮음 —
+  //     연관상품 캐러셀 가격을 잘못 채택할 가능성 있음. 실사용 중 오탐 신고 시 최우선 재조사.
+  // ══════════════════════════════════════════
+  else if (domain.includes('app.fans')) {
+    const flog = (...a) => { try { console.log('[Q10-FANS]', ...a); } catch (e) {} };
+    const fMatch = location.pathname.match(/\/product\/([a-z0-9]+)/i);
+    d.productCode = fMatch ? fMatch[1] : '';
+
+    const fTitleRaw = (document.title || document.querySelector('meta[property="og:title"]')?.content || '');
+    d.title = cleanTitle(fTitleRaw.replace(/\s*\|\s*FANS SHOP\s*$/i, '').trim());
+    d.brand = '-';
+
+    // ⚠️ 휴리스틱: 클래스명 난수화로 스코프 지정 불가 → 본문 첫 "원" 가격 채택
+    const fPriceMatches = [...document.body.innerText.matchAll(/([\d,]{3,})\s*원/g)]
+      .map(m => num(m[1])).filter(n => n >= 100 && n <= 10000000);
+    d.priceNum = fPriceMatches[0] || 0;
+    d.priceOrig = d.priceNum;
+    d.category = '-';
+
+    const fImg = document.querySelector('meta[property="og:image"]')?.content;
+    d.thumbnails = fImg ? [fImg] : [];
+    d.images = [];
+    d.options = [];
+    flog('⚠️ 가격은 휴리스틱(신뢰도 낮음) —', d.title, '|', d.priceNum, '원');
+  }
+
+  // ══════════════════════════
+  //  ⑭ 카페24(Cafe24) 자사몰 범용 스캐너  v1 — v5.13.70 신규
+  //  SITES 목록에 도메인이 없어도 URL 시그니처(/product/detail.html?product_no=)로 여기 도달.
+  //  카페24는 테마마다 클래스명이 제각각이라 도메인별 셀렉터를 못 잡는다 — 대신 거의 모든
+  //  카페24 몰이 공통으로 갖는 3가지(표준 URL 파라미터/og 메타태그/기본 상세영역 ID)만 사용.
+  //  기본: 상품명/가격/대표이미지/상세이미지만(옵션·리뷰는 미구현) — 다른 신규사이트 7곳과 동일 수준.
+  // ══════════════════════════
+  else if (/\/product\/detail\.html/i.test(location.pathname) && /product_no=/i.test(location.search)) {
+    const c24log = (...a) => { try { console.log('[Q10-Cafe24]', ...a); } catch (e) {} };
+    const c24Match = location.search.match(/product_no=(\d+)/i);
+    d.productCode = c24Match ? c24Match[1] : '';
+
+    d.title = cleanTitle(
+      (document.querySelector('meta[property="og:title"]')?.content || document.title || '').trim()
+    );
+    d.brand = '-';
+
+    // 가격: 카페24 표준 가격 표시 id → JSON-LD Product → og:price(드묾)
+    let c24PriceText =
+      document.querySelector('#span_product_price_text')?.textContent ||
+      document.querySelector('#span_product_price_custom1')?.textContent ||
+      document.querySelector('meta[property="product:price:amount"]')?.content || '';
+    if (!c24PriceText) {
+      try {
+        const ld = [...document.querySelectorAll('script[type="application/ld+json"]')]
+          .map(s => { try { return JSON.parse(s.textContent); } catch { return null; } })
+          .find(o => o && (o.offers?.price || o['@type'] === 'Product'));
+        c24PriceText = ld?.offers?.price ? String(ld.offers.price) : '';
+      } catch (e) {}
+    }
+    d.priceNum = num(c24PriceText);
+    d.priceOrig = d.priceNum;
+    d.category = '-';
+
+    const c24Img = document.querySelector('meta[property="og:image"]')?.content;
+    d.thumbnails = c24Img ? [c24Img] : [];
+
+    // 상세 이미지: 카페24 기본 테마 상세설명 영역(#prdDetail)이 가장 흔한 표준 ID
+    const c24DetailArea = document.querySelector('#prdDetail, .cont_detail, .detailArea, [class*="detail_cont"]');
+    d.images = c24DetailArea
+      ? [...c24DetailArea.querySelectorAll('img')]
+          .map(img => img.getAttribute('data-src') || img.getAttribute('data-original') || img.src)
+          .filter(s => s && s.startsWith('http'))
+          .slice(0, 30)
+      : [];
+    d.options = [];
+    c24log('⚠️ 카페24 범용 스캐너(기본: 상품명/가격/이미지만, 테마별 정확도 편차 있음) —', d.title, '|', d.priceNum, '원 |', d.images.length, '장');
   }
 
   // ══════════════════════════
@@ -12922,6 +13918,10 @@ async function callAI(prompt, apiKey, ai, maxTokens = 1500) {
     });
     const d = await res.json();
     if (d.error) throw new Error(`Claude ${res.status}: ${d.error.message} (type: ${d.error.type||'?'})`);
+    // ⭐ 2026-07-30: MAX_TOKENS로 응답이 중간에 잘려도 기존엔 그대로 반환해 상세페이지에
+    //   깨진 리뷰 카드(글자 잘림·이미지 누락)가 조용히 섞여 들어갔다(사장님 스크린샷으로 확인).
+    //   Gemini는 이미 finishReason 체크로 에러 처리 중 — Claude/ChatGPT/Groq/OpenRouter도 통일.
+    if (d.stop_reason === 'max_tokens') throw new Error(`Claude 응답이 토큰 한도(${maxTokens})로 중간에 잘렸습니다 — 다시 시도하거나 더 짧은 내용으로 요청하세요.`);
     return d.content?.[0]?.text?.trim() || '';
   }
   if (ai === 'chatgpt') {
@@ -12932,6 +13932,7 @@ async function callAI(prompt, apiKey, ai, maxTokens = 1500) {
     });
     const d = await res.json();
     if (d.error) throw new Error(`ChatGPT ${res.status}: ${d.error.message}`);
+    if (d.choices?.[0]?.finish_reason === 'length') throw new Error(`ChatGPT 응답이 토큰 한도(${maxTokens})로 중간에 잘렸습니다 — 다시 시도하거나 더 짧은 내용으로 요청하세요.`);
     return d.choices?.[0]?.message?.content?.trim() || '';
   }
   if (ai === 'gemini') {
@@ -12997,6 +13998,7 @@ async function callAI(prompt, apiKey, ai, maxTokens = 1500) {
     });
     const d = await res.json();
     if (d.error) throw new Error(`Groq ${res.status}: ${d.error.message || JSON.stringify(d.error)}`);
+    if (d.choices?.[0]?.finish_reason === 'length') throw new Error(`Groq 응답이 토큰 한도(${maxTokens})로 중간에 잘렸습니다 — 다시 시도하거나 더 짧은 내용으로 요청하세요.`);
     return d.choices?.[0]?.message?.content?.trim() || '';
   }
 
@@ -13017,6 +14019,7 @@ async function callAI(prompt, apiKey, ai, maxTokens = 1500) {
     });
     const d = await res.json();
     if (d.error) throw new Error(`OpenRouter ${res.status}: ${d.error.message || JSON.stringify(d.error)}`);
+    if (d.choices?.[0]?.finish_reason === 'length') throw new Error(`OpenRouter 응답이 토큰 한도(${maxTokens})로 중간에 잘렸습니다 — 다시 시도하거나 더 짧은 내용으로 요청하세요.`);
     return d.choices?.[0]?.message?.content?.trim() || '';
   }
 
@@ -13305,6 +14308,10 @@ async function callAIWithImages(prompt, apiKey, ai, images, maxTokens = 2000) {
     });
     const d = await res.json();
     if (d.error) throw new Error(`Claude ${res.status}: ${d.error.message} (type: ${d.error.type||'?'})`);
+    // ⭐ 2026-07-30: callAI()의 v5.13.54 수정(§텍스트 전용 경로)이 이미지 포함 경로
+    //   (callAIWithImages — 실제 상세페이지 7섹션 생성이 쓰는 경로)에는 빠져 있었다.
+    //   상세페이지 분량 기준을 올린 지금(항목당 최소 60자) 잘릴 위험이 더 커져서 반드시 체크.
+    if (d.stop_reason === 'max_tokens') throw new Error(`Claude 응답이 토큰 한도(${maxTokens})로 중간에 잘렸습니다 — 다시 시도하거나 더 짧은 내용으로 요청하세요.`);
     return d.content?.[0]?.text?.trim() || '';
   }
 
@@ -13323,6 +14330,8 @@ async function callAIWithImages(prompt, apiKey, ai, images, maxTokens = 2000) {
     });
     const d = await res.json();
     if (d.error) throw new Error(`ChatGPT ${res.status}: ${d.error.message}`);
+    // ⭐ 2026-07-30: (Claude와 동일 사유) callAIWithImages 경로에 잘림 감지 추가.
+    if (d.choices?.[0]?.finish_reason === 'length') throw new Error(`ChatGPT 응답이 토큰 한도(${maxTokens})로 중간에 잘렸습니다 — 다시 시도하거나 더 짧은 내용으로 요청하세요.`);
     return d.choices?.[0]?.message?.content?.trim() || '';
   }
 
@@ -13416,6 +14425,8 @@ async function callAIWithImages(prompt, apiKey, ai, images, maxTokens = 2000) {
     });
     const d = await res.json();
     if (d.error) throw new Error(`OpenRouter ${res.status}: ${d.error.message || JSON.stringify(d.error)}`);
+    // ⭐ 2026-07-30: (Claude/ChatGPT와 동일 사유) callAIWithImages 경로에 잘림 감지 추가.
+    if (d.choices?.[0]?.finish_reason === 'length') throw new Error(`OpenRouter 응답이 토큰 한도(${maxTokens})로 중간에 잘렸습니다 — 다시 시도하거나 더 짧은 내용으로 요청하세요.`);
     return d.choices?.[0]?.message?.content?.trim() || '';
   }
 
@@ -13446,6 +14457,60 @@ async function _loadJaKeywords() {
 // 동기 버전 (이미 로드된 경우만 반환)
 function _getJaKeywordsSync() {
   return _JA_KEYWORDS_CACHE || {};
+}
+
+// ══════════════════════════════════════════
+//  🏷️ 메가와리(메가할인) 키워드 100선 — 사장님 제공 큐레이션 키워드뱅크
+//    ⭐ 2026-07-31: T(상품명/본문 사용 가능·35개) / E(외부유입 전용·상품명 사용금지·65개)로
+//    사전 분류된 키워드 100개. 스캔된 상품과 매칭되면 AI 상세페이지 생성 프롬프트에
+//    "참고 키워드"로 주입한다 — T는 본문·타이틀에 자연스럽게 녹이고, E는 절대 상품명에
+//    쓰지 않고 hidden seo-keywords div(→ 등록탭 '외부 유입용 검색 키워드' 칸)에만 쓰도록
+//    지시한다(사장님이 준 원본 '분류 가이드' 시트의 사용 규칙 그대로 반영).
+//    사전 파일: data/mega-warare-keywords-100.json
+// ══════════════════════════════════════════
+let _MW_KEYWORDS_CACHE = null;
+async function _loadMegaWariKeywords() {
+  if (_MW_KEYWORDS_CACHE) return _MW_KEYWORDS_CACHE;
+  try {
+    const url = chrome.runtime.getURL('data/mega-warare-keywords-100.json');
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const json = await res.json();
+    _MW_KEYWORDS_CACHE = Array.isArray(json.items) ? json.items : [];
+    return _MW_KEYWORDS_CACHE;
+  } catch (e) {
+    console.warn('[Q10-MegaWari] mega-warare-keywords-100.json 로드 실패:', e.message);
+    _MW_KEYWORDS_CACHE = [];
+    return _MW_KEYWORDS_CACHE;
+  }
+}
+
+// 상품(제목/브랜드)과 겹치는 메가와리 키워드를 찾아 T/E로 분리 반환 (각 최대 limitPerType개)
+//   매칭 기준: 키워드의 한국어(ko) 또는 파생 연관어가 상품명/브랜드 문자열에 포함되는지 (느슨한 부분일치)
+function _matchMegaWariForProduct(product, limitPerType = 5) {
+  const list = _MW_KEYWORDS_CACHE || [];
+  if (!list.length || !product) return { t: [], e: [] };
+  const hay = `${product.title || ''} ${product.brand || ''}`.toLowerCase();
+  if (!hay.trim()) return { t: [], e: [] };
+  const hits = list.filter(k => k.ko && hay.includes(String(k.ko).toLowerCase()));
+  return {
+    t: hits.filter(k => k.type === 'T').slice(0, limitPerType),
+    e: hits.filter(k => k.type === 'E').slice(0, limitPerType),
+  };
+}
+
+// 매칭 결과를 AI 프롬프트에 바로 꽂을 수 있는 텍스트 블록으로 변환 (매칭 없으면 빈 문자열 — 억지 주입 안 함)
+function _buildMegaWariPromptBlock(matched) {
+  if (!matched || (!matched.t.length && !matched.e.length)) return '';
+  const fmt = k => `${k.ja}(${k.ko})${k.derived?.length ? ' — 연관어: ' + k.derived.slice(0, 3).join('/') : ''}`;
+  let block = '\n[⭐ 메가와리 키워드뱅크 — 이 상품과 관련된 사장님 큐레이션 키워드 발견됨]\n';
+  if (matched.t.length) {
+    block += `▼ 상품명·본문에 자연스럽게 활용 가능(T):\n${matched.t.map(fmt).join('\n')}\n`;
+  }
+  if (matched.e.length) {
+    block += `▼ ⚠️ 절대 상품명/본문 카피에 쓰지 말고, 오직 규칙7의 hidden seo-keywords div(검색 키워드 10개)에만 후보로 사용할 것(E — 타사 브랜드/셀럽/IP, 상표권 리스크):\n${matched.e.map(fmt).join('\n')}\n`;
+  }
+  return block;
 }
 
 // 서브카테고리 감지 — 상품 정보에서 가장 적합한 서브카테고리 키 반환
@@ -13970,6 +15035,115 @@ function getSelectedReviews(allReviews) {
   return picked;  // 체크 0개면 빈 배열 — 사용자가 모두 끈 의도 존중
 }
 
+// ══════════════════════════════════════════════════════════════════
+//  🎯 DP_TYPES — 상세페이지 유형 5종 (v5.13.53 신규)
+//    스캔 완료 직후 AI가 상품 정보만 보고(텍스트 전용, 이미지 호출 없음) 유형을 추천.
+//    hookGuide는 genKoDetail() 프롬프트에 그대로 삽입되어 painPoints/benefits/texture의
+//    헤드라인·문구 톤에만 반영된다(섹션 구조·개수는 카테고리 로직 그대로 유지).
+// ══════════════════════════════════════════════════════════════════
+const DP_TYPES = {
+  comparison: {
+    label: '비교형', emoji: '⚖️',
+    desc: '경쟁/기존 제품과 비교했을 때 이 제품이 낫다는 걸 보여주는 방식',
+    hookGuide: '이 상품을 "지금 쓰고 있는 다른 제품·기존 방법"과 비교하는 톤으로 작성. painPoints.headline은 "이런 제품, 이제 그만 쓰세요" 류로 비교를 유도하고, benefits.headline은 "비교하면 확실히 다릅니다" 류로 차별점을 직접 대비시켜 표현.',
+  },
+  recommend: {
+    label: '추천형', emoji: '👍',
+    desc: '신뢰를 바탕으로 이 제품을 자신 있게 추천하는 방식',
+    hookGuide: '전문가·다수 구매자가 신뢰하고 추천한다는 톤으로 작성. painPoints.headline은 "이런 분들께 추천드려요" 류, benefits.headline은 "그래서 추천하는 이유" 류로 확신에 찬 추천 어조 사용.',
+  },
+  ingredient: {
+    label: '성분형', emoji: '🧪',
+    desc: '특정 성분을 찾고 있거나 새로 써보고 싶은 사람을 겨냥',
+    hookGuide: '성분·원료 자체가 주인공이 되는 톤으로 작성. painPoints.headline은 "이 성분 찾고 계셨나요?" 류로 성분명을 직접 언급하고, benefits.headline도 성분의 효능을 구체적으로 내세울 것. ingredients 섹션이 가장 설득력 있게 읽히도록 헤드라인부터 성분을 강조.',
+  },
+  howto: {
+    label: '사용법형', emoji: '📖',
+    desc: '사용법이 중요하거나 생소해서 설명이 필요한 제품',
+    hookGuide: '"어떻게 쓰는지 몰라서 망설였다"는 진입장벽을 낮추는 톤으로 작성. painPoints.headline은 "이거 어떻게 쓰는지 막막하셨죠?" 류, benefits.headline은 "이렇게만 하면 쉬워요" 류. howToUse.headline도 "처음이어도 걱정 없어요"처럼 안심시키는 어조로.',
+  },
+  painpoint: {
+    label: '고민해결형', emoji: '💭',
+    desc: '공감을 바탕으로 이 고민을 해결해줄 수 있다는 뉘앙스',
+    hookGuide: '깊은 공감으로 시작해서 해결을 약속하는 톤으로 작성. painPoints.headline은 "저도 이 고민 정말 오래 했어요" 류로 진한 공감 표현, benefits.headline은 "이제 이 고민, 여기서 끝내세요" 류로 해결을 확실히 약속하는 어조.',
+  },
+};
+
+// 스캔 완료 직후 호출 — 텍스트 전용(이미지 X) AI 1회 호출로 유형 추천, fire-and-forget.
+async function recommendDetailPageType() {
+  const p = S.product;
+  if (!p) return;
+  try {
+    const d = await new Promise(r => chrome.storage.local.get(
+      ['default_ai', 'dpApiKey_gemini', 'dpApiKey_groq', 'dpApiKey_claude', 'dpApiKey_chatgpt', 'dpApiKey_openrouter'], r));
+    const ai = d.default_ai || 'gemini';
+    const enc = d['dpApiKey_' + ai];
+    if (!enc) { console.warn('[Q10-DPType] AI 키 없음 — 유형 추천 생략'); return; }
+    let key = '';
+    try { key = decryptKey(enc); } catch {}
+    if ((!key || key.length < 5) && enc.length > 10 && /^[A-Za-z0-9_\-.~+/=]+$/.test(enc)) key = enc;
+    if (!key || key.length < 5) { console.warn('[Q10-DPType] 키 복호화 실패 — 유형 추천 생략'); return; }
+
+    const typeList = Object.entries(DP_TYPES).map(([k, v]) => `- ${k} (${v.label}): ${v.desc}`).join('\n');
+    const prompt = `너는 이커머스 상세페이지 기획 전문가야. 아래 상품 정보를 보고, 이 상품에 가장 잘 맞는 "상세페이지 유형"을 딱 하나 골라줘.
+
+[유형 5가지]
+${typeList}
+
+[상품 정보]
+상품명: ${p.title || ''}
+브랜드: ${p.brand || ''} | 카테고리: ${p.category || ''} | 용량: ${p.volume || ''}
+설명: ${(p.description || '').slice(0, 400)}
+성분/원료: ${p.ingredients || (Array.isArray(p.keyIngredients) ? p.keyIngredients.join(', ') : '') || ''}
+사용법: ${(p.howToUse || '').slice(0, 300)}
+리뷰 일부: ${(p.reviews || []).slice(0, 3).map(r => r.text || '').join(' / ').slice(0, 300)}
+
+아래 JSON만 응답(백틱·설명 없이):
+{"type":"5가지 중 하나의 키(영문 그대로)","reasonKo":"이 유형을 고른 이유를 1문장으로(30자 내외)"}`;
+
+    const raw = await callAI(prompt, key, ai, 300);
+    const clean = raw.replace(/```json/gi, '').replace(/```/g, '').trim();
+    const parsed = JSON.parse(clean);
+    if (!DP_TYPES[parsed.type]) throw new Error('알 수 없는 유형: ' + parsed.type);
+    if (S.product !== p) return;   // 추천 도중 새 스캔이 시작됐으면 이전 결과 버림
+    p.detailPageType = parsed.type;
+    p.detailPageTypeReason = parsed.reasonKo || '';
+    p.detailPageTypeManual = false;
+    console.log('[Q10-DPType] AI 추천:', parsed.type, '|', parsed.reasonKo);
+  } catch (e) {
+    console.warn('[Q10-DPType] 추천 실패(생략):', e.message);
+  } finally {
+    renderDpTypeUI();
+  }
+}
+
+// 유형 선택 드롭다운 + 추천 이유 렌더
+function renderDpTypeUI() {
+  const sel = document.getElementById('dpTypeSelect');
+  const reasonEl = document.getElementById('dpTypeReason');
+  if (!sel) return;
+  const p = S.product;
+  const cur = p?.detailPageType || '';
+  const opts = Object.entries(DP_TYPES).map(([k, v]) =>
+    `<option value="${k}"${k === cur ? ' selected' : ''}>${v.emoji} ${v.label}</option>`).join('');
+  sel.innerHTML = cur ? opts : `<option value="" selected>🤖 분석 중...</option>${opts}`;
+  if (reasonEl) {
+    reasonEl.textContent = !p ? '' : cur
+      ? (p.detailPageTypeManual ? '직접 선택함' : (p.detailPageTypeReason || ''))
+      : '스캔 후 자동 분석됩니다';
+  }
+}
+
+// 사용자가 드롭다운에서 직접 유형을 바꾸면 수동 선택으로 표시 (초기화 시 1회만 바인딩)
+function bindDpTypeSelectEvents() {
+  document.getElementById('dpTypeSelect')?.addEventListener('change', (e) => {
+    if (!S.product) return;
+    S.product.detailPageType = e.target.value;
+    S.product.detailPageTypeManual = true;
+    renderDpTypeUI();
+  });
+}
+
 // ── 한국어 상세페이지 생성 ─────────────────
 async function genKoDetail(opts = {}) {
   const isRefresh = opts.refresh === true;
@@ -14083,7 +15257,14 @@ async function genKoDetail(opts = {}) {
       : '';
     if (_koSubcat) console.log('[Q10-한국어] 서브카테고리 감지:', _koSubcat.key, '→', _koSubcat.data.label_ko);
 
-    const prompt = `당신은 ${catCtx.role}입니다. (자동 감지된 카테고리: ${productCategory})${_koSubcatBlock}
+    // 🎯 v5.13.53: 상세페이지 유형(스캔 직후 AI 추천 or 사용자 직접 선택) — 후킹 헤드라인·문구 톤에만 반영
+    const _dpType = (typeof DP_TYPES !== 'undefined' && p.detailPageType) ? DP_TYPES[p.detailPageType] : null;
+    const _dpTypeBlock = _dpType
+      ? `\n[⭐ 상세페이지 유형: ${_dpType.emoji} ${_dpType.label} — painPoints/benefits/texture의 헤드라인·문구 톤을 이 유형에 맞출 것 (섹션 구조·개수는 그대로 유지)]\n${_dpType.hookGuide}\n`
+      : '';
+    if (_dpType) console.log('[Q10-한국어] 상세페이지 유형:', p.detailPageType, '→', _dpType.label);
+
+    const prompt = `당신은 ${catCtx.role}입니다. (자동 감지된 카테고리: ${productCategory})${_koSubcatBlock}${_dpTypeBlock}
 첨부된 상품 이미지(상세이미지 포함)의 텍스트와 비주얼을 꼼꼼히 읽고 분석한 후,
 아래 제공된 모든 정보를 종합해 한국어 상세페이지 콘텐츠를 7개 섹션 모두 빠짐없이 작성해주세요.
 ${isRefresh && S.koDetail ? `
@@ -14099,15 +15280,24 @@ ${isRefresh && S.koDetail ? `
 - 금지 사항: ${catCtx.forbidden}
 - ❗ 카테고리에 맞는 어휘 선택 — 식품에는 "맛/식감/원료", 화장품에는 "피부/텍스처/성분", 패션에는 "소재/핏" 등 적절히
 
+[⭐⭐⭐ 이미지 없이 텍스트만으로도 후킹이 되어야 함 — 가장 중요 ⭐⭐⭐]
+이 상세페이지는 이미지가 아예 없어도(또는 이미지를 못 보는 상황이어도) 글만 읽고 "사고 싶다"는
+확신이 들 만큼 내용이 충분하고 구체적이어야 한다. "좋아요", "추천해요" 같은 뭉뚱그린 문장은
+금지 — 반드시 구체적 수치/상황/감각/비교를 넣어서 읽는 사람이 머릿속에 장면을 그릴 수 있게
+쓸 것. 아래 최소 기준은 "최소치"일 뿐, 내용이 빈약해 보이면 그 이상으로 더 풍부하게 써도 된다.
+
 [⭐ 필수 규칙 — 반드시 지킬 것]
 1. 7개 섹션 모두 작성 (어느 하나도 빠지면 안 됨, 빈 섹션 금지)
-2. 각 섹션마다 최소 항목 수:
-   - painPoints: 최소 3개 고민 (카테고리에 맞는 고민, 예: 식품→"맛없는 시리얼이 지겨워")
-   - benefits: 최소 3개 베네핏 (icon, title, desc 모두 채우기)
-   - ingredients: 최소 2개 항목 (식품→"원료/성분", 패션→"소재/디테일", 가전→"기능/사양")
-   - howToUse: 최소 3단계
-   - cautions: 최소 3개 주의사항
-3. 각 항목의 desc/text는 최소 25자 이상으로 풍부하게 작성
+2. 각 섹션마다 최소 항목 수 (이보다 적으면 안 됨):
+   - painPoints: 최소 4개 고민 (카테고리에 맞는 고민, 예: 식품→"맛없는 시리얼이 지겨워")
+   - benefits: 최소 4개 베네핏 (icon, title, desc 모두 채우기 — 단순 나열 금지, 각각 "왜 좋은지 + 어떤 상황에 도움되는지"까지 포함)
+   - ingredients: 최소 3개 항목 (식품→"원료/성분", 패션→"소재/디테일", 가전→"기능/사양")
+   - howToUse: 최소 4단계 (각 단계는 "무엇을·왜·어떻게"가 드러나는 완성된 문장)
+   - cautions: 최소 3개 주의사항 (짧은 단어 나열 금지, 왜 주의해야 하는지까지)
+3. 각 항목의 desc/text는 **최소 60자 이상**(공백 포함)으로, 구체적 수치·상황·감각 표현을 넣어
+   풍부하게 작성 (예: "촉촉해요" ❌ → "발림성이 가벼워 아침 메이크업 전에 발라도 밀림 없이
+   30초 안에 흡수되고, 손등에 남는 끈적임 없이 바로 다음 단계로 넘어갈 수 있어요" ✅)
+3-1. texture.description도 최소 60자 이상, 2~3문장으로 실제 사용감을 구체적으로 묘사
 4. 이미지에서 직접 확인된 정보 + 제공된 텍스트 + 공식 정보를 모두 활용 (사실 기반)
 5. 추측/허위 정보 절대 금지
 6. ${productCategory === 'cosmetic' ? '약사법 위반 표현 절대 금지 (치료·개선·효과 등 의학적 표현 사용 불가)' : '과대 광고 표현 절대 금지'}
@@ -14176,32 +15366,34 @@ ${reviewText||'리뷰 없음'}
   "benefits": {
     "headline": "이 상품으로 해결해 드릴게요 ✨",
     "items": [
-      {"icon":"✨","title":"혜택 제목","desc":"자연스러운 완성 문장으로 된 상세 설명"},
-      {"icon":"💧","title":"혜택 제목2","desc":"설명2"},
-      {"icon":"🌿","title":"혜택 제목3","desc":"설명3"}
+      {"icon":"✨","title":"혜택 제목","desc":"최소 60자 이상, 구체적 수치·상황·사용 장면이 드러나는 완성 문장으로 된 상세 설명"},
+      {"icon":"💧","title":"혜택 제목2","desc":"설명2 (60자 이상)"},
+      {"icon":"🌿","title":"혜택 제목3","desc":"설명3 (60자 이상)"},
+      {"icon":"🎯","title":"혜택 제목4","desc":"설명4 (60자 이상)"}
     ]
   },
   "ingredients": {
     "headline": "${catCtx.ingredientsHl}",
     "items": [
-      {"name":"항목명","desc":"특징을 자연스러운 문장으로"},
-      {"name":"항목명2","desc":"설명2"}
+      {"name":"항목명","desc":"특징을 자연스러운 문장으로 (60자 이상)"},
+      {"name":"항목명2","desc":"설명2 (60자 이상)"},
+      {"name":"항목명3","desc":"설명3 (60자 이상)"}
     ]
   },
   "texture": {
     "headline": "이 제품의 제형·발림성·사용감을 함축한 짧고 구체적인 헤드라인 — '${catCtx.textureHl}' 같은 일반 문구를 그대로 쓰지 말고, 위 상품 정보(제형/성분/특징)를 반영해 이 제품만의 텍스처 표현으로 새로 작성 (15자 내외)",
-    "description": "텍스처·발림성·흡수력 등 실제 사용감을 1~2문장으로 (위 상품 정보 기반, 구체적으로)"
+    "description": "텍스처·발림성·흡수력 등 실제 사용감을 2~3문장(최소 60자 이상)으로 구체적으로 (위 상품 정보 기반)"
   },
   "howToUse": {
     "headline": "이렇게 사용해 보세요 😊",
-    "steps": ["1. 단계별 사용법", "2. 단계2", "3. 단계3"]
+    "steps": ["1. 무엇을·왜·어떻게가 드러나는 완성된 문장으로 된 단계 설명", "2. 단계2 (완성 문장)", "3. 단계3 (완성 문장)", "4. 단계4 (완성 문장)"]
   },
   "reviews": [
     {"nick":"가*나","rating":5,"text":"실제 리뷰 기반 1~2문장 — 후킹 요소(구체적 수치·감각 표현·재구매 의지 등) 포함"},
     {"nick":"이*영","rating":5,"text":"다른 후킹 포인트 (예: 비교 추천, 가성비, 공감 포인트 등)"},
     {"nick":"박*수","rating":4,"text":"또 다른 각도 (예: 감각적 표현, 사용 후 효과 등)"}
   ],
-  "cautions": ["주의사항1", "주의사항2", "주의사항3"]
+  "cautions": ["왜 주의해야 하는지까지 담은 문장1", "주의사항2 (문장)", "주의사항3 (문장)"]
 }`;
 
     // ⑦ AI 호출 (자동 폴백)
@@ -14212,7 +15404,9 @@ ${reviewText||'리뷰 없음'}
       try {
         setBanner(`${ai.toUpperCase()} 으로 생성 중...`);
         prog(50+idx*5, `${ai.toUpperCase()} 분석·작성 중...`, idx>0?'(자동 전환됨)':'');
-        result = await callAIWithImages(prompt, key, ai, imgBase64s, 6000);
+        // ⭐ 2026-07-30: 내용 분량 기준 상향(최소 60자/섹션당 항목 수↑)에 맞춰 6000→9000 토큰으로
+        //   상향 — 안 그러면 늘어난 요구량 때문에 응답이 중간에 잘려 JSON 파싱이 깨질 수 있음.
+        result = await callAIWithImages(prompt, key, ai, imgBase64s, 9000);
         usedAi = ai; dpSelectedAi = ai; break;
       } catch(e) {
         const msg = e.message || '';
@@ -15562,7 +16756,9 @@ ${(S.bundle?.enabled && S.bundle.qty > 1) ? `
       const { ai, key } = availableAis[idx];
       try {
         prog(40 + idx * 10, `${ai.toUpperCase()} 번역 중...`, idx > 0 ? '(자동 전환됨)' : '');
-        result = await callAI(prompt, key, ai, 6000);
+        // ⭐ 2026-07-30: 한국어 원문 분량 기준이 늘어난 만큼(항목당 최소 60자·항목 수↑)
+        //   번역 결과도 길어지므로 6000→9000으로 상향 (genKoDetail과 동일 사유).
+        result = await callAI(prompt, key, ai, 9000);
         usedAi = ai; break;
       } catch(e) {
         const msg2 = e.message || '';
@@ -16748,13 +17944,6 @@ function initDesignTab() {
     });
   });
 
-  // 자동 채우기 버튼
-  document.getElementById('btnAutoFillDesign')?.addEventListener('click', () => {
-    const filled = autoFillDesignFields(true);
-    if (filled) toast('✅ 한국어·일본어 텍스트 자동 채움', 'ok');
-    else toast('상세페이지를 먼저 생성해주세요', 'err');
-  });
-
   // 한·일 동기화 버튼 (🔄) — 클릭: 일반 / Shift+클릭: 캐시 무시 강제 재번역
   const _dtSyncBtns = document.querySelectorAll('.dt-btn-sync');
   console.log('[Q10-Sync] dt-btn-sync 바인딩 개수:', _dtSyncBtns.length);  // 진단: 0이면 버튼 못 찾음
@@ -16999,16 +18188,16 @@ function initDesignTab() {
 
       // 오버레이 합성
       const sorted = [...(DS.thumbOverlays || [])].sort((a, b) => {
-        const ord = { product:0, shape:1, logo:2, text:3 };
+        const ord = { product:0, productExtra:0, shape:1, logo:2, text:3 };
         return (ord[a.type]??4) - (ord[b.type]??4);
       });
       for (const ovl of sorted) {
         ctx.save();
         const w = ovl.w || ovl.size || 100;
-        const h = (ovl.type==='product') ? (ovl.h||(ovl.size*((ovl.origH||ovl.size)/(ovl.origW||ovl.size)))) : (ovl.h||ovl.size||100);
+        const h = (ovl.type==='product'||ovl.type==='productExtra') ? (ovl.h||(ovl.size*((ovl.origH||ovl.size)/(ovl.origW||ovl.size)))) : (ovl.h||ovl.size||100);
         if (ovl.rotation) { const cx=ovl.x+w/2, cy=ovl.y+h/2; ctx.translate(cx,cy); ctx.rotate(ovl.rotation*Math.PI/180); ctx.translate(-cx,-cy); }
         try {
-          if (ovl.type==='product'||ovl.type==='logo') {
+          if (ovl.type==='product'||ovl.type==='productExtra'||ovl.type==='logo') {
             const img = await loadImage(ovl.src||ovl.dataUrl||'');
             if (ovl.imgShadow) {
               const op=(ovl.imgShadowOpacity??35)/100; const c=ovl.imgShadowColor||'#000000';
@@ -17087,11 +18276,116 @@ function initDesignTab() {
       btn.textContent = '✅ 업로드 완료';
       toast('✅ 썸네일 업로드 완료! 이제 등록 탭에서 QSM 등록하시면 됩니다.', 'ok');
       console.log('[Q10-Design] 썸네일(합성본) 업로드:', DS.driveThumbUrl);
+      // ⭐ 업로드 즉시 등록탭 썸네일 미리보기 갱신 (탭 전환 없이도 바로 반영)
+      if (typeof updateRegProductSummary === 'function') { try { updateRegProductSummary(); } catch (_) {} }
     } catch (e) {
       btn.textContent = '📤 이미지 업로드';
       if (e.message.includes('\n')) showErrorModal(e.message);
       else toast('❌ ' + e.message, 'err');
     } finally { btn.disabled = false; }
+  });
+
+  // 🖼️ [2026-08-10] "내 스타일로 자동생성"(참고사진 5~10장 업로드 → 스타일 분석) 버튼은
+  //   아래 btnAutoThumbGen(✨ 자동 썸네일 생성)으로 통합됨 — 참고사진 업로드 없이 누끼+로고+
+  //   후킹카피+컬러테두리를 원클릭으로 자동 생성하는 방식으로 대체(사장님 요청).
+  //   구 로직(_generateCustomThumbTemplate/_saveThumbStyleProfile/applyThumbnailTemplate)은
+  //   "저장된 내 스타일로 바로 생성"(btnAiThumbGenSaved)이 기존 저장 프로필을 여전히 참조할 수
+  //   있어 함수 자체는 남겨둠 — 삭제하지 말 것.
+
+  // 💾 [2026-07-28 신규] 저장된 스타일로 바로 생성 — 참고사진 재업로드 없이, hook 문구만 새로 써서 재사용
+  _refreshSavedStyleButton();
+  document.getElementById('btnAiThumbGenSaved')?.addEventListener('click', async () => {
+    if (!DS.selectedUrl) { toast('먼저 위에서 상품 이미지를 선택해주세요', 'err'); return; }
+    const statusEl = document.getElementById('aiThumbGenStatus');
+    const btn = document.getElementById('btnAiThumbGenSaved');
+    const origLabel = btn?.dataset.origLabel || '💾 저장된 내 스타일로 바로 생성';
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 생성 중...'; }
+    try {
+      const { thumbStyleProfile } = await new Promise(r => chrome.storage.local.get(['thumbStyleProfile'], r));
+      if (!thumbStyleProfile?.template) throw new Error('저장된 스타일이 없습니다 — 먼저 참고사진으로 한 번 분석해주세요');
+
+      // 로고 선택 (참고사진 분석 흐름과 동일)
+      const { logoLibrary } = await new Promise(r => chrome.storage.local.get(['logoLibrary'], r));
+      const logos = logoLibrary || [];
+      let chosenLogoDataUrl = null;
+      if (logos.length === 1) chosenLogoDataUrl = logos[0].dataUrl;
+      else if (logos.length > 1) { chosenLogoDataUrl = await _showLogoPickerModal(logos); }
+
+      if (statusEl) statusEl.textContent = '✍️ 이번 상품 정보로 후킹 카피 작성 중...';
+      const filledTpl = await _fillHookTextForSavedStyle(thumbStyleProfile.template);
+
+      if (statusEl) statusEl.textContent = '✅ 저장된 스타일로 썸네일 생성 중...';
+      await applyThumbnailTemplate(filledTpl);
+
+      if (chosenLogoDataUrl) addLogoOverlay(chosenLogoDataUrl, filledTpl.logoPos);
+
+      if (statusEl) statusEl.textContent = '✅ 저장된 스타일로 생성 완료 — 아래 미리보기에서 확인하세요.';
+      toast('💾 저장된 스타일로 바로 생성 완료', 'ok');
+    } catch (err) {
+      console.error('[Q10-AIThumb] 저장된 스타일 생성 실패:', err);
+      if (statusEl) statusEl.textContent = `❌ ${err.message}`;
+      toast('❌ 실패: ' + err.message, 'err');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = origLabel; }
+    }
+  });
+
+  // 📁 완성된 썸네일 직접 업로드 — 캔버스/템플릿 전혀 안 거치고 파일을 그대로 호스팅
+  document.getElementById('btnThumbDirectUpload')?.addEventListener('click', () => {
+    document.getElementById('thumbDirectInput')?.click();
+  });
+  document.getElementById('thumbDirectInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const statusEl = document.getElementById('aiThumbGenStatus');
+    const btn = document.getElementById('btnThumbDirectUpload');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 업로드 중...'; }
+    if (statusEl) statusEl.textContent = '📤 업로드 중...';
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('파일 읽기 실패'));
+        reader.readAsDataURL(file);
+      });
+      const sc = (S.product?.title || 'thumb').replace(/[^\w가-힣]/g, '_').slice(0, 30) + '_' + Date.now().toString().slice(-6);
+      const cfg = await chrome.storage.local.get(['imgbbApiKey']);
+      let result;
+      if (cfg.imgbbApiKey) {
+        result = await new Promise((res, rej) => {
+          chrome.runtime.sendMessage({ type: 'IMGBB_UPLOAD', apiKey: cfg.imgbbApiKey, dataUrl, fileName: `thumb_${sc}.jpg` }, r => {
+            if (chrome.runtime.lastError) rej(new Error(chrome.runtime.lastError.message));
+            else if (!r?.ok) rej(new Error(r?.error || 'imgBB 실패'));
+            else res(r);
+          });
+        });
+      } else {
+        result = await _gdriveUpload(dataUrl, `thumb_${sc}.jpg`, 'thumbnails');
+      }
+      DS.driveThumbUrl = result.hotlinkUrl;
+      DS.driveThumbFileId = result.fileId || '';
+      if (statusEl) statusEl.textContent = '✅ 직접 업로드한 썸네일이 등록됐어요 — 등록탭에 바로 반영됩니다.';
+      toast('✅ 썸네일 업로드 완료!', 'ok');
+      if (typeof updateRegProductSummary === 'function') { try { updateRegProductSummary(); } catch (_) {} }
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `❌ ${err.message}`;
+      toast('❌ 업로드 실패: ' + err.message, 'err');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '📁 완성된 썸네일 직접 업로드'; }
+    }
+  });
+
+  // ✨ [2026-08-10 통합] 자동 썸네일 생성 버튼 — 누끼+로고+문구+테두리 원클릭
+  document.getElementById('btnAutoThumbGen')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btnAutoThumbGen');
+    const origLabel = btn?.textContent || '✨ 자동 썸네일 생성 (누끼+로고+문구+테두리)';
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 생성 중...'; }
+    try {
+      await doGenerateAutoThumb();
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = origLabel; }
+    }
   });
 
   document.getElementById('btnDriveUploadDetail')?.addEventListener('click', async () => {
@@ -17759,14 +19053,68 @@ function _safeExtractField(raw, field, fallback = '') {
   }
 }
 
-// 🇰🇷 → 🇯🇵 + 🇬🇧 브랜드명 동시 번역 (한 번의 API 호출로 둘 다)
-async function translateBrandBoth(koBrand) {
-  if (!koBrand?.trim()) return { ja: '', en: '' };
-  const ko = koBrand.trim();
+// ⭐ 2026-07-29 신규: 사용자 직접 수정 브랜드명 저장소.
+//   ⚠️ 크롬 확장은 실행 중에 패키지 안의 data/brands.json 파일 자체를 고쳐 쓸 수 없다(읽기 전용
+//   번들 리소스). 그래서 "저장"은 이미 있는 로컬 사전 시스템(q10_brand_dict, _loadDict/
+//   _saveDictEntry — popup.js 14115행 부근, 스캔 시 자동 적용되는 "🔒 브랜드 교정본" 기능과
+//   동일한 저장소)에 그대로 위임한다. 별도 저장소를 새로 만들면 스캔 시 자동 적용 로직이 못 읽는
+//   사본이 생기므로 절대 새로 만들지 않는다 — brands.json(큐텐 공식 40,000+ 목록, 수정 금지)보다
+//   이 사전을 먼저 확인한다(사용자가 직접 확인한 값이 최우선).
+async function _getUserBrandOverride(koBrand) {
+  const key = _dictKey(koBrand);
+  if (!key) return null;
+  const dict = await _loadDict('q10_brand_dict');
+  const hit = dict[key];
+  return (hit && (hit.ja || hit.en)) ? { ja: hit.ja || '', en: hit.en || '' } : null;
+}
+function _saveUserBrandOverride(koBrand, ja, en) {
+  return new Promise(async (resolve) => {
+    const key = _dictKey(koBrand);
+    if (!key) { resolve(false); return; }
+    try {
+      await _saveDictEntry('q10_brand_dict', key, { ja, en });
+      // 번역 캐시도 같이 갱신 — 저장 직후 재조회 시 바로 반영되도록
+      DS.translationCache[key] = (ja || '').trim();
+      DS.translationCacheEn[key] = (en || '').trim();
+      if (!DS.translationVerifyCache) DS.translationVerifyCache = {};
+      DS.translationVerifyCache[key] = { verified: true, brandNo: null, source: 'user' };
+      resolve(true);
+    } catch (e) {
+      console.warn('[Q10-Brand] 사용자 브랜드 저장 실패:', e.message);
+      resolve(false);
+    }
+  });
+}
 
-  // 캐시 체크
+// 🇰🇷 → 🇯🇵 + 🇬🇧 브랜드명 동시 번역 (한 번의 API 호출로 둘 다)
+//   ⭐ 2026-07-29: 반환값에 verified/brandNo 추가 — "브랜드사 공식 표기를 확인했는지"를 호출부(UI)가
+//   알 수 있게 함. verified=true는 brands.json(큐텐 공식 브랜드 40,000+ 목록)에서 실제로 찾은 값이고,
+//   verified=false는 AI가 지어낸(공식 등록 여부 미확인) 추정치라는 뜻 — 사장님 요청: "공식 표기를
+//   반드시 확인하고 검토한 다음 표시".
+async function translateBrandBoth(koBrand) {
+  if (!koBrand?.trim()) return { ja: '', en: '', verified: false, brandNo: null, source: 'ai' };
+  const ko = koBrand.trim();
+  if (!DS.translationVerifyCache) DS.translationVerifyCache = {};
+
+  // ⭐ 2026-07-29: 사용자가 직접 수정해서 저장해둔 값 — brands.json/AI보다도 최우선
+  //   (공식 목록에 아예 없는 브랜드를 사장님이 직접 확인해 저장한 경우)
+  try {
+    const userHit = await _getUserBrandOverride(ko);
+    if (userHit && (userHit.ja || userHit.en)) {
+      console.log(`[Q10-Brand] ✅ 사용자 저장값 사용: "${ko}" → JA:"${userHit.ja}" / EN:"${userHit.en}"`);
+      DS.translationCache[ko] = userHit.ja;
+      DS.translationCacheEn[ko] = userHit.en;
+      DS.translationVerifyCache[ko] = { verified: true, brandNo: null, source: 'user' };
+      return { ja: userHit.ja, en: userHit.en, verified: true, brandNo: null, source: 'user' };
+    }
+  } catch (e) {
+    console.warn('[Q10-Brand] 사용자 저장값 조회 실패:', e.message);
+  }
+
+  // 캐시 체크 (검증 상태도 함께 캐싱)
   if (DS.translationCache[ko] && DS.translationCacheEn[ko]) {
-    return { ja: DS.translationCache[ko], en: DS.translationCacheEn[ko] };
+    const cachedVerify = DS.translationVerifyCache?.[ko] || { verified: false, brandNo: null, source: 'ai' };
+    return { ja: DS.translationCache[ko], en: DS.translationCacheEn[ko], ...cachedVerify };
   }
 
   // ⭐ v2.5.1: brands.json 사전 검색 — AI 호출 전 정확 매칭 시도
@@ -17781,7 +19129,8 @@ async function translateBrandBoth(koBrand) {
       console.log(`[Q10-Brand] ✅ brands.json 우선 매칭: "${ko}" → JA:"${ja}" / EN:"${en}" (BrandNo: ${brandsHit.brandNo})`);
       DS.translationCache[ko] = ja;
       DS.translationCacheEn[ko] = en;
-      return { ja, en };
+      DS.translationVerifyCache[ko] = { verified: true, brandNo: brandsHit.brandNo, source: 'official' };
+      return { ja, en, verified: true, brandNo: brandsHit.brandNo, source: 'official' };
     }
   } catch (e) {
     console.warn('[Q10-Brand] brands.json 사전 검색 실패, AI 폴백:', e.message);
@@ -17869,16 +19218,25 @@ Respond ONLY with valid JSON. NO markdown fences, NO explanation:
 
   // ⭐ v2.5.1: AI 응답 후 brands.json 재검증
   //   AI가 추측한 영문명이 brands.json에 없으면 → 한국어 음역 후보 검색 → 더 정확한 영문명으로 교체
+  //   ⭐ 2026-07-29: 이 재검증에서 brands.json 매칭이 됐는지 여부를 verified/brandNo로 기록
+  let verified = false;
+  let brandNo = null;
   try {
     if (en) {
       const aiHit = await findBrandNo(en);
-      if (!aiHit) {
+      if (aiHit) {
+        // AI 추측이 brands.json과 그대로 일치 — 공식 표기 확인됨
+        verified = true;
+        brandNo = aiHit.brandNo;
+      } else {
         // AI 추측 실패 → 한국어 음역으로 후보 검색
         const koreanHit = await _findBrandByKorean(ko);
         if (koreanHit) {
           console.log(`[Q10-Brand] 🔄 AI 추측 "${en}" → brands.json 정정: "${koreanHit.en}" (BrandNo: ${koreanHit.brandNo})`);
           en = koreanHit.en;
           if (!ja || !/[ぁ-んァ-ン一-龯]/.test(ja)) ja = koreanHit.ja || ja;
+          verified = true;
+          brandNo = koreanHit.brandNo;
         }
       }
     }
@@ -17886,9 +19244,71 @@ Respond ONLY with valid JSON. NO markdown fences, NO explanation:
     console.warn('[Q10-Brand] AI 응답 검증 실패 (무시):', e.message);
   }
 
+  const source = verified ? 'official' : 'ai';
   if (ja) DS.translationCache[ko] = ja;
   if (en) DS.translationCacheEn[ko] = en;
-  return { ja, en };
+  DS.translationVerifyCache[ko] = { verified, brandNo, source };
+  return { ja, en, verified, brandNo, source };
+}
+
+// ⭐ 2026-07-29: 브랜드명 공식 표기 확인 상태를 화면에 표시 — 사장님 요청
+//   "브랜드사의 공식 표기를 반드시 확인하고 검토한 다음 표시할 수 있게 해달라"
+//   source: 'official'(brands.json 매칭) | 'user'(사장님이 직접 수정 후 저장) | 'ai'(AI 추정, 미확인)
+function _renderBrandVerifyStatus(verified, brandNo, source) {
+  const el = document.getElementById('brandJaVerifyStatus');
+  if (!el) return;
+  if (source === 'user') {
+    el.innerHTML = `<span style="color:var(--green,#1fd96a)">✅ 직접 확인 후 저장한 브랜드명입니다</span> <button type="button" class="brand-manual-edit-btn" style="background:transparent;border:none;color:var(--text3);font-size:10px;cursor:pointer;text-decoration:underline;padding:0;margin-left:4px">수정</button>`;
+  } else if (verified) {
+    el.innerHTML = `<span style="color:var(--green,#1fd96a)">✅ 큐텐 공식 브랜드로 확인됨${brandNo ? ` (BrandNo: ${escapeHtml(String(brandNo))})` : ''}</span>`;
+  } else {
+    el.innerHTML = `<span style="color:var(--orange,#ff7a2f)">⚠️ 공식 등록 정보를 찾지 못해 AI 추정치입니다 — 확인 후 </span><button type="button" class="brand-manual-edit-btn" style="background:transparent;border:none;color:var(--orange,#ff7a2f);font-size:11px;cursor:pointer;text-decoration:underline;font-weight:700;padding:0">✏️ 직접 수정해서 저장</button>`;
+  }
+  el.querySelector('.brand-manual-edit-btn')?.addEventListener('click', () => _showBrandManualEditForm());
+}
+
+// ⭐ 2026-07-29: 브랜드명 직접 수정 → 저장 인라인 폼.
+//   ⚠️ 크롬 확장은 패키지 안 data/brands.json 파일을 실행 중 고쳐 쓸 수 없어(읽기 전용 리소스),
+//   실제 저장은 chrome.storage.local(userBrandOverrides)에 한다 — 다음부터 같은 한국어 브랜드명은
+//   이 저장값을 brands.json보다도 먼저 사용한다(translateBrandBoth 참조).
+function _showBrandManualEditForm() {
+  const statusEl = document.getElementById('brandJaVerifyStatus');
+  // ★ 키는 기존 "🔒 브랜드 교정본" 자동저장(_saveBrandDict)과 동일 원칙 — 스캔된 진짜 한국어
+  //   브랜드(S.product.brand)를 우선 사용해야 다음 스캔에서도 같은 사전 항목으로 매칭된다.
+  const koBrand = (S.product?.brand || document.getElementById('designBrand')?.value || '').trim();
+  const jaEl = document.getElementById('designBrandJa');
+  const enEl = document.getElementById('designBrandEn');
+  if (!statusEl) return;
+  if (!koBrand) { toast('한국어 브랜드명을 먼저 입력해주세요', 'err'); return; }
+
+  statusEl.innerHTML = `
+    <div style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-top:2px">
+      <div style="font-size:10px;color:var(--text3);margin-bottom:6px">✏️ "${escapeHtml(koBrand)}"의 정확한 공식 브랜드명을 입력하고 저장하세요</div>
+      <div style="display:flex;gap:6px;margin-bottom:6px">
+        <input type="text" id="brandManualJa" value="${escapeHtml(jaEl?.value || '')}" placeholder="일본어(카타카나)" style="flex:1;min-width:0;background:var(--bg4);border:1px solid var(--border);border-radius:5px;padding:5px 8px;color:var(--text);font-size:11px">
+        <input type="text" id="brandManualEn" value="${escapeHtml(enEl?.value || '')}" placeholder="영문" style="flex:1;min-width:0;background:var(--bg4);border:1px solid var(--border);border-radius:5px;padding:5px 8px;color:var(--text);font-size:11px">
+      </div>
+      <div style="display:flex;gap:6px;justify-content:flex-end">
+        <button type="button" id="brandManualCancel" style="background:transparent;border:1px solid var(--border);color:var(--text3);padding:4px 10px;border-radius:5px;font-size:10px;cursor:pointer">취소</button>
+        <button type="button" id="brandManualSave" style="background:var(--green,#1fd96a);border:none;color:#0d0d14;font-weight:700;padding:4px 12px;border-radius:5px;font-size:10px;cursor:pointer">💾 저장</button>
+      </div>
+    </div>`;
+
+  document.getElementById('brandManualCancel')?.addEventListener('click', () => {
+    const cached = DS.translationVerifyCache?.[koBrand] || { verified: false, brandNo: null, source: 'ai' };
+    _renderBrandVerifyStatus(cached.verified, cached.brandNo, cached.source);
+  });
+  document.getElementById('brandManualSave')?.addEventListener('click', async () => {
+    const ja = document.getElementById('brandManualJa')?.value?.trim() || '';
+    const en = document.getElementById('brandManualEn')?.value?.trim() || '';
+    if (!ja && !en) { toast('일본어 또는 영문 브랜드명을 입력해주세요', 'err'); return; }
+    const ok = await _saveUserBrandOverride(koBrand, ja, en);
+    if (!ok) { toast('❌ 저장 실패', 'err'); return; }
+    if (jaEl) { jaEl.value = ja; jaEl.dataset.manual = '1'; }
+    if (enEl) { enEl.value = en; enEl.dataset.manual = '1'; }
+    _renderBrandVerifyStatus(true, null, 'user');
+    toast('💾 브랜드명 저장 완료 — 다음부터 이 브랜드명은 자동으로 이 값을 씁니다', 'ok');
+  });
 }
 
 // 🇰🇷 → 🇯🇵 상품명 번역
@@ -18577,12 +19997,13 @@ async function doSyncTranslate(target, force = false) {
     if (target === 'brand') {
       // 브랜드 — JA + EN 동시 번역
       if (force) { delete DS.translationCache[koText]; delete DS.translationCacheEn[koText]; toast('🔄 캐시 무시, AI로 재번역 중...', 'ok'); }
-      const { ja, en } = await translateBrandBoth(koText);
+      const { ja, en, verified, brandNo, source } = await translateBrandBoth(koText);
       const jaEl = document.getElementById('designBrandJa');
       const enEl = document.getElementById('designBrandEn');
       if (jaEl && (!jaEl.dataset.manual || force)) { jaEl.value = ja; jaEl.dataset.manual = ''; }
       if (enEl && (!enEl.dataset.manual || force)) { enEl.value = en; enEl.dataset.manual = ''; }
-      toast(`✅ 브랜드 번역: JA "${ja}" / EN "${en}"`, 'ok');
+      _renderBrandVerifyStatus(verified, brandNo, source);
+      toast(`✅ 브랜드 번역: JA "${ja}" / EN "${en}"${verified ? ' (공식 확인됨)' : ' (AI 추정 — 확인 필요)'}`, verified ? 'ok' : '');
     } else if (target === 'brandEn') {
       // 영문 브랜드만 (재추출)
       if (force) delete DS.translationCacheEn[koText];
@@ -18648,13 +20069,14 @@ async function doTranslateAll() {
       step++;
       prog(Math.round((step / total) * 90), '브랜드명 번역 중...', '🇰🇷→🇯🇵 + 🇰🇷→🇬🇧');
       try {
-        const { ja, en } = await translateBrandBoth(koBrand);
+        const { ja, en, verified, brandNo, source } = await translateBrandBoth(koBrand);
         results.brandJa = ja;
         results.brandEn = en;
         const jaEl = document.getElementById('designBrandJa');
         const enEl = document.getElementById('designBrandEn');
         if (jaEl) { jaEl.value = ja; jaEl.dataset.manual = ''; }
         if (enEl) { enEl.value = en; enEl.dataset.manual = ''; }
+        _renderBrandVerifyStatus(verified, brandNo, source);
       } catch (e) {
         console.warn('[Q10-TranslateAll] 브랜드 번역 실패:', e.message);
       }
@@ -18728,9 +20150,10 @@ function _scheduleAutoTranslate(kind, delay = 1000) {
         const needEn = enEl && !enEl.dataset.manual && !enEl.value.trim();
         if (!needJa && !needEn) return;
         try {
-          const { ja, en } = await translateBrandBoth(ko);
+          const { ja, en, verified, brandNo, source } = await translateBrandBoth(ko);
           if (needJa && ja) jaEl.value = ja;
           if (needEn && en) enEl.value = en;
+          _renderBrandVerifyStatus(verified, brandNo, source);
         } catch (e) { console.warn('[자동번역-브랜드] 실패:', e.message); }
       } else if (kind === 'title') {
         const koEl = document.getElementById('designTitle');
@@ -18939,14 +20362,54 @@ function renderLibPhrases(phrases) {
   });
 }
 
+// 🖼️ [2026-07-28 신규] AI 자동생성 실행 전, 저장된 로고가 2개 이상이면 어떤 로고를 쓸지 고르는 모달.
+//   저장된 로고가 0개면 null, 1개면 그 로고를 바로 반환(모달 없이) — 호출부(_runAiThumbGenFlow)에서 처리.
+function _showLogoPickerModal(logos) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.className = 'error-modal-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px';
+    overlay.innerHTML = `
+      <div style="background:var(--bg2);border:1px solid var(--border);border-radius:14px;padding:20px;max-width:420px;width:100%;max-height:90vh;overflow-y:auto;box-shadow:0 12px 48px rgba(0,0,0,.5)">
+        <div style="font-size:15px;font-weight:800;color:var(--text);margin-bottom:4px">🖼️ 이번 썸네일에 쓸 로고를 골라주세요</div>
+        <div style="font-size:11px;color:var(--text2);margin-bottom:14px">저장된 로고가 여러 개라 하나를 선택해야 해요</div>
+        <div id="logoPickGrid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px">
+          ${logos.map((logo, i) => `
+            <div class="logo-pick-opt" data-idx="${i}" title="${logo.name || ''}"
+              style="cursor:pointer;border:2px solid var(--border);border-radius:8px;padding:6px;background:var(--bg3);display:flex;align-items:center;justify-content:center;aspect-ratio:1">
+              <img src="${logo.dataUrl}" style="max-width:100%;max-height:100%;object-fit:contain">
+            </div>
+          `).join('')}
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end">
+          <button class="btn btn-ghost btn-sm" id="logoPickSkip">로고 없이 진행</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    overlay.querySelectorAll('.logo-pick-opt').forEach(el => {
+      el.addEventListener('click', () => {
+        const idx = Number(el.dataset.idx);
+        overlay.remove();
+        resolve(logos[idx]?.dataUrl || null);
+      });
+    });
+    overlay.querySelector('#logoPickSkip')?.addEventListener('click', () => {
+      overlay.remove();
+      resolve(null);
+    });
+  });
+}
+
 // ── 오버레이 추가 ───────────────────────
 // ── 오버레이 추가 (로고) ────────────────
-function addLogoOverlay(dataUrl) {
+function addLogoOverlay(dataUrl, pos) {
   if (!DS.thumbBaseRendered) { toast('썸네일을 먼저 생성해주세요', 'err'); return; }
   const id = 'ovl_' + Date.now();
+  // ⭐ 2026-07-28: pos가 주어지면(AI 커스텀 템플릿의 logoPos) 그 자리에, 없으면 기존 기본 위치(좌상단)에 배치
   DS.thumbOverlays.push({
     id, type: 'logo', src: dataUrl,
-    x: 50, y: 50, w: 120, h: 120,
+    x: pos?.x ?? 50, y: pos?.y ?? 50, w: pos?.w ?? 120, h: pos?.h ?? 120,
     rotation: 0, locked: false
   });
   DS.selectedOverlayId = id;
@@ -19089,7 +20552,7 @@ function renderOverlays() {
       // 🌑 누끼 그림자 (logo)
       const sh = _buildImgShadowFilter(ovl, scale);
       el.innerHTML = `<img src="${ovl.src}" alt=""${sh ? ` style="filter:${sh}"` : ''}>`;
-    } else if (ovl.type === 'product') {
+    } else if (ovl.type === 'product' || ovl.type === 'productExtra') {
       const ratio = ovl.origH / ovl.origW;
       const w = ovl.w || ovl.size;
       const h = ovl.h || (ovl.size * ratio);
@@ -19389,6 +20852,13 @@ function handleOverlayKeyboard(e) {
   if (!DS.selectedOverlayId) return;
   const tag = e.target.tagName?.toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  // ★ 2026-07-26: AI 상세페이지 "텍스트 수정" 모드(aiHtmlResult contenteditable) 버그 수정.
+  //   썸네일 편집기에서 오버레이를 한 번이라도 선택한 적이 있으면 DS.selectedOverlayId가 세션 내내
+  //   남아있는데, 이 핸들러가 contenteditable 여부를 체크 안 해서 텍스트 수정 중 Backspace/Delete/
+  //   방향키를 누르면 글자가 안 지워지고 대신 썸네일 오버레이가 삭제되거나 무시됐다(사장님 확인:
+  //   "수정모드엔 들어가는데 글자가 안 고쳐짐"). 이미 같은 패턴을 쓰는 다른 keydown 핸들러(Ctrl+Z ·
+  //   화살표 1px 이동)처럼 isContentEditable 체크 추가.
+  if (e.target?.isContentEditable) return;
 
   const ovl = DS.thumbOverlays.find(o => o.id === DS.selectedOverlayId);
   if (!ovl || ovl.locked) return;
@@ -19483,7 +20953,7 @@ function updateOverlayCtrl() {
   const sizeVal   = document.getElementById('thumbOverlaySizeVal');
   const isText = ovl.type === 'text';
   if (sizeInput) {
-    if (ovl.type === 'product') { sizeInput.min = '50'; sizeInput.max = '800'; }
+    if (ovl.type === 'product' || ovl.type === 'productExtra') { sizeInput.min = '50'; sizeInput.max = '800'; }
     else { sizeInput.min = '20'; sizeInput.max = '800'; }
     sizeInput.value = isText ? ovl.size : (ovl.w || ovl.size || 100);
     if (sizeVal) sizeVal.textContent = sizeInput.value;
@@ -19502,7 +20972,7 @@ function updateOverlayCtrl() {
   if (textRow) textRow.style.display = isText ? 'block' : 'none';
   if (shapeRow) shapeRow.style.display = ovl.type === 'shape' ? 'block' : 'none';
   // ★ 이미지/누끼 전용 그림자 컨트롤 (product, logo만 표시)
-  const isImage = ovl.type === 'product' || ovl.type === 'logo';
+  const isImage = ovl.type === 'product' || ovl.type === 'productExtra' || ovl.type === 'logo';
   if (imgRow) imgRow.style.display = isImage ? 'block' : 'none';
 
   if (isText) {
@@ -21059,7 +22529,18 @@ function renderDesignImgGrid() {
   if (!grid) return;
 
   const thumbs = S.product?.thumbnails || [];
-  if (thumbs.length === 0) {
+  // ⭐ 2026-07-30: A+B 기획상품이면 B(추가상품)의 썸네일도 선택 가능하게 그리드에 포함.
+  //   경량 스캔이라 썸네일 1장뿐이지만, "그냥 썸네일이라도" 가져와서 A와 구분되는
+  //   B/C.. 배지로 표시 — data-src에 원본 URL 그대로 넣어 selectDesignImage 재사용.
+  const comboExtras = (S.bundle?.combo?.enabled && S.bundle?.combo?.extras) || [];
+  const extraThumbs = comboExtras
+    .map((e, i) => ({ src: e.thumbnails?.[0], label: String.fromCharCode(66 + i), title: e.title || '' }))
+    .filter(x => x.src);
+
+  // ⭐ 2026-07-29: 헤더의 "(N장)" 표시가 항상 하드코딩된 "(1장)"으로 고정돼 있던 버그 수정
+  //   — 실제 스캔된 대표이미지 개수로 매번 갱신 (B/C 추가상품 썸네일도 합산)
+  { const _cnt = document.getElementById('designImgCountLabel'); if (_cnt) _cnt.textContent = `(${thumbs.length + extraThumbs.length}장)`; }
+  if (thumbs.length === 0 && extraThumbs.length === 0) {
     grid.innerHTML = '<div class="design-empty-hint">⬅️ 스캔 탭에서 상품을 먼저 스캔해주세요</div>';
     return;
   }
@@ -21075,6 +22556,17 @@ function renderDesignImgGrid() {
     slot.className = 'design-slot';
     slot.dataset.src = src;
     slot.innerHTML = `<span class="slot-num">${i+1}</span><img src="${src}" alt="" loading="lazy">`;
+    slot.querySelector('img').addEventListener('error', () => { slot.style.display = 'none'; });
+    slot.addEventListener('click', () => selectDesignImage(src, slot));
+    grid.appendChild(slot);
+  });
+
+  extraThumbs.forEach(({ src, label, title }) => {
+    const slot = document.createElement('div');
+    slot.className = 'design-slot';
+    slot.dataset.src = src;
+    slot.title = title ? `${label} 상품: ${title}` : `${label} 상품`;
+    slot.innerHTML = `<span class="slot-num" style="background:var(--blue,#3d9eff)">${label}</span><img src="${src}" alt="" loading="lazy">`;
     slot.querySelector('img').addEventListener('error', () => { slot.style.display = 'none'; });
     slot.addEventListener('click', () => selectDesignImage(src, slot));
     grid.appendChild(slot);
@@ -22512,6 +24004,238 @@ function _wrapTextForTemplate(ctx, text, maxWidth, fontSize) {
   return lines;
 }
 
+// 🖼️ [2026-07-26 신규] 파일 → {mimeType, base64} (callAIWithImages 입력 규격)
+function _fileToBase64Img(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (!m) { reject(new Error('이미지 변환 실패')); return; }
+      resolve({ mimeType: m[1], base64: m[2] });
+    };
+    reader.onerror = () => reject(new Error('파일 읽기 실패'));
+    reader.readAsDataURL(file);
+  });
+}
+
+// 🖼️ [2026-07-28 개편] "기존 9종 중 매칭"에서 "참고 썸네일 스타일을 그대로 본뜬 나만의 템플릿 직접 생성"으로 교체.
+//   사장님 요청: 그동안 만든 썸네일 5~10장을 넣으면 그 스타일(배경색·레이아웃·문구 배치)을 그대로 재현하고,
+//   글자는 실제 상품정보를 반영한 정확한 후킹카피로 AI가 직접 작성.
+//   숫자 검증 헬퍼 — AI가 캔버스(800x800) 밖 좌표나 이상한 값을 내놔도 안전한 범위로 강제
+function _clampNum(v, def, min, max) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return def;
+  return Math.min(max, Math.max(min, n));
+}
+function _sanitizeHex(v, def) {
+  return (typeof v === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(v.trim())) ? v.trim() : def;
+}
+
+async function _generateCustomThumbTemplate(files) {
+  const cfg = await new Promise(r => chrome.storage.local.get(
+    ['default_ai', 'dpApiKey_gemini', 'dpApiKey_gemini_paid', 'dpApiKey_groq', 'dpApiKey_claude', 'dpApiKey_chatgpt', 'dpApiKey_openrouter'], r));
+  const ai = cfg.default_ai || 'gemini';
+  const encKey = cfg['dpApiKey_' + ai];
+  if (!encKey) throw new Error('AI 키를 설정에서 입력하세요');
+  const apiKey = decryptKey(encKey);
+  if (!apiKey) throw new Error(`${ai} 키 복호화 실패`);
+
+  const images = [];
+  for (const f of files.slice(0, 6)) {   // 비전 호출 비용/토큰 고려해 최대 6장만 실제 전송
+    try { images.push(await _fileToBase64Img(f)); } catch (e) { console.warn('[Q10-AIThumb] 이미지 변환 실패:', e.message); }
+  }
+  if (!images.length) throw new Error('참고사진을 읽을 수 없습니다');
+
+  // ── 실제 상품 정보 수집 (후킹카피가 지어낸 말이 아니라 진짜 정보를 반영하도록) ──
+  const isJa = DS.lang === 'ja';
+  const p = S.product || {};
+  const ko = S.koDetail || {};
+  const feats = [];
+  const _collect = (n) => { if (!n) return; if (Array.isArray(n.items)) feats.push(...n.items); else if (typeof n === 'string') feats.push(n); if (n.headline) feats.push(n.headline); };
+  [ko.benefits, ko.ingredients, ko.texture, ko.howToUse].forEach(_collect);
+  const featTxt = feats.filter(Boolean).map(String).slice(0, 8).join(' / ');
+  const brandForPrompt = isJa ? (p.brandJa || p.brand || '') : (p.brand || '');
+  const titleForPrompt = isJa ? (S.jaDetail?.jaTitle || p.titleJa || p.title || '') : (p.title || '');
+  const capacityForPrompt = p.capacity || p.volume || '';
+  const priceForPrompt = S.selectedPrice?.priceJpy || '';
+
+  const prompt = `너는 이커머스 썸네일 디자인 전문가야. 아래 첨부된 이미지들(${images.length}장)은 셀러가 그동안 직접 만들어 온 자기 썸네일들이다.
+이 이미지들의 배경색, 강조색, 텍스트 위치(브랜드/제목/용량이 화면 어디쯤 배치되는지), 장식 도형, 전반적인 레이아웃 패턴을 분석해서
+"이 셀러의 스타일 그대로" 새 상품에 적용할 수 있는 템플릿을 800x800 캔버스 좌표계로 JSON으로 설계하라.
+
+[이번에 썸네일을 만들 실제 상품 정보]
+- 브랜드: ${brandForPrompt || '(없음)'}
+- 상품명: ${titleForPrompt || '(없음)'}
+- 용량/사이즈: ${capacityForPrompt || '(없음)'}
+- 판매가(참고, 엔화): ${priceForPrompt || '(없음)'}
+- 주요 특징: ${featTxt || '(없음)'}
+
+반드시 아래 JSON 스키마 그대로, 마크다운이나 설명 없이 순수 JSON 객체 하나만 출력하라:
+{
+  "bg": "#RRGGBB (참고 이미지들의 배경색과 최대한 비슷하게)",
+  "accent": "#RRGGBB (참고 이미지들의 포인트/강조색)",
+  "sub": "#RRGGBB (보조색)",
+  "productPos": {"x":0~500, "y":0~500, "size":200~450},
+  "logoPos": {"x":0~700, "y":0~700, "w":70~160, "h":70~160},
+  "textBlocks": [
+    {"type":"brand", "x":0~700, "y":0~780, "fontSize":20~40, "weight":700~900, "color":"#RRGGBB"},
+    {"type":"hook", "x":0~700, "y":0~780, "fontSize":20~40, "weight":800~900, "color":"#RRGGBB", "bgColor":"#RRGGBB 또는 생략(배경 없는 텍스트)", "text":"실제 상품정보에 기반한 후킹 카피 한 줄(15자 내외, 오타 절대 금지)"},
+    {"type":"title", "x":0~700, "y":0~780, "fontSize":24~40, "weight":700~900, "color":"#RRGGBB", "maxLines":1~2},
+    {"type":"capacity", "x":0~700, "y":0~780, "fontSize":18~28, "weight":700~900, "color":"#RRGGBB"}
+  ],
+  "decorations": [
+    {"type":"rect", "x":0~800, "y":0~800, "w":0~800, "h":0~800, "color":"#RRGGBB"},
+    {"type":"circle", "x":0~800, "y":0~800, "r":10~120, "color":"#RRGGBB"}
+  ]
+}
+
+규칙(반드시 지킬 것):
+1. "hook" 블록의 "text"는 위 [실제 상품 정보]에 있는 브랜드/상품명/특징만 근거로 자연스러운 ${isJa ? '일본어' : '한국어'} 후킹 카피를 작성할 것. 상품에 없는 사실을 지어내지 말고, 맞춤법·띄어쓰기 오타가 절대 없도록 두 번 검토해서 출력할 것.
+2. 좌표는 반드시 800x800 캔버스 안에 실제 글자/도형이 잘리지 않고 보이도록 배치할 것(참고 이미지의 레이아웃 비율을 그대로 따를 것).
+3. brand/title/capacity 블록의 text 내용은 만들지 마라(실제 데이터로 자동 치환됨) — 오직 위치/스타일만 설계.
+4. logoPos는 brand/title 텍스트와 겹치지 않는 빈 공간(보통 우상단이나 좌상단 구석)으로 잡을 것.
+5. 순수 JSON 객체만 출력 — 코드펜스(\`\`\`) 금지, 설명 문장 금지.`;
+
+  const raw = await callAIWithImages(prompt, apiKey, ai, images, 1500);
+  let parsed;
+  try {
+    const cleaned = String(raw || '').replace(/```json/gi, '').replace(/```/g, '').trim();
+    const m = cleaned.match(/\{[\s\S]*\}/);
+    if (!m) throw new Error('JSON 형식을 찾지 못함');
+    parsed = JSON.parse(m[0]);
+  } catch (e) {
+    console.error('[Q10-AIThumb] 스타일 분석 JSON 파싱 실패:', e.message, '| raw:', raw);
+    throw new Error('참고사진 스타일 분석에 실패했습니다 — 다시 시도해주세요');
+  }
+
+  // ── 검증 + 안전 범위 강제 (AI가 캔버스 밖 좌표·이상한 색상을 내놔도 렌더링이 깨지지 않도록) ──
+  const bg = _sanitizeHex(parsed.bg, '#FFFFFF');
+  const accent = _sanitizeHex(parsed.accent, '#222222');
+  const sub = _sanitizeHex(parsed.sub, '#888888');
+  const productPos = {
+    x: _clampNum(parsed.productPos?.x, 250, 0, 500),
+    y: _clampNum(parsed.productPos?.y, 260, 0, 500),
+    size: _clampNum(parsed.productPos?.size, 350, 200, 450),
+  };
+  const logoPos = {
+    x: _clampNum(parsed.logoPos?.x, 630, 0, 700),
+    y: _clampNum(parsed.logoPos?.y, 40, 0, 700),
+    w: _clampNum(parsed.logoPos?.w, 110, 70, 160),
+    h: _clampNum(parsed.logoPos?.h, 110, 70, 160),
+  };
+  const allowedTypes = new Set(['brand', 'title', 'capacity', 'hook']);
+  let textBlocks = Array.isArray(parsed.textBlocks) ? parsed.textBlocks
+    .filter(b => b && allowedTypes.has(b.type))
+    .map(b => {
+      const out = {
+        type: b.type,
+        x: _clampNum(b.x, 50, 0, 750),
+        y: _clampNum(b.y, 600, 0, 780),
+        fontSize: _clampNum(b.fontSize, 28, 14, 56),
+        weight: _clampNum(b.weight, 800, 400, 900),
+        color: _sanitizeHex(b.color, accent),
+        maxLines: b.maxLines ? _clampNum(b.maxLines, 2, 1, 3) : undefined,
+      };
+      if (b.type === 'hook') {
+        out.text = String(b.text || '').trim().slice(0, 40);
+        if (b.bgColor) out.bgColor = _sanitizeHex(b.bgColor, null) || undefined;
+      }
+      return out;
+    }) : [];
+  // hook 텍스트가 비어있으면(AI가 규칙을 놓친 경우) 그 블록은 버림 — 빈 말풍선 방지
+  textBlocks = textBlocks.filter(b => b.type !== 'hook' || b.text);
+  // title 블록이 하나도 없으면 기본값으로 보강(상품명이 아예 안 보이는 사고 방지)
+  if (!textBlocks.some(b => b.type === 'title')) {
+    textBlocks.push({ type: 'title', x: 50, y: 620, fontSize: 32, weight: 800, color: accent, maxLines: 2 });
+  }
+  const allowedDecoTypes = new Set(['rect', 'circle']);
+  const decorations = Array.isArray(parsed.decorations) ? parsed.decorations
+    .filter(d => d && allowedDecoTypes.has(d.type))
+    .slice(0, 6)
+    .map(d => d.type === 'rect'
+      ? { type: 'rect', x: _clampNum(d.x, 0, 0, 800), y: _clampNum(d.y, 0, 0, 800), w: _clampNum(d.w, 800, 0, 800), h: _clampNum(d.h, 6, 0, 800), color: _sanitizeHex(d.color, accent) }
+      : { type: 'circle', x: _clampNum(d.x, 400, 0, 800), y: _clampNum(d.y, 400, 0, 800), r: _clampNum(d.r, 40, 10, 120), color: _sanitizeHex(d.color, accent) }
+    ) : [];
+
+  return {
+    id: 'custom_ai', name: '내 스타일', nameJa: 'マイスタイル', icon: '✨',
+    bg, accent, sub, desc: '참고 썸네일 기반 커스텀',
+    productPos, logoPos, textBlocks, decorations,
+  };
+}
+
+// 🖼️ [2026-07-28 신규] 참고 썸네일 분석 결과("내 스타일")를 저장 — 다음부터는 재업로드 없이 재사용.
+//   사장님 요청: "처음에 10개 업로드했으면 다음엔 또 업로드 안 해도 되게 기억해달라"
+function _saveThumbStyleProfile(template) {
+  chrome.storage.local.set({ thumbStyleProfile: { template, savedAt: Date.now() } }, () => {
+    if (chrome.runtime.lastError) { console.warn('[Q10-AIThumb] 스타일 저장 실패:', chrome.runtime.lastError.message); return; }
+    _refreshSavedStyleButton();
+  });
+}
+
+// 저장된 스타일 버튼 표시 여부 갱신 — 저장된 스타일이 있을 때만 보이게 함
+function _refreshSavedStyleButton() {
+  const btn = document.getElementById('btnAiThumbGenSaved');
+  if (!btn) return;
+  chrome.storage.local.get(['thumbStyleProfile'], (d) => {
+    if (chrome.runtime.lastError) return;
+    const saved = d.thumbStyleProfile;
+    if (saved?.template) {
+      const dateStr = saved.savedAt ? new Date(saved.savedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) : '';
+      btn.style.display = '';
+      btn.dataset.origLabel = `💾 저장된 내 스타일로 바로 생성${dateStr ? ` (${dateStr} 분석)` : ''}`;
+      btn.textContent = btn.dataset.origLabel;
+    } else {
+      btn.style.display = 'none';
+    }
+  });
+}
+
+// 저장된 스타일의 레이아웃(배경·좌표·장식)은 그대로 두고, hook 문구만 "이번" 실제 상품정보로 새로 작성.
+//   이미지 재분석이 필요 없으므로 비전 호출 없이 텍스트 전용 AI 호출 1번만 함(빠르고 저렴).
+async function _fillHookTextForSavedStyle(savedTemplate) {
+  const cfg = await new Promise(r => chrome.storage.local.get(
+    ['default_ai', 'dpApiKey_gemini', 'dpApiKey_gemini_paid', 'dpApiKey_groq', 'dpApiKey_claude', 'dpApiKey_chatgpt', 'dpApiKey_openrouter'], r));
+  const ai = cfg.default_ai || 'gemini';
+  const encKey = cfg['dpApiKey_' + ai];
+  if (!encKey) throw new Error('AI 키를 설정에서 입력하세요');
+  const apiKey = decryptKey(encKey);
+  if (!apiKey) throw new Error(`${ai} 키 복호화 실패`);
+
+  const isJa = DS.lang === 'ja';
+  const p = S.product || {};
+  const ko = S.koDetail || {};
+  const feats = [];
+  const _collect = (n) => { if (!n) return; if (Array.isArray(n.items)) feats.push(...n.items); else if (typeof n === 'string') feats.push(n); if (n.headline) feats.push(n.headline); };
+  [ko.benefits, ko.ingredients, ko.texture, ko.howToUse].forEach(_collect);
+  const featTxt = feats.filter(Boolean).map(String).slice(0, 8).join(' / ');
+  const brandForPrompt = isJa ? (p.brandJa || p.brand || '') : (p.brand || '');
+  const titleForPrompt = isJa ? (S.jaDetail?.jaTitle || p.titleJa || p.title || '') : (p.title || '');
+  const capacityForPrompt = p.capacity || p.volume || '';
+  const priceForPrompt = S.selectedPrice?.priceJpy || '';
+
+  const hasHookBlock = (savedTemplate.textBlocks || []).some(b => b.type === 'hook');
+  const filled = JSON.parse(JSON.stringify(savedTemplate));
+  if (!hasHookBlock) return filled;   // 예전에 저장된 스타일(hook 없음)이면 그대로 반환
+
+  const prompt = `너는 이커머스 썸네일 카피라이터야. 아래 [실제 상품 정보]만 근거로 ${isJa ? '일본어' : '한국어'} 후킹 카피 한 줄(15자 내외)을 작성하라.
+지어낸 사실을 넣지 말고, 맞춤법·띄어쓰기 오타가 없도록 두 번 검토해서 출력할 것. 다른 설명이나 따옴표 없이 카피 문장 하나만 출력하라.
+
+[실제 상품 정보]
+- 브랜드: ${brandForPrompt || '(없음)'}
+- 상품명: ${titleForPrompt || '(없음)'}
+- 용량/사이즈: ${capacityForPrompt || '(없음)'}
+- 판매가(참고, 엔화): ${priceForPrompt || '(없음)'}
+- 주요 특징: ${featTxt || '(없음)'}`;
+
+  const raw = await callAI(prompt, apiKey, ai, 80);
+  const hookText = String(raw || '').replace(/^["'『「]+|["'』」]+$/g, '').trim().slice(0, 40);
+
+  filled.textBlocks = (filled.textBlocks || []).map(b => (b.type === 'hook') ? { ...b, text: hookText || b.text || '' } : b);
+  return filled;
+}
+
 // ── 🎨 템플릿 적용 핵심 함수 ──
 //   템플릿 ID + 상품 정보 → 캔버스 자동 렌더링 + 오버레이 생성
 async function applyThumbnailTemplate(templateId, options = {}) {
@@ -22520,7 +24244,9 @@ async function applyThumbnailTemplate(templateId, options = {}) {
     return;
   }
 
-  const template = THUMB_TEMPLATES[templateId];
+  // ⭐ 2026-07-28: templateId에 문자열(id) 대신 커스텀 템플릿 객체를 직접 넘길 수도 있음
+  //   (참고 썸네일 분석으로 즉석 생성한 템플릿은 THUMB_TEMPLATES 레지스트리에 없음)
+  const template = (templateId && typeof templateId === 'object') ? templateId : THUMB_TEMPLATES[templateId];
   if (!template) {
     toast(`❌ 템플릿 "${templateId}" 없음`, 'err');
     return;
@@ -22628,6 +24354,56 @@ async function applyThumbnailTemplate(templateId, options = {}) {
     };
     DS.thumbOverlays.push(productOverlay);
 
+    // 5-1b) [2026-07-28 신규] A+B(+C...) 기획상품이면, 구성품(B/C..) 누끼도 하나의 기획상품처럼
+    //   함께 보이도록 작은 보조 이미지로 추가. 사장님 보고: "A상품 이미지만 들어오고 B상품은 안 보임".
+    //   구성품은 경량 스캔이라 썸네일 1장만 있음(_scanComboItem, thumbnails.slice(0,1)) — 그 1장을 사용.
+    try {
+      const comboExtras = (S.bundle?.combo?.enabled && Array.isArray(S.bundle.combo.extras)) ? S.bundle.combo.extras : [];
+      for (let i = 0; i < comboExtras.length; i++) {
+        const ex = comboExtras[i];
+        const exUrl = (ex?.thumbnails || [])[0];
+        if (!exUrl) continue;
+        const exDataUrl = await urlToDataUrl(exUrl);
+        if (!exDataUrl) { console.warn('[Q10-Design] 구성품 이미지 로드 실패:', exUrl); continue; }
+        const exImg = await loadImage(exDataUrl);
+        // 메인(A) 상품 우하단에 점점 작아지며 겹치도록 배치(전형적인 "듀오/세트" 구성)
+        const scaleFactor = Math.max(0.35, 0.55 - i * 0.08);
+        const exSize = Math.round(prodSize * scaleFactor);
+        const rawX = template.productPos.x + prodSize * (0.45 + i * 0.15);
+        const rawY = template.productPos.y + prodSize * (0.45 + i * 0.15);
+        DS.thumbOverlays.push({
+          id: `product_extra_${i}`,
+          type: 'productExtra',
+          src: exDataUrl,
+          x: _clampNum(rawX, rawX, 0, 800 - exSize),
+          y: _clampNum(rawY, rawY, 0, 800 - exSize),
+          size: exSize,
+          origW: exImg.width,
+          origH: exImg.height,
+        });
+      }
+      // 구성품이 1개 이상 추가됐으면 A/B 사이에 "+" 배지를 넣어 한눈에 "세트"임을 알아보게 함
+      if (comboExtras.length && comboExtras[0]?.thumbnails?.[0]) {
+        const midX = template.productPos.x + prodSize * 0.42;
+        const midY = template.productPos.y + prodSize * 0.42;
+        DS.thumbOverlays.push({
+          id: 'combo_plus_badge',
+          type: 'text',
+          text: '+',
+          x: _clampNum(midX, midX, 0, 760),
+          y: _clampNum(midY, midY, 0, 760),
+          size: 30,
+          weight: 900,
+          color: '#FFFFFF',
+          bgColor: template.accent || '#FF3B3B',
+          font: 'Noto Sans JP',
+          align: 'left',
+        });
+      }
+    } catch (e) {
+      console.warn('[Q10-Design] 기획세트 보조 이미지 합성 중 오류(무시하고 메인 상품만 표시):', e.message);
+    }
+
     // 5-2) 텍스트 블록들 추가
     // ⭐ v2.5.7: badge 타입 (NATURAL, MODERN, PREMIUM 등 템플릿명 뱃지) 스킵
     //   사용자 보고: "NATURAL은 템플릿일 뿐인데 굳이 텍스트로 안 써도 됨"
@@ -22640,8 +24416,28 @@ async function applyThumbnailTemplate(templateId, options = {}) {
       if (block.type === 'brand') text = brand;
       else if (block.type === 'title') text = title;
       else if (block.type === 'capacity') text = capacity;
+      else if (block.type === 'hook') text = block.text || '';   // ⭐ 2026-07-28: AI가 실제 상품정보 기반으로 직접 쓴 후킹카피
 
       if (!text) continue;
+
+      // ⭐ 2026-07-28: hook에 배경색이 지정돼 있으면 뱃지처럼 단일 라인 + 배경 pill로 렌더
+      if (block.type === 'hook' && block.bgColor) {
+        DS.thumbOverlays.push({
+          id: `tpl_hook_${Date.now()}_${Math.random().toString(36).slice(2,5)}`,
+          type: 'text',
+          text: text,
+          x: block.x,
+          y: block.y,
+          size: block.fontSize,
+          weight: block.weight,
+          color: block.color,
+          bgColor: block.bgColor,
+          font: 'Noto Sans JP',
+          align: 'left',
+          letterSpacing: block.spacing || 1
+        });
+        continue;
+      }
 
       // ⭐ 뱃지(badge): 단일 라인 + 배경 + 둥근 모서리, 줄바꿈 안 함
       if (block.type === 'badge') {
@@ -22697,9 +24493,13 @@ async function applyThumbnailTemplate(templateId, options = {}) {
     renderOverlays();
     updateOverlayCtrl();
 
-    // 활성 템플릿 표시
-    DS.activeTemplate = templateId;
-    _highlightActiveTemplate(templateId);
+    // 활성 템플릿 표시 (문자열 id일 때만 — 커스텀 객체 템플릿은 갤러리에 등록돼 있지 않으므로 하이라이트 스킵)
+    if (typeof templateId === 'string') {
+      DS.activeTemplate = templateId;
+      _highlightActiveTemplate(templateId);
+    } else {
+      DS.activeTemplate = template.id || 'custom_ai';
+    }
 
     toast(`✅ "${template.name}" 템플릿 적용 완료!`, 'ok');
     loadDesignLibrary();
@@ -22843,6 +24643,195 @@ async function doGenerateThumbImage() {
   }
 }
 
+// 🎨 [2026-08-10 신규] 후킹 카피 간소화 생성 — _fillHookTextForSavedStyle과 달리 savedTemplate(참고사진
+//   분석 결과) 없이 상품 정보만으로 바로 한 줄 카피를 뽑는다. AI 키가 없거나 호출이 실패하면 예외를
+//   던지지 않고 빈 문자열을 반환한다 — 호출부(doGenerateAutoThumb)가 상품명으로 조용히 대체한다
+//   (요청사항: "후킹 또는 상품명"이므로 AI 실패가 전체 자동생성을 막으면 안 됨).
+async function _generateSimpleHookText() {
+  const cfg = await new Promise(r => chrome.storage.local.get(
+    ['default_ai', 'dpApiKey_gemini', 'dpApiKey_gemini_paid', 'dpApiKey_groq', 'dpApiKey_claude', 'dpApiKey_chatgpt', 'dpApiKey_openrouter'], r));
+  const ai = cfg.default_ai || 'gemini';
+  const encKey = cfg['dpApiKey_' + ai];
+  if (!encKey) return '';
+  const apiKey = decryptKey(encKey);
+  if (!apiKey) return '';
+
+  const isJa = DS.lang === 'ja';
+  const p = S.product || {};
+  const ko = S.koDetail || {};
+  const feats = [];
+  const _collect = (n) => { if (!n) return; if (Array.isArray(n.items)) feats.push(...n.items); else if (typeof n === 'string') feats.push(n); if (n.headline) feats.push(n.headline); };
+  [ko.benefits, ko.ingredients, ko.texture, ko.howToUse].forEach(_collect);
+  const featTxt = feats.filter(Boolean).map(String).slice(0, 8).join(' / ');
+  const brandForPrompt = isJa ? (p.brandJa || p.brand || '') : (p.brand || '');
+  const titleForPrompt = isJa ? (S.jaDetail?.jaTitle || p.titleJa || p.title || '') : (p.title || '');
+  const capacityForPrompt = p.capacity || p.volume || '';
+
+  const prompt = `너는 이커머스 썸네일 카피라이터야. 아래 [실제 상품 정보]만 근거로 ${isJa ? '일본어' : '한국어'} 후킹 카피 한 줄(15자 내외)을 작성하라.
+지어낸 사실을 넣지 말고, 맞춤법·띄어쓰기 오타가 없도록 두 번 검토해서 출력할 것. 다른 설명이나 따옴표 없이 카피 문장 하나만 출력하라.
+
+[실제 상품 정보]
+- 브랜드: ${brandForPrompt || '(없음)'}
+- 상품명: ${titleForPrompt || '(없음)'}
+- 용량/사이즈: ${capacityForPrompt || '(없음)'}
+- 주요 특징: ${featTxt || '(없음)'}`;
+
+  try {
+    const raw = await callAI(prompt, apiKey, ai, 80);
+    return String(raw || '').replace(/^["'『「]+|["'』」]+$/g, '').trim().slice(0, 22);
+  } catch (e) {
+    console.warn('[Q10-AutoThumb] 후킹 카피 AI 호출 실패:', e.message);
+    return '';
+  }
+}
+
+// 🎨 [2026-08-10 신규] 컬러 테두리 프레임 — 배경은 흰색 그대로 두고 가장자리에 얇은 라운드 테두리만 레이어.
+//   (전체 배경을 색으로 채우지 않는 이유: 모바일 목록에서 여러 흰 배경 썸네일 사이에 있을 때
+//    과한 색면보다 "얇은 컬러 라인"이 상품 자체를 가리지 않으면서도 눈에 띔 — 요청사항 그대로 반영)
+function drawColorBorderFrame(ctx, W, H, hex) {
+  const inset = 22;          // 캔버스 가장자리에서 테두리까지 여백
+  const strokeW = 14;        // 테두리 두께 (모바일 축소 시에도 보이도록 두껍게)
+  const radius = 36;
+  ctx.save();
+  ctx.strokeStyle = hex;
+  ctx.lineWidth = strokeW;
+  roundRect(ctx, inset + strokeW / 2, inset + strokeW / 2, W - (inset + strokeW / 2) * 2, H - (inset + strokeW / 2) * 2, radius);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// ✨ [2026-08-10 통합] 자동 썸네일 생성 — "내 스타일로 자동생성"(참고사진 스타일 복제) +
+//   "컬러 테두리 자동생성"을 사장님 요청대로 하나의 원클릭 파이프라인으로 병합:
+//   ① 누끼 확인(선택된 이미지에 배경 제거가 안 돼 있으면 지금 자동으로 처리)
+//   ② 색상 분석 → 흰 배경에 어울리는 톤으로 보정한 컬러 테두리
+//   ③ 상품을 모바일 목록에서도 크게 보이도록 배치
+//   ④ 저장된 로고 자동 배치(0개=생략/1개=자동/2개 이상=선택 모달, 기존 관행 재사용)
+//   ⑤ AI 후킹 카피 자동 생성(실패·키 없음 시 상품명으로 조용히 대체 — 절대 전체를 막지 않음)
+//   기존 doGenerateThumbImage와 동일한 오버레이 파이프라인이라 생성 후에도 그대로 드래그·
+//   리사이즈·재편집이 가능하고, 기존 다운로드 버튼도 그대로 쓸 수 있다.
+async function doGenerateAutoThumb() {
+  if (!DS.selectedUrl) { toast('먼저 위에서 상품 이미지를 선택해주세요', 'err'); return; }
+  const statusEl = document.getElementById('aiThumbGenStatus');
+
+  showLoading('✨ 자동 썸네일 생성 중...', 10, '누끼 확인 중');
+  try {
+    await document.fonts.ready;
+
+    // ① 누끼 확인 — 이미 배경 제거된 이미지가 없으면 지금 자동으로 처리한다.
+    //   실패해도 전체 자동생성을 막지 않고 원본 이미지로 계속 진행(경고만 콘솔에 남김).
+    if (!DS.removedBgUrl) {
+      if (statusEl) statusEl.textContent = '✂️ 누끼(배경 제거) 처리 중...';
+      prog(20, '배경 제거 중...');
+      try {
+        const bgBlob = await removeBgWithFallback(DS.selectedUrl, (msg) => { if (statusEl) statusEl.textContent = msg; });
+        DS.removedBgUrl = URL.createObjectURL(bgBlob);
+        const preview = document.getElementById('designPreviewImg');
+        if (preview) preview.src = DS.removedBgUrl;
+      } catch (e) {
+        console.warn('[Q10-AutoThumb] 배경 제거 실패 — 원본 이미지로 계속 진행:', e.message);
+      }
+    }
+
+    const productImgUrl = DS.removedBgUrl || DS.selectedUrl;
+    const productDataUrl = await urlToDataUrl(productImgUrl);
+    if (!productDataUrl) throw new Error("상품 이미지를 로드할 수 없습니다.\n\n원인:\n• 이미지 URL이 차단됨 (CORS)\n• 다른 이미지를 선택하거나 직접 업로드해주세요\n\n실패 URL: " + (productImgUrl || "").slice(0, 80));
+
+    // ② 색상 분석 → 테두리 컬러
+    prog(35, '색상 분석 중...');
+    if (statusEl) statusEl.textContent = '🎨 색상 분석 중...';
+    const dominantHex = await extractDominantColor(productImgUrl);
+    const borderHex = _pickMobileBorderColor(dominantHex);
+
+    // 캔버스 베이스: 흰 배경 + 컬러 테두리 (요청사항 — 전체 색면 아님, 테두리만)
+    prog(50, '캔버스 합성 중...');
+    const canvas = document.getElementById('thumbCanvas');
+    const ctx = canvas.getContext('2d');
+    const W = 800, H = 800;
+    canvas.width = W; canvas.height = H;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, H);
+    drawColorBorderFrame(ctx, W, H, borderHex);
+
+    DS.thumbBaseDataUrl = canvas.toDataURL('image/png');
+    DS.thumbBaseRendered = true;
+
+    if (typeof updateRegProductSummary === 'function') {
+      try { updateRegProductSummary(); } catch (e) { console.warn('[Q10-Design] updateRegProductSummary 실패:', e.message); }
+    }
+
+    // ③ 상품 오버레이 — 로고·후킹 문구가 함께 들어가므로 테두리 단독 버전(82%)보다 살짝 작게(70%),
+    //   상단에 문구가 들어갈 여유 공간을 두기 위해 중심을 약간 아래로 내림.
+    DS.thumbOverlays = DS.thumbOverlays.filter(o => o.type !== 'product');  // 재생성 시 중복 방지
+    const prodImg = await loadImage(productDataUrl);
+    const initSize = Math.round(Math.min(prodImg.width, prodImg.height) * 0.70 * (W / Math.max(prodImg.width, prodImg.height)));
+    const productOverlay = {
+      id: 'product_main', type: 'product', src: productDataUrl,
+      x: Math.round((W - initSize) / 2),
+      y: Math.min(H - initSize, Math.round((H - initSize) / 2) + 40),
+      size: initSize, origW: prodImg.width, origH: prodImg.height,
+    };
+    DS.thumbOverlays.unshift(productOverlay);
+    DS.selectedOverlayId = productOverlay.id;
+
+    document.getElementById('designResult').style.display = 'block';
+    document.getElementById('designThumbResult').style.display = 'block';
+    renderOverlays();
+    updateOverlayCtrl();
+
+    // ④ 로고 자동 배치 — 저장된 로고 0/1/2개 이상 분기는 기존 "내 스타일로 자동생성" 관행 그대로 재사용
+    prog(65, '로고 확인 중...');
+    const { logoLibrary } = await new Promise(r => chrome.storage.local.get(['logoLibrary'], r));
+    const logos = logoLibrary || [];
+    let chosenLogoDataUrl = null;
+    if (logos.length === 1) {
+      chosenLogoDataUrl = logos[0].dataUrl;
+    } else if (logos.length > 1) {
+      if (statusEl) statusEl.textContent = '🖼️ 로고 선택 대기 중...';
+      chosenLogoDataUrl = await _showLogoPickerModal(logos);
+    }
+    if (chosenLogoDataUrl) addLogoOverlay(chosenLogoDataUrl, { x: 40, y: 40, w: 110, h: 110 });
+
+    // ⑤ 후킹 카피 자동 생성 — 실패/키 없음이면 상품명으로 대체(요청사항: "후킹 또는 상품명")
+    prog(82, '후킹 카피 작성 중...');
+    if (statusEl) statusEl.textContent = '✍️ 후킹 카피 작성 중...';
+    let hookText = '';
+    try { hookText = await _generateSimpleHookText(); } catch (e) { console.warn('[Q10-AutoThumb] 후킹 카피 생성 실패:', e.message); }
+    if (!hookText) {
+      const isJa = DS.lang === 'ja';
+      const p = S.product || {};
+      const fallback = (isJa ? (S.jaDetail?.jaTitle || p.titleJa || p.title) : p.title) || '';
+      hookText = String(fallback).slice(0, 22);
+    }
+    if (hookText) {
+      const tid = 'ovl_' + Date.now();
+      DS.thumbOverlays.push({
+        id: tid, type: 'text', text: hookText,
+        x: 56, y: 46, size: 44,
+        color: '#1a1a2e', bgColor: null,
+        strokeColor: '#ffffff', strokeWidth: 6,
+        font: 'Noto Sans JP', weight: 900, align: 'left',
+        rotation: 0, locked: false,
+      });
+      DS.selectedOverlayId = tid;
+      saveRecentText(hookText);
+    }
+    renderOverlays();
+    updateOverlayCtrl();
+
+    prog(100, '완료!'); await wait(200); hideLoading();
+
+    if (statusEl) {
+      statusEl.innerHTML = `✨ 자동 생성 완료 — 컬러 <b style="color:${borderHex}">${borderHex}</b> 테두리 · `
+        + `${chosenLogoDataUrl ? '로고 적용됨' : '저장된 로고 없음(로고 라이브러리에 추가하면 다음부터 자동 적용됩니다)'} · `
+        + `문구: "${hookText || '(없음)'}"。 마음에 안 드는 부분은 캔버스에서 드래그·리사이즈로 조정하세요.`;
+    }
+    toast(`✅ 자동 썸네일 생성 완료 (${borderHex})`, 'ok');
+    loadDesignLibrary();
+  } catch (e) {
+    hideLoading(); showErrorModal(e.message);
+  }
+}
+
 // ── 썸네일 다운로드 (오버레이 포함 합성) ─────
 // 도형을 캔버스에 그리기 (다운로드/Photoroom·Figma 전송용)
 function drawShapeOnCanvas(ctx, ovl) {
@@ -22920,7 +24909,7 @@ async function downloadThumbWithOverlays(prefix) {
 
     // 오버레이 (z-order: product → shape → logo → text)
     const sortedOverlays = [...DS.thumbOverlays].sort((a, b) => {
-      const order = { product: 0, shape: 1, logo: 2, text: 3 };
+      const order = { product: 0, productExtra: 0, shape: 1, logo: 2, text: 3 };
       return (order[a.type] ?? 4) - (order[b.type] ?? 4);
     });
     for (const ovl of sortedOverlays) {
@@ -22928,7 +24917,7 @@ async function downloadThumbWithOverlays(prefix) {
 
       // 회전이 있으면: 오버레이 중심 기준으로 회전
       const w = ovl.w || ovl.size;
-      const h = (ovl.type === 'product')
+      const h = (ovl.type === 'product' || ovl.type === 'productExtra')
         ? (ovl.h || (ovl.size * (ovl.origH / ovl.origW)))
         : (ovl.h || ovl.size);
 
@@ -22941,7 +24930,7 @@ async function downloadThumbWithOverlays(prefix) {
       }
 
       try {
-        if (ovl.type === 'product' || ovl.type === 'logo') {
+        if (ovl.type === 'product' || ovl.type === 'productExtra' || ovl.type === 'logo') {
           const img = await loadImage(ovl.src);
           // 🌑 누끼 그림자 적용 (Canvas shadow*) — 알파 채널 따라 자연스러운 그림자
           if (ovl.imgShadow) {
@@ -25099,7 +27088,14 @@ async function refreshQ10ShippingGroups() {
       return;
     }
 
-    _renderShippingDropdown(items);
+    // ⭐ 2026-07-27 긴급수정: 여기서 selectedNo를 안 넘겨서 드롭다운을 다시 그릴 때마다
+    //   사용자가 방금 선택한 배송 템플릿이 빈 값("— 배송 템플릿 미선택 —")으로 리셋되던 버그.
+    //   (배송비를 분명히 선택하고 등록해도 무료배송으로 등록되는 원인 중 하나 — 재추출 직후
+    //   빈 선택 → 아래 추천 자동선택 로직이 무료 코드를 1순위로 골라 조용히 채워버림)
+    const _keepSel = document.getElementById('q10ShippingSelect')?.value
+      || (await chrome.storage.local.get('q10_selected_shipping')).q10_selected_shipping
+      || '';
+    _renderShippingDropdown(items, _keepSel);
     toast(`✅ ${items.length}개 배송비 코드 추출됨`, 'ok');
     if (status) status.textContent = `✅ ${items.length}개 코드 (${new Date().toLocaleTimeString('ko-KR')} 기준)`;
 
@@ -25560,17 +27556,27 @@ function calculateExactMargin(sellingPriceJpy, p) {
   return QM.exactMargin(sellingPriceJpy, p);
 }
 
-// 🔍 v5.11: 등록용 검색 키워드 통합 수집 — 표시·판정·payload 3곳 단일 소스.
+// 🔍 v5.13.5: 등록용 검색 키워드 통합 수집 — 표시·판정·payload 3곳 단일 소스.
 //   우선순위: 외부 유입 textarea(q10FinalTitleInput) → AI seo-keywords(_seoKeywords)
 //            → 일본어 상세 선택 키워드(selectedKeywords/keywords). 중복·빈값·1글자 자동 제거.
-//   (기존엔 표시·판정은 selectedKeywords만, textarea 값은 payload에도 누락됐음)
+//   ★ 2026-07-26: 브랜드명·상품명과 정확히 같은 토큰은 제외한다(사용자 요청) —
+//     이미 ItemTitle/Brand 필드로 등록되는 값을 키워드에 또 넣는 건 중복이라 실효가 없다.
 function collectRegisterKeywords(limit = 10) {
   const out = [];
+  // 제외 대상 정규화 — 브랜드명(한/일) + 상품명(한/일) 전체 문자열과 "정확히" 일치하는 토큰만 제외.
+  //   (부분일치까지 제외하면 상품명에 포함된 흔한 단어를 가진 정상 키워드까지 걸러질 수 있어 과함)
+  const _norm = s => String(s || '').trim().toLowerCase().replace(/\s+/g, '');
+  const _excluded = new Set(
+    [S.product?.brand, S.product?.brandJa, S.product?.title, S.product?.titleJa, S.jaDetail?.jaTitle]
+      .filter(Boolean).map(_norm)
+  );
   const push = (v) => {
     const s = String(v || '').trim().slice(0, 30);   // Qoo10: 키워드당 최대 30자
-    if (s && s.length >= 2 && !out.includes(s)) out.push(s);
+    if (!s || s.length < 2 || out.includes(s)) return;
+    if (_excluded.has(_norm(s))) return;   // 브랜드명·상품명과 동일한 토큰 제외
+    out.push(s);
   };
-  // 1) 사용자가 직접 편집한 '외부 유입용 검색 키워드' textarea (최우선)
+  // 1) 사용자가 직접 편집한 '외부 유입용 검색 키워드' textarea (콤마 구분, 최우선)
   const ta = (document.getElementById('q10FinalTitleInput')?.value || '').trim();
   if (ta) ta.split(/[,\n]/).forEach(push);
   // 2) AI 상세페이지 seo-keywords
@@ -25630,37 +27636,51 @@ function _calcAdjustedPrice(mode, basePriceJpy, rates) {
   return basePriceJpy;
 }
 
-// ⭐ v3.2.5: 큐렌즈 calcEventEconomics 이식 — 메가포/메가와리 '이벤트 모드 실제 마진율'.
-//   큐렌즈 item_manager.js와 글자 그대로 동일 구조 유지(3곳 통일):
-//   · 정산금: 메가포 = 매출×(1−수수료−셀러부담9.5%) / 메가와리 = 고객결제×(1−행사수수료) − 인상가×셀러부담률 + 고객배송×(1−수수료)
-//   · 이익 = 정산금 − 총원가(¥)  /  마진율 = 이익 / 매출(=인상가+고객배송비)
-//   ※ 핵심: 메가와리는 '셀러부담률(기본 10%)'만 비용 처리 (20% 쿠폰 전체 부담 아님)
-function calcEventEconomicsJpy(sourcePriceKrw, intlShipKrw, custShipJpy, eventPriceJpy, mode, rates) {
-  const ex = +rates.exchangeRate || QM.DEFAULTS.exchangeRate;
-  if (!eventPriceJpy || eventPriceJpy <= 0 || !sourcePriceKrw) return { profitJpy: null, marginPct: null, settleJpy: null };
-  // 총원가(¥) = 소싱가₩/환율 + 국제배송비₩/환율 + 포장·국내비 500₩/환율 (큐토 calcExactMargin과 동일 원가 구성)
-  const costJpy = (sourcePriceKrw / ex) + ((intlShipKrw || 0) / ex) + (500 / ex);
-  const custShip = custShipJpy || 0;
-  const grossJpy = eventPriceJpy + custShip;                      // 매출 = 인상 판매가 + 고객배송비
-
-  // ★ 수수료 요율은 2종 — 상품가(qFeeRate)와 고객배송비(shipFeeRate)가 다르다.
-  //   큐렌즈 item_manager.js calcEventEconomics와 글자 그대로 동일하게 유지할 것.
-  const shipFeeRate = (+rates.shipFeeRate > 0) ? +rates.shipFeeRate : QM.DEFAULTS.shipFeeRatePct;
-  let settleJpy;
-  if (mode === 'megapon') {
-    // ★ 메가포 셀러 실질부담 9.5% 고정 (쿠폰 5% + 포인트 환원 4.5%) — 종전대로 매출 기준
-    settleJpy = eventPriceJpy * (1 - rates.qFeeRate / 100)
-              + custShip      * (1 - shipFeeRate / 100)
-              - grossJpy      * 0.095;
-  } else { // megawari
-    const custPays = eventPriceJpy * (1 - rates.megawariRate / 100);          // 고객 실지불 상품가(×0.8)
-    settleJpy = custPays * (1 - rates.megawariEventFee / 100)                 // − 행사 수수료
-              - eventPriceJpy * (rates.megawariSellerRate / 100)              // − 셀러 부담(10%만!)
-              + custShip * (1 - shipFeeRate / 100);                           // + 고객배송비 정산분(배송비 요율)
+// ⭐ v3.2.5 → v5.13.13: 메가포/메가와리 '이벤트 모드 실제 마진율' — 정본 규칙으로 재통일.
+//   ⚠️ 2026-07-26 사장님 확인 후 수정: 예전 버전은 분모를 매출(grossJpy=인상가+고객배송비)로
+//   써서, 정산금이 겨우 몇 엔 바뀌었는데도 "평상시 마진율"(분모=총원가)과 나란히 보면 마진율이
+//   수십%p씩 급락하는 것처럼 보이는 착시가 있었다(두 %가 서로 다른 잣대였음). 이제 평상시와
+//   똑같이 QM 정본(totalCostKrw/vatRefundKrw)으로 총원가·부가세환급을 구하고, 분모도 총원가로
+//   통일한다. 정산액도 "정산 비교" 섹션(_megaponSettlement/_megawariSettlement)과 똑같은
+//   산식 + 고객배송비 정산분을 더해 두 섹션 숫자가 서로 어긋나지 않게 한다.
+//   · 상품가 몫 정산: _megaponSettlement()/_megawariSettlement() 그대로 재사용 (정산 비교 섹션과 100% 동일)
+//   · 고객배송비 몫 정산: custShip × (1 − 배송비요율)
+//   · 총원가/부가세환급: QM.totalCostKrw / QM.vatRefundKrw (평상시 calculateExactMargin과 동일 소스)
+//   · 이익(환급후) = (정산액 − 총원가) + 부가세환급  /  마진율 = 이익 / 총원가  ★ 분모 = 총원가
+// ★ v5.13.85: 위 계산을 그대로 margin.js 정본(QM.evaluateMega)로 옮겼다 — 이제 큐렌즈
+//   (qlens/item_manager.js calcEventEconomics)와 진짜 같은 함수를 호출한다(복붙된 두 벌이
+//   아니라 단일 소스). QM.megaSettlementJpy 내부 산식은 아래 _megaponSettlement/
+//   _megawariSettlement("정산 비교" 섹션 전용, 계속 사용됨)와 글자 그대로 동일해서 숫자는
+//   그대로다 — 통일이 목적이지 값을 바꾸는 게 아니다.
+function calcEventEconomicsJpy(cc, eventPriceJpy, mode, rates) {
+  if (!eventPriceJpy || eventPriceJpy <= 0 || !cc?.baseCost) {
+    return { profitJpy: null, marginPct: null, profitBeforeVatJpy: null, marginBeforeVatPct: null, settleJpy: null, totalCostJpy: null };
   }
-  const profitJpy = settleJpy - costJpy;
-  const marginPct = grossJpy > 0 ? (profitJpy / grossJpy) * 100 : null;
-  return { profitJpy, marginPct, settleJpy };
+  const ex = +rates.exchangeRate || QM.DEFAULTS.exchangeRate;
+  const shipFeeRate = (+rates.shipFeeRate > 0) ? +rates.shipFeeRate : QM.DEFAULTS.shipFeeRatePct;
+
+  const res = QM.evaluateMega(mode, eventPriceJpy, {
+    sourcePriceKrw:     cc.baseCost,
+    intlShipKrw:        cc.intlShipKrw,
+    domesticShipKrw:    cc.shippingCostKrw,
+    packCostKrw:        cc.packCost,
+    packAgentCostKrw:   cc.packAgentFee,
+    usePackAgent:       cc.usePackAgent,
+    exportDeclCostKrw:  cc.exportFee,
+    fuelSurchargeKrw:   cc.fuelSurchargeKrw,
+    custShipJpy:        cc.buyerShipFeeJpy || 0,
+    exchangeRate:       ex,
+    feeRatePct:         rates.qFeeRate,
+    shipFeeRatePct:     shipFeeRate,
+    megawariRate:       rates.megawariRate,
+    megawariEventFee:   rates.megawariEventFee,
+    megawariSellerRate: rates.megawariSellerRate,
+  });
+  return {
+    profitJpy: res.profitJpy, marginPct: res.marginPct,
+    profitBeforeVatJpy: res.profitBeforeVatJpy, marginBeforeVatPct: res.marginBeforeVatPct,
+    settleJpy: res.settleJpy, totalCostJpy: res.totalCostJpy,
+  };
 }
 
 function _applyMegaAdjust(mode) {
@@ -25727,11 +27747,22 @@ function _applyMegaAdjust(mode) {
         const diffPct = ((diff / basePriceJpy) * 100).toFixed(1);
         const baseKrw = Math.round(basePriceJpy * rates.exchangeRate);
         const newKrw  = Math.round(adjustedPriceJpy * rates.exchangeRate);
-        const setKrw  = Math.round(settlementJpy * rates.exchangeRate);
-        const baseSetKrw = Math.round(baseSettlement * rates.exchangeRate);
+
+        // ⭐ v5.13.13: 고객배송비 정산분 — "정산 비교"·"실제 마진율" 두 섹션에 동일하게 반영
+        //   (사장님 확인, 2026-07-26). _normalSettlement 등은 원래 상품가만 다루는 함수라 그대로
+        //   두고, 화면에 보여줄 "총 정산액"에만 고객배송비 몫을 더한다 — 두 섹션이 서로 다른
+        //   전제로 계산돼 숫자가 어긋나던 문제를 없앤다.
+        const _cc = S.cardCalc?.[cardNum];
+        const custShipJpy = _cc?.buyerShipFeeJpy || 0;
+        const custShipSettleJpy = custShipJpy * (1 - rates.shipFeeRate / 100);
+        const baseSettlementFull = baseSettlement + custShipSettleJpy;
+        const settlementFullJpy  = settlementJpy + custShipSettleJpy;
+
+        const setKrw  = Math.round(settlementFullJpy * rates.exchangeRate);
+        const baseSetKrw = Math.round(baseSettlementFull * rates.exchangeRate);
 
         // 평상시 정산 대비 차이
-        const settleDiff = settlementJpy - baseSettlement;
+        const settleDiff = settlementFullJpy - baseSettlementFull;
         const settleDiffKrw = Math.round(settleDiff * rates.exchangeRate);
 
         // 행사 상세 (수식)
@@ -25763,16 +27794,16 @@ function _applyMegaAdjust(mode) {
           `;
         }
 
-        // ⭐ v3.2.5: 이벤트 모드 실제 마진율 (큐렌즈 calcEventEconomics 동일 공식 — 셀러부담 10%/9.5%만 반영)
+        // ⭐ v5.13.13: 이벤트 모드 실제 마진율 — 평상시와 동일 정본 규칙(분모=총원가) 통일
         let eventMarginHtml = '';
-        const _cc = S.cardCalc?.[cardNum];
         if (_cc && _cc.baseCost > 0) {
-          const _ev = calcEventEconomicsJpy(_cc.baseCost, _cc.intlShipKrw, _cc.buyerShipFeeJpy, adjustedPriceJpy, mode, rates);
+          const _ev = calcEventEconomicsJpy(_cc, adjustedPriceJpy, mode, rates);
           const _baseM = calculateExactMargin(basePriceJpy, {
             sourcePriceKrw: _cc.baseCost, intlShipKrw: _cc.intlShipKrw,
             domesticShipKrw:   _cc.shippingCostKrw,
             packCostKrw:       _cc.packCost,
             packAgentCostKrw:  _cc.packAgentFee,
+            usePackAgent:      _cc.usePackAgent,
             exportDeclCostKrw: _cc.exportFee,
             fuelSurchargeKrw:  _cc.fuelSurchargeKrw,
             custShipJpy:       _cc.buyerShipFeeJpy,
@@ -25790,7 +27821,7 @@ function _applyMegaAdjust(mode) {
                 <div style="display:flex;justify-content:space-between;font-weight:700;color:${evColor};margin-top:3px">
                   <span>${modeLabel} 후 실제 마진율</span><span>${_ev.marginPct.toFixed(2)}% · 이익 ¥${Math.round(_ev.profitJpy).toLocaleString()}</span>
                 </div>
-                <div style="color:var(--text3);font-size:9px;margin-top:3px">↳ 셀러부담 ${mode === 'megawari' ? rates.megawariSellerRate + '%' : '9.5%'}만 비용 반영 (큐렌즈 공식 통일)</div>
+                <div style="color:var(--text3);font-size:9px;margin-top:3px">↳ 분모=총원가·고객배송비 정산분 포함 (평상시와 동일 정본 규칙, 셀러부담 ${mode === 'megawari' ? rates.megawariSellerRate + '%' : '9.5%'} 반영)</div>
               </div>`;
           }
         }
@@ -25813,15 +27844,15 @@ function _applyMegaAdjust(mode) {
 
           ${formulaHtml}
 
-          <!-- 정산 비교 -->
+          <!-- 정산 비교 (고객배송비 정산분 포함 — 실제 마진율 섹션과 동일 기준) -->
           <div style="margin-top:8px;padding:8px;background:var(--bg);border-radius:5px">
             <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--text3)">
               <span>평상시 정산 (기본가)</span>
-              <span>¥${baseSettlement.toLocaleString()} (₩${baseSetKrw.toLocaleString()})</span>
+              <span>¥${Math.round(baseSettlementFull).toLocaleString()} (₩${baseSetKrw.toLocaleString()})</span>
             </div>
             <div style="display:flex;justify-content:space-between;font-weight:700;color:var(--green);margin-top:3px">
               <span>${modeLabel} 후 정산 (인상가)</span>
-              <span>¥${settlementJpy.toLocaleString()} (₩${setKrw.toLocaleString()})</span>
+              <span>¥${Math.round(settlementFullJpy).toLocaleString()} (₩${setKrw.toLocaleString()})</span>
             </div>
             <div style="display:flex;justify-content:space-between;color:${settleDiff >= 0 ? 'var(--green)' : 'var(--red)'};font-size:10px;margin-top:3px;padding-top:3px;border-top:1px dashed var(--border)">
               <span>차이 (정산금 변화)</span>
@@ -25989,14 +28020,17 @@ async function _refreshShippingRecommendation() {
     });
   });
 
-  // ★ 배송비 드롭다운이 미선택이거나 추천 목록 밖 값이면 → 추천 1순위를 자동 선택
-  //   ("추천 1순위 850인데 드롭다운 650으로 등록"되는 버그 방지: 추천을 클릭 안 해도 1순위 반영)
-  //   사용자가 추천 목록 중 하나를 고른 경우(_inRecs)에는 그대로 존중.
+  // ⭐ 2026-07-27 긴급수정: 예전엔 "미선택 이거나 추천 top5 밖이면" 무조건 1순위로 덮어썼다.
+  //   문제: 소형(S) 패키지는 recommendShippingCodes()가 '무료' 가중치를 1.5배(항공 1.2배보다 높게)
+  //   줘서 무료 코드가 1순위가 되는 경우가 흔한데, 사용자가 그 뒤에 유료 배송을 "직접" 골라도
+  //   top5 밖이면(코드가 많아 5개 밖으로 밀리면) 이 로직이 도로 무료로 되돌려버렸다 —
+  //   "배송비를 분명히 선택하고 등록해도 무료배송으로 등록된다"는 사고의 핵심 원인.
+  //   → 이제 "완전히 미선택(빈 값)"일 때만 추천 1순위를 채운다. 사용자가 뭐라도 골랐으면
+  //   그게 top5 안이든 밖이든 절대 건드리지 않는다.
   const _selShip = document.getElementById('q10ShippingSelect');
   if (_selShip && recs.length) {
     const _prevVal = _selShip.value;
-    const _inRecs = recs.some(r => String(r.code) === String(_prevVal));
-    if (!_prevVal || !_inRecs) {
+    if (!_prevVal) {
       _selShip.value = recs[0].code;
       onQ10ShippingChange();
       list.querySelectorAll('.qsm-rec-item').forEach(e => { e.style.outline = ''; });
@@ -26128,12 +28162,19 @@ function _productToCartItem(p) {
 }
 
 // 스캔 버튼 라벨을 카트 상태에 맞춰 갱신 ("🎁 [N번째] 추가 스캔하기")
+//   + "🗑️ 담긴 상품 취소" 버튼 표시 갱신 (카트 있을 때만 노출 — 유일한 취소 경로)
 function _updateScanCartBadge(n) {
   const btn = document.getElementById('btnScan');
-  if (!btn) return;
-  btn.textContent = (n > 0 && _scanBundleType === 'bundle')
-    ? `🎁 [${n + 1}번째] 추가 스캔하기 (담긴 ${n}개)`
-    : '🔍 상품 정보 스캔하기';
+  if (btn) {
+    btn.textContent = (n > 0 && _scanBundleType === 'bundle')
+      ? `🎁 [${n + 1}번째] 추가 스캔하기 (담긴 ${n}개)`
+      : '🔍 상품 정보 스캔하기';
+  }
+  const cancelBtn = document.getElementById('btnCancelBundleCart');
+  if (cancelBtn) {
+    cancelBtn.style.display = n > 0 ? 'inline-block' : 'none';
+    cancelBtn.textContent = `🗑️ 담긴 상품 취소 (${n}개)`;
+  }
 }
 
 // 스캔 성공 직후 호출: 1+1은 패스트트랙(카트/컨펌 없음), 기획세트는 카트에 담고 계속/종료 확인
@@ -26168,6 +28209,27 @@ async function _finishBundleCart() {
     weight: main.weight, thumbnails: main.thumbnails,
     sourceUrl: main.url, sourceSite: main.site,
   };
+  // ⛔ v5.13.75: S.jaDetail 초기화 (2026-08-03 사건)
+  //   증상: 토너+세럼 A+B 기획을 완료했는데, 합성 일본어명이 "토너 + 토너"로 나오고
+  //   세럼의 일본어명은 어디에도 안 보임.
+  //   원인: S.jaDetail.jaTitle은 "지금 스캔 중인 상품"의 일본어명을 담는 전역 스크래치
+  //   공간인데, 연속 스캔 카트(세럼→토너 순서로 스캔)에서 두 번째 스캔(토너) 때 이 값이
+  //   토너 것으로 덮어써진 채로 남아있었다. 병합 후에도 이 값을 안 지워서, 등록탭 요약과
+  //   실제 등록 페이로드가 "메인(세럼)의 일본어명"이 아니라 "마지막에 스캔한 상품(토너)의
+  //   일본어명"을 메인 것으로 착각해 가져다 썼다 — 그 뒤에 콤보 합성이 extras(토너)의
+  //   일본어명을 한 번 더 붙여서 결과적으로 토너가 중복되고 세럼은 통째로 빠졌다.
+  //   병합 시점에 S.jaDetail을 지워서, 이후엔 반드시 S.product.titleJa(메인=세럼 고유값)로
+  //   되돌아가게 한다.
+  S.jaDetail = null;
+  try {
+    const _mainJa = (S.product && S.product.titleJa) || '';
+    ['jaTitle', 'designTitleJa', 'regJaTitleInput'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el && 'value' in el) el.value = _mainJa;
+    });
+    const _iJa = document.getElementById('iTitleJa');
+    if (_iJa) _iJa.textContent = _mainJa || '(번역 버튼을 눌러주세요)';
+  } catch (_) {}
   // 나머지(B,C…) = 기존 콤보 엔진 extras로 주입 → 병합·마진·등록 로직 그대로 재사용
   S.bundle = S.bundle || {};
   S.bundle.combo = {
@@ -26325,6 +28387,38 @@ KEYWORDS: <키워드1, 키워드2, … 키워드10>`;
   }
 }
 
+/* ══════════════════════════════════════════════════════════════════════════
+   상품별 등록키워드를 시트 AI열에 기록 (키워드 분석 1단계 · v5.13.73)
+
+   rows: [{ code:'1190366973', keywords:'키워드1,키워드2' }, ...]
+   ⚠️ 여기 저장되는 건 **우리가 건 키워드**다. 고객이 실제 검색해서 들어온
+      유입키워드가 아니다(그건 QSM Analytics 화면에만 있음 — 2단계에서 별도 수집).
+══════════════════════════════════════════════════════════════════════════ */
+async function _saveItemKeywordsToSheet(rows, silent = false) {
+  if (!Array.isArray(rows) || !rows.length) return { ok: false, error: '기록할 키워드 없음' };
+  const d = await chrome.storage.local.get(['lensSheetsWebhookUrl', 'sheetsWebhookUrl']);
+  const url = d.lensSheetsWebhookUrl || d.sheetsWebhookUrl;
+  if (!url) { if (!silent) toast('시트 웹훅이 설정되지 않았습니다', 'err'); return { ok: false, error: 'webhook 없음' }; }
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'LENS_KW_ITEM_SAVE', rows }), redirect: 'follow'
+    });
+    const json = JSON.parse(await res.text());
+    console.log('[Q10-KW] 키워드 시트 기록:', json);
+    // ⚠️ ok:true 라도 saved가 0이면 실제로는 아무것도 안 들어간 것 — 조용히 넘기지 않는다.
+    if (json.ok && !json.saved && !silent) {
+      toast(`⚠️ 키워드가 기록되지 않았습니다 (시트에 없는 상품 ${json.notFound || 0}건) — 먼저 [🔄 전체 동기화]를 실행하세요`, 'err');
+    }
+    return json;
+  } catch (e) {
+    console.warn('[Q10-KW] 기록 실패:', e.message);
+    if (!silent) toast('키워드 기록 실패: ' + e.message, 'err');
+    return { ok: false, error: e.message };
+  }
+}
+
 async function syncToSpreadsheet(item, _silent = false) {
   const d = await chrome.storage.local.get(['sheetsWebhookUrl', 'sheetsEnabled', 'calcSettings', 'userSpreadsheetColumns']);
   if (!d.sheetsEnabled || !d.sheetsWebhookUrl) {
@@ -26352,8 +28446,18 @@ async function syncToSpreadsheet(item, _silent = false) {
   // 상품 기본 정보
   const brand = item.brand || '';
   const brandCode = item.brandCode || '';   // 사용자가 별도 입력 (Qoo10 BrandNo)
-  // ★ 스캐너 [📦 단품 / 🎁 기획] 토글 반영 → 시트 '기획/단품' 열 & Z(상품종류)
-  const planType = (_scanBundleType === 'bundle') ? '기획세트' : (_scanBundleType === '1plus1') ? '1+1세트' : (item.planType || '단품');
+  // ★ 2026-07-26 근본원인 수정: '기획/단품' 판정 소스가 스캐너 3단 토글(_scanBundleType)
+  //   하나뿐이었다 — 등록탭의 [📦 기획상품(묶음)]·[🎁 A+B콤보] 토글로 기획상품을 만들어도
+  //   스캐너 토글을 별도로 안 건드리면 시트엔 '단품'으로 잘못 기록됐다(사장님 확인:
+  //   "기획관리 시트와 연결돼야 함"). 세 토글 중 하나라도 켜져 있으면 '기획'으로 판정하도록 통합.
+  const _isPlannedProduct = (_scanBundleType !== 'single')
+    || !!S.bundle?.enabled
+    || !!(S.bundle?.combo?.enabled && (S.bundle.combo.extras || []).length);
+  const planType = (_scanBundleType === 'bundle') ? '기획세트'
+    : (_scanBundleType === '1plus1') ? '1+1세트'
+    : (S.bundle?.combo?.enabled && (S.bundle.combo.extras || []).length) ? 'A+B콤보'
+    : (S.bundle?.enabled && S.bundle.qty > 1) ? `${S.bundle.qty}매묶음`
+    : (item.planType || '단품');
   const title = item.title || '';
   const sourcingSite = item.site || '';
   const sourcingUrl = item.url || '';
@@ -26405,11 +28509,16 @@ async function syncToSpreadsheet(item, _silent = false) {
 
   // ★ 정본 QM.evaluate — 총원가 / 수수료 / 부가세환급 / 마진율 단일 소스
   //   ⚠️ 총원가에는 큐텐 수수료를 넣지 않는다 (수수료는 매출에서 차감되는 항목).
+  // ★ 2026-07-26: 배송사별 포장방식 분기 — 캐리투제이(포장대행)면 포장대행비만, KSE/MIR REG
+  //   (직접포장)면 포장비+국내배송비만. item_manager.js/GAS와 동일 판정(usePackAgentFor).
+  //   이 값이 시트 M열(총원가)에 그대로 박히므로 여기서 안 고치면 등록 시점부터 이중계상된다.
+  const _usePackAgent = /캐리투제이/.test(String(item.carrier || calc.defaultCarrier || ''));
   const _qm = QM.evaluate(priceJpy, {
     sourcePriceKrw:    discountPriceKrw,
     domesticShipKrw:   domesticShipping,
     packCostKrw:       packCost,
     packAgentCostKrw:  calc.packAgentCost,
+    usePackAgent:      _usePackAgent,
     exportDeclCostKrw: calc.exportDeclCost,
     intlShipKrw:       intlShippingKrw,
     fuelSurchargeKrw:  fuelSurchargeKrw,
@@ -26432,7 +28541,7 @@ async function syncToSpreadsheet(item, _silent = false) {
     브랜드명: brand,
     브랜드코드: brandCode,
     기획_단품: planType,
-    itemType: (_scanBundleType === 'single') ? 'single' : 'bundle',   // ★ GAS Z열(상품종류): 1+1·A+B 모두 '기획'으로 기록 (기획_단품 필드로 세부 구분)
+    itemType: _isPlannedProduct ? 'bundle' : 'single',   // ★ GAS Z열(상품종류): 스캐너 3단 토글 + 등록탭 묶음/콤보 토글 통합 판정 (기획_단품 필드로 세부 구분)
     상품명: title,
     한국어상품명: title,
     일본어상품명: item.jaTitle || '',
@@ -26483,8 +28592,13 @@ async function syncToSpreadsheet(item, _silent = false) {
           if (res.json?.duplicate) {
             // ⭐ v2.5.11: 사용자가 헷갈리지 않도록 명확하게 안내
             //   사용자 보고: "스프레드시트에 썸네일이 안 들어가" → 사실은 이전 등록 행이 그대로 보이는 것
+            // ⭐ v5.13.55: 예전엔 _silent(등록 완료 후 자동 호출)일 때 이 토스트가 완전히 씹혀서,
+            //   "자동 기록 스위치는 켜져 있는데 시트에 새 행이 안 생긴다"는 상황이 사용자 눈에
+            //   아무 신호 없이 지나갔다(사장님 보고: "스프레드시트에 등록도 안되는 거 같음").
+            //   duplicate는 정상 성공(ok:true)과 달리 "새 행을 실제로는 안 만들었다"는 뜻이라
+            //   silent 모드에서도 보여준다 — 일반 성공 토스트만 silent에서 계속 억제.
             console.log('[Q10-Sheet] ℹ️ 시트에 이미 같은 상품 존재 — 새 행 추가 안 됨, 기존 행 유지');
-            if (!_silent) toast('📊 시트에 이미 같은 상품이 있어 추가 안 됨\n(기존 행이 그대로 유지되며, 옛 데이터일 수 있음)', 'info');
+            toast('📊 시트에 이미 같은 상품이 있어 새 행 추가 안 됨\n(기존 행이 그대로 유지되며, 옛 데이터일 수 있음)', 'info');
           } else {
             if (!_silent) toast('📊 스프레드시트에 추가됨', 'ok');
           }
@@ -26496,6 +28610,43 @@ async function syncToSpreadsheet(item, _silent = false) {
       }
     );
   });
+}
+
+// 🎁 [2026-07-26] A+B콤보 등록 시 기존 "🎁 기획세트" GAS 시트에 구성품 목록 저장.
+//   ★ 근본원인: item_manager.js는 이미 LENS_BUNDLE_LOAD/SAVE/DELETE로 이 시트를 읽고 쓰는데,
+//     등록탭(popup.js)의 A+B콤보 기능은 이 시트를 전혀 호출하지 않았다 — 그래서 사장님이
+//     "기획관리 시트와 연결돼야 한다"고 지적한 게 맞았다(새 시트를 만드는 게 아니라 기존
+//     "🎁 기획세트" 시트를 재활용하는 게 정답). LENS_BUNDLE_SAVE는 저장과 동시에 Items 시트의
+//     Z(상품종류)·AA(구성품수)도 자동 갱신하므로 별도 플래그 갱신이 따로 필요 없다.
+async function _syncComboBundleToSheet(qsmCode) {
+  try {
+    const extras = S.bundle?.combo?.enabled ? (S.bundle.combo.extras || []) : [];
+    if (!qsmCode || extras.length === 0) return;   // 콤보 아니면 조용히 스킵
+    const d = await new Promise(r => chrome.storage.local.get(['sheetsWebhookUrl', 'sheetsEnabled'], r));
+    if (!d.sheetsEnabled || !d.sheetsWebhookUrl) return;   // 시트 연동 꺼져 있으면 스킵
+    const toKg = g => Math.round(((+g || 0) / 1000) * 100) / 100;   // g → kg (Bundles 시트 G열 단위)
+    const components = [
+      {
+        name: S.product?.title || '', site: S.product?.site || '', url: S.product?.url || S.site?.url || '',
+        price: S.product?.priceNum || 0, weight: toKg(S.product?.weight), qty: 1, isFree: false, memo: 'A(메인)',
+      },
+      ...extras.map((e, i) => ({
+        name: e.title || '', site: e.site || '', url: e.url || '',
+        price: e.priceNum || 0, weight: toKg(e.weight), qty: e.qty || 1, isFree: false,
+        memo: String.fromCharCode(66 + i),   // B, C, D...
+      })),
+    ];
+    chrome.runtime.sendMessage(
+      { type: 'SHEETS_APPEND', url: d.sheetsWebhookUrl, data: { action: 'LENS_BUNDLE_SAVE', qsmCode: String(qsmCode), components } },
+      (r) => {
+        if (chrome.runtime.lastError) { console.warn('[Q10-Bundle] 기획세트 시트 저장 실패:', chrome.runtime.lastError.message); return; }
+        if (r?.ok && r.json?.ok) console.log('[Q10-Bundle] 🎁 기획세트 시트에 구성품', components.length, '개 저장 완료:', qsmCode);
+        else console.warn('[Q10-Bundle] 기획세트 시트 저장 실패:', r?.json?.error || r?.error);
+      }
+    );
+  } catch (e) {
+    console.warn('[Q10-Bundle] 기획세트 동기화 오류(무시):', e.message);
+  }
 }
 
 // 마진 계산 결과를 미리 스프레드시트에 푸시 (등록 전 단계 — 수동 선택 가능)
@@ -26567,6 +28718,10 @@ async function syncCalcToSpreadsheet(opts = {}) {
   } catch (e) { console.warn('[Q10-Sheet] 브랜드 해결 실패:', e.message); }
 
   const _wg = parseInt(document.getElementById('iWeight')?.value || document.getElementById('iWeightReg')?.value) || S.product.weight || 500;
+  // ⭐ v5.13.11: 🎁 기획(묶음)/A+B콤보 구입가 반영 — #costPrice(마진계산이 실제로 쓰는 합산 총액)를
+  //   최우선 사용. S.product.priceNum은 스캔된 "메인 상품 1개" 단가라 콤보/묶음이면 항상 과소계상됨
+  //   (calcPrices()도 #costPrice를 원가로 쓰므로, 여기서도 같은 값을 써야 시트·마진율이 일치한다).
+  const _comboAwareCostKrw = Math.round(+document.getElementById('costPrice')?.value || 0) || (S.product.priceNum || 0);
   const item = {
     registeredAt:   new Date().toISOString(),
     registeredAtKr: new Date().toLocaleString('ko-KR'),
@@ -26576,9 +28731,20 @@ async function syncCalcToSpreadsheet(opts = {}) {
     brandJa:        _resBrandJa,
     brandNo:        _resBrandNo,
     productCode:    S.product.productCode || S.product.goodsNo,
+    // ⭐ v5.13.55: doRegister()가 등록 직후 syncCalcToSpreadsheet({qsmCode: qsmGoodsCode})로 넘겨주는
+    //   실제 QSM 상품코드. 지금까지 opts.qsmCode를 받기만 하고 item에 옮겨담지 않아서, 등록 후
+    //   자동 시트 기록엔 매번 ItemCode(A열)가 빈 채로 나갔다 — syncToSpreadsheet()의 GAS payload가
+    //   item.qsmGoodsCode를 그대로 쓰기 때문(27981행). ItemCode가 비면 GAS 쪽 중복판정·브랜드
+    //   매칭·주문관리 발주가기 매핑이 전부 이 행을 못 찾는다.
+    qsmGoodsCode:   opts.qsmCode || S.product._registeredQsmCode || '',
+    // ⭐ v5.13.73 키워드 분석 1단계 — 이 상품에 건 검색키워드.
+    //   ⚠️ 반드시 등록(SetNewGoods/UpdateGoods)에 쓴 것과 **같은 함수**로 뽑는다.
+    //      따로 계산하면 QSM에 실제로 걸린 키워드와 시트 기록이 어긋나고,
+    //      그러면 "뭘 걸었나"를 보려고 만든 기록이 오히려 거짓 근거가 된다.
+    keywords:       (typeof collectRegisterKeywords === 'function' ? collectRegisterKeywords(10) : []),
     // 가격
-    priceKrw:       S.product.priceNum,                 // 할인 판매가
-    officialPrice:  S.product.originalPrice || S.product.priceNum,  // 공식 판매가
+    priceKrw:       _comboAwareCostKrw,                 // 구입가 (콤보/묶음이면 합산 총액)
+    officialPrice:  S.product.originalPrice || S.product.priceNum,  // 공식 판매가 (단품 정가 — 콤보 무관)
     priceJpy:       S.selectedPrice.jpy,
     // 무게 / 배송
     weight:         _wg,             // g (DOM 우선)
@@ -26589,8 +28755,10 @@ async function syncCalcToSpreadsheet(opts = {}) {
     margin:         document.getElementById(`mc4m${S.selectedPrice.cardNum}`)?.textContent || '',
     categoryQ10:    SELECTED_Q10_CATEGORY?.path || '',
     categoryCodeQ10:SELECTED_Q10_CATEGORY?.leafCode || '',
-    site:           S.site?.name,
-    url:            S.site?.url,
+    // ⭐ 2026-07-27: 스캔 시점 스냅샷(S.product.sourceSite/sourceUrl) 우선 — 등록 전에 탭을
+    //   바꿔서 S.site가 null이 돼도(위 스캔 완료 블록 주석 참조) 소싱처·URL이 비지 않는다.
+    site:           S.product.sourceSite || S.site?.name || '',
+    url:            S.product.sourceUrl || S.site?.url || '',
     thumbnails:     (S.product.thumbnails || []).slice(0, 1),
     planType:       '단품',                              // 기본값 (사용자 설정으로 추후 분리 가능)
   };
@@ -26601,6 +28769,20 @@ async function syncCalcToSpreadsheet(opts = {}) {
   console.log('[Q10-Sheet] priceKrw:', item.priceKrw, '/ weight:', item.weight, 'g');
   console.log('[Q10-Sheet] qsmGoodsCode:', item.qsmGoodsCode, '/ site:', item.site);
   console.log('[Q10-Sheet] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+
+  // ⭐ 2026-07-27: 브랜드·소싱처·구입가가 빈 채로 조용히 시트에 박히던 문제(사장님 보고 —
+  //   "정보가 안들어있네") 재발 방지. 등록 자체는 막지 않되(막으면 급할 때 방해될 수 있음),
+  //   빠진 항목이 있으면 눈에 띄게 경고해서 나중에 분석뷰어에서 "❔ 소싱가 필요"로 놀라지 않게 함.
+  if (!_silent) {
+    const _missing = [];
+    if (!item.brand) _missing.push('브랜드');
+    if (!item.site || !item.url) _missing.push('소싱처/URL');
+    if (!item.priceKrw) _missing.push('구입가(소싱가)');
+    if (_missing.length) {
+      toast(`⚠️ ${_missing.join('·')} 정보 없이 시트에 기록됩니다 — 나중에 분석뷰어에서 직접 입력해주세요`, 'warn');
+      console.warn('[Q10-Sheet] ⚠️ 누락 필드:', _missing.join(', '));
+    }
+  }
   const result = await syncToSpreadsheet(item, _silent);
   if (result?.json?.duplicate || result?.duplicate) {
     // ⭐ v2.5.48: 중복 등록 명시적 안내
@@ -26611,6 +28793,23 @@ async function syncCalcToSpreadsheet(opts = {}) {
   } else if (result.skip) {
     toast('⚙️ 설정에서 Google Sheets 연동을 활성화하세요', 'err');
   }
+
+  // ⭐ v5.13.73 키워드 분석 1단계 — 이 상품에 건 검색키워드를 시트 AI열에 남긴다.
+  //   예전엔 등록 시 QSM으로 Keyword를 보내기만 하고 어디에도 기록하지 않아서,
+  //   나중에 "이 상품에 무슨 키워드를 걸었더라"를 확인할 방법이 없었다.
+  //   키워드를 개선하려면 먼저 지금 뭐가 걸려 있는지 봐야 하는데 그 근거가 없던 셈.
+  //   ⚠️ 실패해도 등록 흐름을 막지 않는다 — 키워드 기록은 부가 정보이고,
+  //      여기서 예외가 터지면 등록 자체가 실패한 것처럼 보이기 때문(§2026-07-31 사건과 동일 구조).
+  try {
+    const _kwCode = String(item.qsmGoodsCode || item.itemCode || '').replace(/[^\d]/g, '');
+    const _kwList = Array.isArray(item.keywords) ? item.keywords
+                  : (typeof item.keywords === 'string' ? item.keywords.split(',') : []);
+    const _kwStr = _kwList.map(s => String(s).trim()).filter(Boolean).join(',');
+    if (_kwCode && _kwStr) await _saveItemKeywordsToSheet([{ code: _kwCode, keywords: _kwStr }], true);
+  } catch (e) {
+    console.warn('[Q10-KW] 키워드 시트 기록 실패(무시 — 등록은 정상):', e.message);
+  }
+
   return result;   // ★ Part6: 호출측(doRegister)이 실제 성공 여부를 검사할 수 있게 반환
 }
 
@@ -26632,17 +28831,26 @@ async function syncCalcToSpreadsheet(opts = {}) {
 async function _showRegisterPreviewModal() {
   const p = S.product || {};
 
-  // ─── 썸네일 데이터URL — 4단계 우선순위 ───
-  // 1순위: 사용자 직접 입력 URL
-  // 2순위: 디자인탭 thumbCanvas (사용자가 정성들여 만든 결과물)
-  // 3순위: DS.thumbBaseDataUrl (캔버스 비어졌어도 백업)
-  // 4순위: 원본 이미지 첫 번째 (사용자가 다 지우지 않은 경우)
+  // ─── 썸네일 데이터URL — 실제 등록 로직(§2-1)과 완전히 동일한 우선순위 ───
+  // ⚠️ 여기가 실제 등록 시 사용되는 우선순위와 어긋나면, 미리보기엔 다른 이미지가 뜨고
+  //    실제로는 DS.driveThumbUrl이 등록되는 불일치가 생긴다 (2026-07-26 사용자 실측 보고).
+  // 1순위: DS.driveThumbUrl (사전 Drive/imgBB 업로드본 — AI자동생성·직접업로드 공용, 실제 등록도 이걸 최우선 사용)
+  // 2순위: 사용자 직접 입력 URL
+  // 3순위: 디자인탭 thumbCanvas (사용자가 정성들여 만든 결과물)
+  // 4순위: DS.thumbBaseDataUrl (캔버스 비어졌어도 백업)
+  // 5순위: 원본 이미지 첫 번째 (사용자가 다 지우지 않은 경우)
   let thumbDataUrl = '';
   let thumbSource = '';
-  const _manualThumb = (document.getElementById('manualThumbnailUrl')?.value || '').trim();
-  if (_manualThumb && /^https?:\/\//.test(_manualThumb)) {
-    thumbDataUrl = _manualThumb;
-    thumbSource = '직접 입력 URL';
+  if (typeof DS !== 'undefined' && DS.driveThumbUrl) {
+    thumbDataUrl = DS.driveThumbUrl;
+    thumbSource = '✅ 업로드 완료본 (QSM 등록용과 동일)';
+  }
+  if (!thumbDataUrl) {
+    const _manualThumb = (document.getElementById('manualThumbnailUrl')?.value || '').trim();
+    if (_manualThumb && /^https?:\/\//.test(_manualThumb)) {
+      thumbDataUrl = _manualThumb;
+      thumbSource = '직접 입력 URL';
+    }
   }
   if (!thumbDataUrl) {
     try {
@@ -27011,16 +29219,14 @@ async function doRegister() {
   // 모든 필수 요소가 갖춰졌는지 확인하고, 없으면 어디서 채워야 하는지 안내
   const preflightIssues = [];
 
-  // 1. 통합 상세페이지 캔버스
-  const _fullCanvas = document.getElementById('fullDetailCanvas');
-  if (!_fullCanvas || _fullCanvas.width < 100 || _fullCanvas.height < 100) {
-    preflightIssues.push('📜 통합 상세페이지가 생성되지 않음 → ③ 디자인 탭에서 "통합 상세페이지 생성" 클릭');
+  // 1. 상세페이지 (AI HTML 상세페이지 우선 확인)
+  if (!_hasAiDetailHtml()) {
+    preflightIssues.push('📜 상세페이지가 생성되지 않음 → ② 상세페이지 탭에서 생성');
   }
 
-  // 2. 썸네일 캔버스
-  const _thumbCanvas = document.getElementById('thumbCanvas');
-  if (!_thumbCanvas || _thumbCanvas.width < 100 || _thumbCanvas.height < 100) {
-    preflightIssues.push('🖼️ 썸네일이 생성되지 않음 → ③ 디자인 탭에서 "썸네일 생성" 클릭');
+  // 2. 썸네일 (직접 업로드/드라이브 URL 우선 확인)
+  if (!DS?.driveThumbUrl) {
+    preflightIssues.push('🖼️ 썸네일이 준비되지 않음 → ③ 상세&디자인 탭에서 "🖼️ 썸네일 만들기"로 생성 후 업로드');
   }
 
   // 3. 배송 템플릿 (ShippingNo)
@@ -27294,8 +29500,22 @@ async function doRegister() {
     // 🅐 본문(body)만 — Qoo10 ItemDescription용
     let bodyHtmlForApi = '';
     // ✨ v4.7: AI 뷰티 감성 HTML(S.product.html)이 있으면 최우선으로 ItemDescription에 매핑
-    if (S.product?.html && /<[a-z][\s\S]*?>/i.test(String(S.product.html))) {
-      bodyHtmlForApi = String(S.product.html);
+    // ⭐ v5.13.55: S.product.html이 비어있는데 #aiHtmlResult DOM엔 생성물이 남아있는 경우
+    //   (근본원인 미상 — 사장님이 생성 완료를 스크린샷으로 확인시켜줬는데도 등록 시 본문이
+    //   비어 헤더/푸터만 큐텐에 올라간 사고 재현) DOM에서 즉시 복구해 등록을 진행한다.
+    let _aiHtmlForReg = S.product?.html;
+    if (!(_aiHtmlForReg && /<[a-z][\s\S]*?>/i.test(String(_aiHtmlForReg)))) {
+      const _domOut = document.getElementById('aiHtmlResult');
+      const _domHtml = _domOut && _domOut.innerHTML;
+      if (_domHtml && _domHtml.trim().length > 30) {
+        console.warn('[Q10-Register] ⚠️ S.product.html 비어있음 — #aiHtmlResult DOM(' + _domHtml.length + '자)에서 복구');
+        _aiHtmlForReg = (typeof _serializeAiHtmlClean === 'function') ? _serializeAiHtmlClean(_domOut) : _domHtml;
+        if (S.product) S.product.html = _aiHtmlForReg;
+      }
+    }
+    if (_aiHtmlForReg && /<[a-z][\s\S]*?>/i.test(String(_aiHtmlForReg))) {
+      // ⭐ v5.13.14: 채우지 않은 이미지 슬롯은 등록 전에 제거 → 실제 페이지에 빈 회색 박스 노출 방지
+      bodyHtmlForApi = _stripUnfilledImgSlots(String(_aiHtmlForReg));
       console.log('[Q10-Register] ✨ AI HTML 상세페이지를 ItemDescription으로 사용:', bodyHtmlForApi.length, '자');
     } else if (detailImageUrl) {
       // 가로 820px 권장 (Qoo10 가이드)
@@ -27595,14 +29815,12 @@ async function doRegister() {
     const _rawKeywords = collectRegisterKeywords(15);  // v5.11: 외부유입 textarea/_seoKeywords 포함 단일 소스
 
     // ⭐ v2.5.5: 사이트별 자동 키워드 추가 (후킹 강화)
+    // ⭐ v5.13.15: 쿠팡 로켓배송 배지 → 자동 키워드 추가 기능 삭제 (사장님 요청).
+    //   "韓国超高速発送(ロケット)" 등이 직접 입력하지 않았는데 검색키워드에 들어가있다고 보고 —
+    //   의도된 기능이었으나(로켓배송 감지 시 자동 추가) 원치 않아 완전히 제거함. shippingBadges/
+    //   shippingBadgesJa 자체(스캔 데이터)는 다른 곳에서 쓰일 수 있어 그대로 두고, 키워드 자동
+    //   추가 로직만 제거.
     const _autoKeywords = [];
-    // 쿠팡 로켓 배지 → 일본어 키워드 자동 추가
-    if (Array.isArray(S.product?.shippingBadgesJa)) {
-      S.product.shippingBadgesJa.slice(0, 2).forEach(ja => {
-        // 30자 이내로 잘라서 추가
-        if (ja && ja.length <= 30) _autoKeywords.push(ja);
-      });
-    }
     // 무신사 뷰티 핵심 성분 → 일본어 검색 키워드
     if (S.product?.musinsaSubType === 'beauty' && Array.isArray(S.product.keyIngredients)) {
       const KO_TO_JA_INGREDIENT = {
@@ -27758,7 +29976,10 @@ async function doRegister() {
       if (!mainImageUrl) missing.push('대표 썸네일 이미지');
       if (!headerHtml) missing.push('상세페이지 헤더 (설정에서 입력)');
       if (!footerHtml) missing.push('상세페이지 푸터 (설정에서 입력)');
-      if (!detailImageUrl) missing.push('상세페이지 본문 이미지 (③ 디자인 탭에서 생성)');
+      // ⭐ v5.13.14: AI HTML 상세페이지(_hasAiDetailHtml)가 있으면 OK — 캔버스 기반 detailImageUrl은
+      //   더 이상 유일한 소스가 아니다(구 통합 상세페이지 캔버스 UI는 v5.13.9에서 삭제됨).
+      const _hasDetailBody = !!detailImageUrl || (typeof _hasAiDetailHtml === 'function' && _hasAiDetailHtml());
+      if (!_hasDetailBody) missing.push('상세페이지 본문 (② 상세페이지 탭에서 AI 생성)');
       if (missing.length) {
         const ok = confirm(
           `⚠️ 등록 직전 누락 자산 확인\n\n` +
@@ -27766,7 +29987,7 @@ async function doRegister() {
           `이대로 등록 시:\n` +
           `${!mainImageUrl ? '• 큐텐 대표이미지가 빈 placeholder로 표시\n' : ''}` +
           `${(!headerHtml || !footerHtml) ? '• 상세페이지 위/아래 안내 영역이 비어있음\n' : ''}` +
-          `${!detailImageUrl ? '• 본문이 사실상 빈 페이지로 등록됨 (사용자 보고 문제)\n' : ''}` +
+          `${!_hasDetailBody ? '• 본문이 사실상 빈 페이지로 등록됨 (사용자 보고 문제)\n' : ''}` +
           `\n[확인] = 그래도 진행 (위험)\n` +
           `[취소] = 등록 중단 (권장 — 누락 자산 채우고 재시도)`
         );
@@ -27922,6 +30143,25 @@ async function doRegister() {
         } catch (e) { console.warn('[Q10-Update] 가격 수정 예외 (무시):', e.message); }
         // 큐텐 반영 지연 방지 대기
         await new Promise(r => setTimeout(r, 2000));
+
+        // ⭐ 2026-07-28: UpdateGoods가 ok:true를 반환해도 실제 QSM엔 제목이 안 바뀌는 사례 발견
+        //   (사례: 1152789057 — 시트엔 새 상품명으로 기록됐는데 QSM 실물은 옛 상품 그대로 남음).
+        //   "성공"이라는 응답을 그대로 믿지 말고, 재조회해서 실제로 반영됐는지 검증한다.
+        try {
+          const _verify = await _qsmCall('ItemsLookup.GetItemDetailInfo', { ItemCode: qsmGoodsCode }, '1.2');
+          const _vd = Array.isArray(_verify?.result) ? _verify.result[0] : _verify?.result;
+          const _liveTitle = (_vd?.ItemTitle || '').trim();
+          if (_liveTitle && jaTitle && _liveTitle !== jaTitle.trim()) {
+            console.error('[Q10-Update] ⚠️⚠️ UpdateGoods는 성공(ok)인데 실제 QSM 제목이 안 바뀜!');
+            console.error('  └ 우리가 보낸 제목:', jaTitle);
+            console.error('  └ QSM 실제 제목  :', _liveTitle);
+            toast(`⚠️ 상품 ${qsmGoodsCode} 재작성이 QSM에 실제로 반영 안 됐습니다!\nQSM엔 여전히 "${_liveTitle.slice(0,30)}..."로 남아있을 수 있어요.\n판매자센터에서 직접 확인해주세요.`, 'err');
+          } else if (_liveTitle) {
+            console.log('[Q10-Update] ✅ 재작성 반영 확인됨 — QSM 제목 일치');
+          }
+        } catch (e) {
+          console.warn('[Q10-Update] 재작성 반영 검증 실패(무시):', e.message);
+        }
       }
     } else {
       console.log('[Q10-Register] ItemsBasic.SetNewGoods params:', JSON.stringify(params).slice(0, 500));
@@ -28034,6 +30274,29 @@ async function doRegister() {
     }
     console.log('[Q10-Register] ✅ 등록 완료, GdNo:', qsmGoodsCode);
 
+    // ⭐ 2026-07-28: 신규등록도 재작성과 같은 방식으로 즉시 검증 — 사장님이 실제로 발견한
+    //   사례(1206186763·1209414016·1209488558)가 전혀 무관한 기존 식품 상품 코드로 등록된
+    //   흔적이 나옴. 원인은 아직 100% 특정 안 됐지만(GdNo 오추출 vs 시트 수동편집 등 후보 존재),
+    //   "SetNewGoods ok:true + GdNo 추출 성공"이어도 그 코드가 진짜 방금 만든 새 상품인지는
+    //   보장이 안 된다는 뜻이므로, 재작성 때와 동일하게 등록 직후 재조회로 확인한다.
+    if (!_isUpdate && qsmGoodsCode) {
+      try {
+        const _verifyNew = await _qsmCall('ItemsLookup.GetItemDetailInfo', { ItemCode: qsmGoodsCode }, '1.2');
+        const _vnd = Array.isArray(_verifyNew?.result) ? _verifyNew.result[0] : _verifyNew?.result;
+        const _liveTitleNew = (_vnd?.ItemTitle || '').trim();
+        if (_liveTitleNew && jaTitle && _liveTitleNew !== jaTitle.trim()) {
+          console.error('[Q10-Register] ⚠️⚠️ 등록은 성공(ok)인데 GdNo가 가리키는 QSM 상품 제목이 우리가 보낸 것과 다름!');
+          console.error('  └ 우리가 보낸 제목:', jaTitle);
+          console.error('  └ QSM 실제 제목  :', _liveTitleNew);
+          toast(`⚠️ 상품코드 ${qsmGoodsCode}가 방금 등록한 상품과 다른 상품을 가리킵니다!\nQSM엔 "${_liveTitleNew.slice(0,30)}..."로 보입니다 — 기존 상품 코드가 잘못 붙었을 수 있어요. 판매자센터에서 꼭 확인해주세요.`, 'err');
+        } else if (_liveTitleNew) {
+          console.log('[Q10-Register] ✅ 신규등록 코드 검증 확인됨 — 제목 일치');
+        }
+      } catch (e) {
+        console.warn('[Q10-Register] 신규등록 코드 검증 실패(무시):', e.message);
+      }
+    }
+
     // ═══════ ④-A. v2.5.3: 후속 호출로 썸네일/상세페이지 강제 반영 ═══════
     // ⚠️ 사용자 보고 이슈: SetNewGoods가 ResultCode=0(성공)을 반환해도 실제 QSM에는
     //    StandardImage·ItemDescription이 누락된 채로 등록되는 케이스 발견.
@@ -28139,17 +30402,16 @@ async function doRegister() {
         console.warn('[Q10-Register] ⚠️ mainImageUrl이 비어있어 EditGoodsImage 스킵 (StandardImage는 필수 Y 필드)');
       }
 
-      // ── ④-A-2-B) 추가이미지(EnlargedImage1~50) 등록 ─ v2.5.6 신규 ─
-      //   ✅ 큐텐 공식 API: ItemsContents.EditGoodsMultiImage v1.0
-      //   파라미터:
-      //     - ItemCode: Y, String, 9자
-      //     - SellerCode: N, String, Max 100
-      //     - EnlargedImage1 ~ EnlargedImage50: N, String, Max 200 each
-      //   업데이트 안내: 멀티이미지 설정 최대 50개까지 가능하도록 확대
-      //
-      //   목적: 디자인탭에서 작업한 추가 갤러리 이미지 + 원본 썸네일들을 추가이미지로 등록
-      //   효과: 큐텐 상품페이지 갤러리에 여러 이미지가 표시됨
-      // ─────────────────────────────────────────────────────────────
+      // ── ④-A-2-B) 추가이미지(EnlargedImage1~50) 자동등록 — ★ 2026-08-11 영구 비활성화 ──
+      //   사장님 지시: "추가이미지에는 이미지가 절대로 안 들어가게 해줘." 원인: 이 블록이
+      //   원본 썸네일(S.product.thumbnails — 소싱처 상품페이지 캐러셀 전체)을 그대로 후보로
+      //   긁어와 EditGoodsMultiImage로 큐텐 갤러리에 밀어넣고 있었는데, 소싱처 캐러셀에는
+      //   제품컷뿐 아니라 모델컷·연출컷이 섞여 있어 초상권·저작권 침해 리스크가 있었다.
+      //   → 자동소싱(원본 썸네일)은 물론, 사용자 수동 URL 입력분까지 포함해 이 API 호출
+      //   자체를 완전히 건너뛴다("절대로"라는 표현 그대로 예외 없이 적용). 갤러리 이미지를
+      //   추가하고 싶으면 QSM 판매자센터에서 직접, 사진을 사람이 확인한 뒤 올릴 것.
+      //   되살리려면(§ 위험 감수하고 필요해지면) 아래를 되돌리기 전에 반드시 사장님 확인.
+      if (false) {
       try {
         // 추가이미지 후보: 디자인탭 갤러리(없으면) + 원본 썸네일 + 디자인 본문 작업물 일부
         const _extraImageUrls = [];
@@ -28197,6 +30459,9 @@ async function doRegister() {
         }
       } catch (miErr) {
         console.warn('[Q10-Register] EditGoodsMultiImage 예외 (무시):', miErr.message);
+      }
+      } else {
+        console.log('[Q10-Register] ℹ️ 추가이미지(EnlargedImage) 자동등록 비활성화됨 — 모델컷/연출컷 초상권·저작권 리스크 방지 정책 (2026-08-11)');
       }
 
 
@@ -28390,7 +30655,7 @@ async function doRegister() {
         const inventoryInfo = optionsToRegister.map((o, idx) => {
           const optName = optNames[idx];        // 일본어 옵션값
           const price = addPrices[idx] || 0;    // 추가가 (JPY, 0 이상)
-          const qty = 999;
+          const qty = stocks[idx];              // ★ 2026-08-10: 999 하드코딩 잔존 수정 — 바로 위 stocks 배열(스캔값/0품절보존/기본20) 미사용 상태였음
           const code = optionCodes[idx];
           return `${optionType}||*${optName}||*${price}||*${qty}||*${code}`;
         }).join('$$');
@@ -28524,7 +30789,17 @@ async function doRegister() {
     console.log('[Q10-Reg] 최종 소싱 정보:', _resolvedSite, '|', _resolvedUrl?.slice(0, 80));
 
     // ─ 등록 이력 저장 (로컬) ─
-    const { history = [] } = await chrome.storage.local.get(['history']);
+    // ⭐ v5.13.61 근본원인 수정: 이 블록(로컬 이력 저장)이 실패하면(예: chrome.storage.local
+    //   용량 초과) 예외가 바깥 catch(§30460 부근)로 튀어 "❌ QSM 등록 실패"라고 잘못 표시됐다.
+    //   하지만 바로 위에서 QSM 상품은 이미 실제로 등록 완료된 뒤였고(GdNo/ItemCode 존재),
+    //   이 예외 때문에 바로 아래 시트 자동 기록(§syncToSpreadsheet)까지 통째로 실행되지
+    //   못했다 — 사장님 보고("스프레드시트에 등록이 안됨")로 재현: 실제 ItemCode는 있는데
+    //   시트엔 해당 행이 전혀 없음(Drive로 시트 원문 대조해 확인됨). 이력 저장은 부가 기능이므로
+    //   실패해도 QSM 등록 자체·시트 동기화는 반드시 계속 진행되도록 별도 try/catch로 분리한다.
+    let history = [];
+    try {
+      ({ history = [] } = await chrome.storage.local.get(['history']));
+    } catch (e) { console.warn('[Q10-History] 이력 불러오기 실패(무시):', e.message); }
     const historyItem = {
       id: Date.now(),
       title: S.product?.title,
@@ -28536,7 +30811,9 @@ async function doRegister() {
       brandCode: brandNo || '',                // syncToSpreadsheet에서 사용 (브랜드코드 컬럼)
       brandMatchType: brandMatchInfo?.matchType || (manualBrandNo ? 'manual' : 'none'),
       productCode: S.product?.productCode || S.product?.goodsNo,
-      priceKrw: S.product?.priceNum,
+      // ⭐ v5.13.11: 🎁 기획(묶음)/A+B콤보 구입가 반영 — #costPrice(마진계산 원가와 동일 소스) 우선.
+      //   S.product.priceNum만 쓰면 콤보/묶음일 때 "메인 상품 1개" 단가로 과소계상됨.
+      priceKrw: Math.round(+document.getElementById('costPrice')?.value || 0) || S.product?.priceNum,
       priceJpy: S.selectedPrice?.jpy,
       profit: document.getElementById(`mc4r${S.selectedPrice?.cardNum}`)?.textContent || '',
       margin: document.getElementById(`mc4m${S.selectedPrice?.cardNum}`)?.textContent || '',
@@ -28576,20 +30853,29 @@ async function doRegister() {
       detailHtml,  // 상세페이지 HTML (PNG img 태그 또는 빈 문자열)
       // ✅ 실제 QSM 등록 결과
       qsmGoodsCode: qsmGoodsCode || '',
+      // ⭐ 2026-07-28: "🔄 상세수정"(기존 상품 재작성)으로 진행된 등록인지 표시 —
+      //   과거엔 이 플래그가 이력에 없어서 어떤 상품코드가 덮어쓰기됐는지 추적 불가했음.
+      isUpdateOverwrite: !!_isUpdate,
       qsmRegistered: !!qsmRegisterResult?.ok,
       qsmCode: qsmRegisterResult?.code,
       qsmMsg: qsmRegisterResult?.msg,
       registeredAt: new Date().toISOString(),
       registeredAtKr: new Date().toLocaleString('ko-KR')
     };
-    history.unshift(historyItem);
-    // 마지막 등록 정보를 별도 키에 저장 (등록 완료 페이지에서 사용)
-    // detailHtml은 클 수 있으므로 lastRegistered에는 그대로 두되 history는 detailHtml 제외하고 저장
-    const historySlim = history.slice(0, 100).map(h => {
-      const { detailHtml: _, ...rest } = h;
-      return rest;
-    });
-    await chrome.storage.local.set({ history: historySlim, lastRegistered: historyItem });
+    try {
+      history.unshift(historyItem);
+      // 마지막 등록 정보를 별도 키에 저장 (등록 완료 페이지에서 사용)
+      // detailHtml은 클 수 있으므로 lastRegistered에는 그대로 두되 history는 detailHtml 제외하고 저장
+      const historySlim = history.slice(0, 100).map(h => {
+        const { detailHtml: _, ...rest } = h;
+        return rest;
+      });
+      await chrome.storage.local.set({ history: historySlim, lastRegistered: historyItem });
+    } catch (e) {
+      // ⚠️ 여기서 죽어도 아래 시트 동기화는 반드시 진행된다 — QSM 등록은 이미 완료된 상태.
+      console.warn('[Q10-History] 이력 저장 실패(무시 — QSM 등록/시트 동기화는 계속 진행):', e.message);
+      toast('⚠️ 로컬 등록이력 저장 실패(' + e.message + ') — QSM 등록 자체는 정상, 시트 기록은 계속 진행합니다', 'err');
+    }
 
     // ⭐ v2.5.39: 등록 완료 후 qsmCode를 product에 저장 → 가격 조정 시 시트 동기화에 사용
     if (S.product && qsmGoodsCode) {
@@ -28598,6 +30884,8 @@ async function doRegister() {
 
     // ★ 스프레드시트 자동 동기화 (설정 활성화 시)
     syncToSpreadsheet(historyItem).catch(e => console.warn('[Q10-Sheet] 동기화 실패:', e.message));
+    // 🎁 A+B콤보 등록이면 기존 "🎁 기획세트" 시트에 구성품 목록도 저장 (사장님 지적: 시트 재활용)
+    if (qsmGoodsCode) _syncComboBundleToSheet(qsmGoodsCode).catch(e => console.warn('[Q10-Bundle] 동기화 실패:', e.message));
 
     prog(100, '✅ 등록 완료!');
     await wait(300);
@@ -28606,7 +30894,11 @@ async function doRegister() {
     // ✈️ 등록 결과 검증 — 누락된 게 있으면 사용자에게 명시적으로 알림
     const issues = [];
     if (!thumbnailUrl) issues.push('🖼️ 썸네일 (Drive 업로드 실패 → 쿠팡 원본 등록됨)');
-    if (!detailImageUrl) issues.push('📜 상세페이지 (캔버스 누락 또는 업로드 실패)');
+    // ⭐ v5.13.14: AI HTML 상세페이지가 있으면 정상 — 구 캔버스 기반 detailImageUrl 단독 체크는
+    //   v5.13.9에서 캔버스 UI를 삭제한 뒤로 항상 거짓 경고를 띄우고 있었다.
+    if (!detailImageUrl && !(typeof _hasAiDetailHtml === 'function' && _hasAiDetailHtml())) {
+      issues.push('📜 상세페이지 (AI 상세페이지 미생성 또는 업로드 실패)');
+    }
     if (!shippingNo) issues.push('🚚 배송 템플릿 (무료배송으로 등록됨)');
     if (!brandNo) issues.push('🏷️ 브랜드 코드 (BrandNo 매칭 실패 — 브랜드 누락)');
 
@@ -28622,10 +30914,11 @@ async function doRegister() {
           `누락된 항목:\n${issues.map((i, n) => `${n + 1}. ${i}`).join('\n')}\n` +
           `━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
           `💡 다음 등록 시 해결 방법:\n` +
-          `1. ③ 디자인 탭에서 썸네일 + 통합 상세페이지 모두 생성\n` +
-          `2. 설정 → 📁 Google Drive 인증 확인\n` +
-          `3. ④ 등록 탭에서 배송 템플릿 선택\n` +
-          `4. 영문 브랜드명 입력 후 BrandNo 매칭 확인\n\n` +
+          `1. ③ 상세&디자인 탭에서 썸네일 만들기(AI 자동생성/직접 업로드)\n` +
+          `2. ② 상세페이지 탭에서 AI 상세페이지 생성(한국어→일본어)\n` +
+          `3. 설정 → 📁 Google Drive 인증 확인\n` +
+          `4. ④ 등록 탭에서 배송 템플릿 선택\n` +
+          `5. 영문 브랜드명 입력 후 BrandNo 매칭 확인\n\n` +
           `(이 상품은 QSM에서 직접 수정 가능합니다)`
         );
       }, 500);
@@ -28648,8 +30941,13 @@ async function doRegister() {
       if (typeof syncCalcToSpreadsheet === 'function') {
         const _sheetRes = await syncCalcToSpreadsheet({ silent: true, qsmCode: qsmGoodsCode });
         // ★ Part6: 실제 ok:true 일 때만 성공 로그/토스트 — 404·ok:false면 거짓 성공 금지
-        if (_sheetRes && _sheetRes.ok) {
+        // ⭐ v5.13.55: ok:true여도 json.duplicate === true면 실제로는 새 행이 안 만들어진
+        //   것이다(syncToSpreadsheet가 "기존 행 유지"라 판단해 ok:true로 resolve함) —
+        //   이 경우도 성공으로 잘못 로깅하면 "왜 시트에 없지?"가 계속 조용히 반복된다.
+        if (_sheetRes && _sheetRes.ok && !_sheetRes.json?.duplicate) {
           console.log('[Q10-Register] 📊 등록 후 시트 자동 기록 완료');
+        } else if (_sheetRes && _sheetRes.ok && _sheetRes.json?.duplicate) {
+          console.log('[Q10-Register] ℹ️ 시트에 이미 같은 상품 존재 — 새 행 미추가 (토스트로 안내됨)');
         } else if (_sheetRes && _sheetRes.skip) {
           console.log('[Q10-Register] 시트 연동 비활성 — 기록 건너뜀');
         } else {
@@ -28673,7 +30971,19 @@ async function doRegister() {
     });
   } catch (e) {
     hideLoading();
-    showErrorModal('❌ QSM 등록 실패\n\n' + e.message);
+    // ⭐ v5.13.61: qsmGoodsCode가 이미 발급된 뒤에 터진 예외라면 QSM 등록 자체는 성공한
+    //   것이다 — "QSM 등록 실패"라고 뭉뚱그리면 실제로는 상품이 만들어졌는데 사장님이
+    //   "등록이 안 됐다"고 오해하게 된다(등록 후처리 단계 실패와 등록 자체 실패를 구분).
+    if (qsmGoodsCode) {
+      showErrorModal(
+        `⚠️ QSM 등록은 성공했으나(GoodsCode: ${qsmGoodsCode}) 이후 처리 중 오류가 발생했습니다.\n\n` +
+        `🔗 https://www.qoo10.jp/g/${qsmGoodsCode}\n\n` +
+        `오류: ${e.message}\n\n` +
+        `시트에 행이 없다면 ④ 등록탭 "시트에만 추가"로 수동 기록해주세요.`
+      );
+    } else {
+      showErrorModal('❌ QSM 등록 실패\n\n' + e.message);
+    }
   }
 }
 
@@ -29757,6 +32067,654 @@ function kpRenderScrapeResult(res) {
 function kpToggleSelect(row) {
   const cb = row.querySelector('input[type=checkbox]');
   if (cb) cb.checked = !cb.checked;
+}
+
+// ══════════════════════════════════════════════════════════════════
+//  📈 v5.13.47: 경쟁샵 추적 ("🔍 소싱" 탭 완전 교체 — 사장님 요청)
+//  - 경쟁 셀러의 큐텐재팬 샵을 등록해두면 [🔄 새로 수집](수동 클릭)으로
+//    background/service_worker.js의 QOO10_SHOP_SNAPSHOT(순수 fetch, 탭 안 열림)이
+//    상품목록을 긁어와 날짜별 스냅샷으로 chrome.storage.local에 쌓는다.
+//  - ⚠️ 큐텐은 정확한 누적판매수를 공개하지 않음(샵 페이지 실측 확인 — 판매수 배지 없고
+//    리뷰수 "(N)"만 노출) → "순위 변화 + 리뷰수 증가"를 판매 트렌드 대체지표로 사용.
+//    실제 판매량이 아니라 추정 트렌드라는 점을 UI 문구에도 명시해둠.
+// ══════════════════════════════════════════════════════════════════
+
+const BENCHMARK = {
+  shops: [],       // [{id, name, url, addedAt}]
+  snapshots: {},   // { [shopId]: { [dateStr]: [ {code,title,brand,priceOrig,priceNow,reviewCount,thumb,rank} ] } }
+  view: 'hot',     // hot | brand | all
+  initialized: false,
+};
+
+const BM_STORAGE_KEY = 'q10_benchmark_shops';
+const BM_MAX_DAYS = 14; // 스냅샷 보관 일수(그 이상 지난 날짜는 정리)
+
+function _bmToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function _bmLoad() {
+  return new Promise(resolve => {
+    chrome.storage.local.get([BM_STORAGE_KEY], d => {
+      if (chrome.runtime.lastError) { resolve(); return; }
+      const saved = d[BM_STORAGE_KEY];
+      if (saved && typeof saved === 'object') {
+        BENCHMARK.shops = Array.isArray(saved.shops) ? saved.shops : [];
+        BENCHMARK.snapshots = (saved.snapshots && typeof saved.snapshots === 'object') ? saved.snapshots : {};
+      }
+      resolve();
+    });
+  });
+}
+
+function _bmSave() {
+  return new Promise(resolve => {
+    chrome.storage.local.set(
+      { [BM_STORAGE_KEY]: { shops: BENCHMARK.shops, snapshots: BENCHMARK.snapshots } },
+      () => resolve()
+    );
+  });
+}
+
+// 경쟁샵 탭 진입 시 초기화
+async function initBenchmarkPanel() {
+  if (!BENCHMARK.initialized) {
+    await _bmLoad();
+    bmBindEvents();
+    BENCHMARK.initialized = true;
+  }
+  bmRenderShopList();
+  bmRenderLastUpdated();
+  bmRenderResults();
+}
+
+function bmBindEvents() {
+  document.getElementById('btnBmAddShop')?.addEventListener('click', bmAddShop);
+  const input = document.getElementById('bmShopUrl');
+  input?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); bmAddShop(); } });
+  document.getElementById('btnBmRefresh')?.addEventListener('click', bmRefreshAll);
+
+  document.querySelectorAll('.bm-view-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.bm-view-tab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      BENCHMARK.view = btn.dataset.view;
+      bmRenderResults();
+    });
+  });
+}
+
+// ── 경쟁샵 등록 ──
+async function bmAddShop() {
+  const input = document.getElementById('bmShopUrl');
+  const raw = (input?.value || '').trim();
+  if (!raw) { toast('경쟁샵 URL을 입력하세요', 'err'); return; }
+  if (!/qoo10\.jp\/shop\//i.test(raw)) {
+    toast('큐텐재팬 샵 URL 형식이 아닙니다 (예: qoo10.jp/shop/샵아이디)', 'err');
+    return;
+  }
+  if (BENCHMARK.shops.some(s => s.url === raw)) { toast('이미 등록된 샵입니다', 'err'); return; }
+
+  const idMatch = raw.match(/qoo10\.jp\/shop\/([^/?#]+)/i);
+  const shopId = idMatch ? idMatch[1] : `shop_${Date.now()}`;
+  BENCHMARK.shops.push({ id: shopId, name: shopId, url: raw, addedAt: new Date().toISOString() });
+  await _bmSave();
+  if (input) input.value = '';
+  bmRenderShopList();
+  toast('✅ 경쟁샵 등록 완료 — [🔄 새로 수집]으로 데이터를 가져오세요', 'ok');
+}
+
+async function bmRemoveShop(shopId) {
+  if (!confirm('이 경쟁샵을 목록에서 삭제할까요? (그동안 쌓인 기록도 함께 삭제됩니다)')) return;
+  BENCHMARK.shops = BENCHMARK.shops.filter(s => s.id !== shopId);
+  delete BENCHMARK.snapshots[shopId];
+  await _bmSave();
+  bmRenderShopList();
+  bmRenderResults();
+}
+
+function bmRenderShopList() {
+  const el = document.getElementById('bmShopList');
+  if (!el) return;
+  if (!BENCHMARK.shops.length) {
+    el.innerHTML = '<span style="font-size:11px;color:var(--text3)">등록된 샵 없음</span>';
+    return;
+  }
+  el.innerHTML = BENCHMARK.shops.map(s => `
+    <span style="display:inline-flex;align-items:center;gap:5px;background:var(--bg4);border:1px solid var(--border);border-radius:14px;padding:4px 6px 4px 10px;font-size:11px;color:var(--text)">
+      ${escapeHtml(s.name)}
+      <button data-bm-rm="${s.id}" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:12px;padding:0 3px" title="삭제">✕</button>
+    </span>
+  `).join('');
+  el.querySelectorAll('[data-bm-rm]').forEach(btn => {
+    btn.addEventListener('click', () => bmRemoveShop(btn.dataset.bmRm));
+  });
+}
+
+function bmRenderLastUpdated() {
+  const el = document.getElementById('bmLastUpdated');
+  if (!el) return;
+  let latest = '';
+  for (const shopId in BENCHMARK.snapshots) {
+    Object.keys(BENCHMARK.snapshots[shopId] || {}).forEach(d => { if (d > latest) latest = d; });
+  }
+  el.textContent = latest ? `마지막 수집: ${latest}` : '';
+}
+
+// ── 등록된 모든 경쟁샵 새로 수집 (수동 트리거 — 자동 백그라운드 실행 없음) ──
+async function bmRefreshAll() {
+  if (!BENCHMARK.shops.length) { toast('먼저 경쟁샵을 등록하세요', 'err'); return; }
+  const btn = document.getElementById('btnBmRefresh');
+  const loading = document.getElementById('bmLoading');
+  const loadingText = document.getElementById('bmLoadingText');
+  if (btn) btn.disabled = true;
+  if (loading) loading.style.display = 'flex';
+
+  const today = _bmToday();
+  let okN = 0, failN = 0;
+
+  for (let i = 0; i < BENCHMARK.shops.length; i++) {
+    const shop = BENCHMARK.shops[i];
+    if (loadingText) loadingText.textContent = `${shop.name} 수집 중... (${i + 1}/${BENCHMARK.shops.length})`;
+    try {
+      const res = await new Promise((resolve, reject) => {
+        chrome.runtime.sendMessage({ type: 'QOO10_SHOP_SNAPSHOT', url: shop.url }, r => {
+          if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+          else resolve(r);
+        });
+      });
+      if (!res?.ok) { failN++; console.warn(`[BM] ${shop.name} 수집 실패:`, res?.error); continue; }
+
+      if (res.shopName && res.shopName !== shop.name) shop.name = res.shopName; // URL slug → 실제 샵 이름
+      if (!BENCHMARK.snapshots[shop.id]) BENCHMARK.snapshots[shop.id] = {};
+      BENCHMARK.snapshots[shop.id][today] = res.items; // 같은 날 재수집하면 그날 값을 덮어씀(하루 1개 유지)
+      okN++;
+    } catch (e) {
+      failN++;
+      console.warn(`[BM] ${shop.name} 수집 오류:`, e.message);
+    }
+    if (i < BENCHMARK.shops.length - 1) await new Promise(r => setTimeout(r, 500));
+  }
+
+  // 오래된 스냅샷 정리 (BM_MAX_DAYS일 초과분 삭제 — 무한 누적 방지)
+  for (const shopId in BENCHMARK.snapshots) {
+    const dates = Object.keys(BENCHMARK.snapshots[shopId]).sort();
+    if (dates.length > BM_MAX_DAYS) {
+      dates.slice(0, dates.length - BM_MAX_DAYS).forEach(d => delete BENCHMARK.snapshots[shopId][d]);
+    }
+  }
+
+  await _bmSave();
+  if (loading) loading.style.display = 'none';
+  if (btn) btn.disabled = false;
+  bmRenderShopList();
+  bmRenderLastUpdated();
+  bmRenderResults();
+  toast(`✅ 수집 완료 — 성공 ${okN}개${failN ? ` / 실패 ${failN}개` : ''}`, failN ? 'err' : 'ok');
+}
+
+// ── 상품별 최신/직전 스냅샷 비교 → 트렌드(순위·리뷰 변화) 계산 ──
+function bmComputeTrends() {
+  const rows = [];
+  for (const shop of BENCHMARK.shops) {
+    const dates = Object.keys(BENCHMARK.snapshots[shop.id] || {}).sort();
+    if (!dates.length) continue;
+    const latestDate = dates[dates.length - 1];
+    const prevDate = dates.length >= 2 ? dates[dates.length - 2] : null;
+    const latest = BENCHMARK.snapshots[shop.id][latestDate] || [];
+    const prevByCode = {};
+    if (prevDate) (BENCHMARK.snapshots[shop.id][prevDate] || []).forEach(it => { prevByCode[it.code] = it; });
+
+    latest.forEach(it => {
+      const prev = prevByCode[it.code];
+      const rankDelta = prev ? (prev.rank - it.rank) : 0;   // 양수 = 순위 상승(숫자가 줄어듦)
+      const reviewDelta = prev ? (it.reviewCount - prev.reviewCount) : 0;
+      rows.push({ ...it, shopId: shop.id, shopName: shop.name, rankDelta, reviewDelta, isNew: !prev });
+    });
+  }
+  return rows;
+}
+
+function bmRenderResults() {
+  const tabsEl = document.getElementById('bmResultTabs');
+  const listEl = document.getElementById('bmResultList');
+  const emptyEl = document.getElementById('bmEmpty');
+  if (!listEl) return;
+
+  const rows = bmComputeTrends();
+  if (!rows.length) {
+    if (tabsEl) tabsEl.style.display = 'none';
+    listEl.innerHTML = '';
+    if (emptyEl) emptyEl.style.display = '';
+    return;
+  }
+  if (tabsEl) tabsEl.style.display = 'flex';
+  if (emptyEl) emptyEl.style.display = 'none';
+
+  if (BENCHMARK.view === 'brand') {
+    const byBrand = {};
+    rows.forEach(r => {
+      const key = r.brand || '(브랜드 미상)';
+      if (!byBrand[key]) byBrand[key] = { brand: key, itemCount: 0, totalReviews: 0, totalRankDelta: 0 };
+      byBrand[key].itemCount++;
+      byBrand[key].totalReviews += r.reviewCount || 0;
+      byBrand[key].totalRankDelta += r.rankDelta || 0;
+    });
+    const sorted = Object.values(byBrand).sort((a, b) => b.totalReviews - a.totalReviews);
+    listEl.innerHTML = sorted.slice(0, 50).map((b, i) => `
+      <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--bg3);border:1px solid var(--border);border-radius:9px;margin-bottom:6px">
+        <span style="font-size:13px;font-weight:800;color:var(--text3);min-width:22px">${i + 1}</span>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:12px;font-weight:700;color:var(--text)">${escapeHtml(b.brand)}</div>
+          <div style="font-size:10px;color:var(--text3)">상품 ${b.itemCount}개 · 리뷰 합계 ${b.totalReviews.toLocaleString()}건</div>
+        </div>
+        <span style="font-size:11px;font-weight:700;color:${b.totalRankDelta > 0 ? 'var(--green)' : b.totalRankDelta < 0 ? 'var(--red)' : 'var(--text3)'}">
+          ${b.totalRankDelta > 0 ? '▲' : b.totalRankDelta < 0 ? '▼' : '-'} ${Math.abs(b.totalRankDelta)}
+        </span>
+      </div>
+    `).join('');
+    return;
+  }
+
+  let sorted;
+  if (BENCHMARK.view === 'all') {
+    sorted = [...rows].sort((a, b) => a.rank - b.rank);
+  } else {
+    // hot: 신규 진입 + 순위 상승폭 + 리뷰 증가폭을 합산한 점수로 정렬
+    sorted = [...rows].sort((a, b) => {
+      const scoreA = (a.isNew ? 50 : 0) + (a.rankDelta || 0) * 2 + (a.reviewDelta || 0);
+      const scoreB = (b.isNew ? 50 : 0) + (b.rankDelta || 0) * 2 + (b.reviewDelta || 0);
+      return scoreB - scoreA;
+    });
+  }
+
+  listEl.innerHTML = sorted.slice(0, 60).map(r => {
+    const trendBadge = r.isNew
+      ? `<span style="font-size:10px;font-weight:700;color:var(--blue)">🆕 신규</span>`
+      : (r.rankDelta > 0
+          ? `<span style="font-size:10px;font-weight:700;color:var(--green)">▲ 순위 ${r.rankDelta}</span>`
+          : r.rankDelta < 0
+            ? `<span style="font-size:10px;font-weight:700;color:var(--red)">▼ 순위 ${Math.abs(r.rankDelta)}</span>`
+            : `<span style="font-size:10px;color:var(--text3)">순위 변동없음</span>`);
+    const reviewBadge = r.reviewDelta > 0 ? `<span style="font-size:10px;color:var(--green)">리뷰 +${r.reviewDelta}</span>` : '';
+    const priceHtml = r.priceOrig > r.priceNow
+      ? `<span style="text-decoration:line-through;color:var(--text3);font-size:10px">¥${r.priceOrig.toLocaleString()}</span> <b>¥${r.priceNow.toLocaleString()}</b>`
+      : `<b>¥${(r.priceNow || 0).toLocaleString()}</b>`;
+    return `
+      <div style="display:flex;gap:10px;padding:10px;background:var(--bg3);border:1px solid var(--border);border-radius:9px;margin-bottom:6px">
+        <div style="width:52px;height:52px;flex-shrink:0;border-radius:7px;overflow:hidden;background:var(--bg4)">
+          ${r.thumb ? `<img src="${r.thumb}" style="width:100%;height:100%;object-fit:cover" loading="lazy" alt="">` : ''}
+        </div>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:9px;color:var(--text3);margin-bottom:2px">${escapeHtml(r.shopName)} · #${r.rank}${r.brand ? ' · ' + escapeHtml(r.brand) : ''}</div>
+          <div style="font-size:11px;color:var(--text);line-height:1.3;margin-bottom:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.title)}</div>
+          <div style="font-size:11px;color:var(--text2)">${priceHtml} <span style="color:var(--text3);font-size:10px">· 리뷰 ${(r.reviewCount || 0).toLocaleString()}건</span></div>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:2px;flex-shrink:0">
+          ${trendBadge}
+          ${reviewBadge}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+// ══════════════════════════════════════════════════════════════════
+//  🔥 v5.13.49: 실시간 인기상품 (큐텐 공식 베스트셀러 랭킹) — 완전 신규 탭
+//  - "다른 리셀러들이 많이 파는 걸 파싱해서 가져오고 싶다"는 요청으로 추가.
+//  - qoo10.jp/gmkt.inc/BestSellers/?g={카테고리ID} 공식 랭킹(최대 200위)을
+//    background/service_worker.js의 QOO10_BESTSELLER_SNAPSHOT(순수 fetch, 탭 안 열림)이
+//    긁어와 날짜별 스냅샷으로 chrome.storage.local에 쌓는다([🔄 새로 수집] 수동 클릭).
+//  - 경쟁샵 추적(리뷰수 프록시)과 달리, 이건 큐텐이 직접 계산해 공개하는 "공식" 순위라
+//    신뢰도가 더 높다. 다만 정확한 판매수 자체는 여전히 비공개 — 순위만 공개.
+//  - 카테고리는 사장님 사업(K뷰티·K팝 굿즈)과 관련된 뷰티/K-POP만 기본 포함(필요시 추가 가능).
+// ══════════════════════════════════════════════════════════════════
+
+const TR_CATEGORIES = [
+  { id: '2',  name: '뷰티' },
+  { id: '10', name: 'K-POP' }
+];
+const TR_STORAGE_KEY = 'q10_trendrank_snapshots';
+const TR_MAX_DAYS = 14; // 스냅샷 보관 일수
+
+const TRENDRANK = {
+  items: {},       // { [catId]: [ {code,rank,title,priceOrig,priceNow,thumb,href} ] } — 최신 수집분
+  snapshots: {},   // { [catId]: { [dateStr]: [...] } }
+  curCat: TR_CATEGORIES[0].id,
+  initialized: false,
+};
+
+function _trToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function _trLoad() {
+  return new Promise(resolve => {
+    chrome.storage.local.get([TR_STORAGE_KEY], d => {
+      if (chrome.runtime.lastError) { resolve(); return; }
+      const saved = d[TR_STORAGE_KEY];
+      if (saved && typeof saved === 'object') {
+        TRENDRANK.snapshots = saved;
+        // 최신 스냅샷을 items 캐시로 복원 (재시작 후에도 마지막 결과 바로 표시)
+        for (const catId in saved) {
+          const dates = Object.keys(saved[catId] || {}).sort();
+          if (dates.length) TRENDRANK.items[catId] = saved[catId][dates[dates.length - 1]];
+        }
+      }
+      resolve();
+    });
+  });
+}
+
+function _trSave() {
+  return new Promise(resolve => {
+    chrome.storage.local.set({ [TR_STORAGE_KEY]: TRENDRANK.snapshots }, () => resolve());
+  });
+}
+
+// 인기상품 탭 진입 시 초기화
+async function initTrendingPanel() {
+  if (!TRENDRANK.initialized) {
+    await _trLoad();
+    trRenderCatTabs();
+    trBindEvents();
+    if (typeof hkBindSubTabs === 'function') hkBindSubTabs();
+    TRENDRANK.initialized = true;
+  }
+  trRenderLastUpdated();
+  trRenderResults();
+  if (typeof initHotKeywordPanel === 'function') await initHotKeywordPanel();
+}
+
+function trRenderCatTabs() {
+  const el = document.getElementById('trCatTabs');
+  if (!el) return;
+  el.innerHTML = TR_CATEGORIES.map(c => `
+    <button class="btn btn-sm bm-view-tab${c.id === TRENDRANK.curCat ? ' active' : ''}" data-cat="${c.id}">${escapeHtml(c.name)}</button>
+  `).join('');
+  el.querySelectorAll('[data-cat]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      TRENDRANK.curCat = btn.dataset.cat;
+      el.querySelectorAll('[data-cat]').forEach(b => b.classList.toggle('active', b === btn));
+      trRenderLastUpdated();
+      trRenderResults();
+    });
+  });
+}
+
+function trBindEvents() {
+  document.getElementById('btnTrRefresh')?.addEventListener('click', trRefresh);
+}
+
+// ── 현재 선택된 카테고리를 새로 수집 (수동 트리거 — 자동 백그라운드 실행 없음) ──
+async function trRefresh() {
+  const cat = TR_CATEGORIES.find(c => c.id === TRENDRANK.curCat);
+  const btn = document.getElementById('btnTrRefresh');
+  const loading = document.getElementById('trLoading');
+  if (btn) btn.disabled = true;
+  if (loading) loading.style.display = 'flex';
+
+  try {
+    const res = await new Promise(resolve => {
+      chrome.runtime.sendMessage({ type: 'QOO10_BESTSELLER_SNAPSHOT', catId: TRENDRANK.curCat }, r => {
+        if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
+        else resolve(r);
+      });
+    });
+    if (!res?.ok) {
+      toast('❌ 수집 실패: ' + (res?.error || '알 수 없는 오류'), 'err');
+      return;
+    }
+
+    const today = _trToday();
+    TRENDRANK.items[TRENDRANK.curCat] = res.items;
+    if (!TRENDRANK.snapshots[TRENDRANK.curCat]) TRENDRANK.snapshots[TRENDRANK.curCat] = {};
+    TRENDRANK.snapshots[TRENDRANK.curCat][today] = res.items; // 같은 날 재수집하면 그날 값을 덮어씀
+
+    // 오래된 스냅샷 정리
+    const dates = Object.keys(TRENDRANK.snapshots[TRENDRANK.curCat]).sort();
+    if (dates.length > TR_MAX_DAYS) {
+      dates.slice(0, dates.length - TR_MAX_DAYS).forEach(d => delete TRENDRANK.snapshots[TRENDRANK.curCat][d]);
+    }
+
+    await _trSave();
+    trRenderLastUpdated();
+    trRenderResults();
+    toast(`✅ ${cat?.name || ''} 랭킹 ${res.items.length}개 수집 완료`, 'ok');
+  } catch (e) {
+    toast('❌ 수집 오류: ' + e.message, 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+    if (loading) loading.style.display = 'none';
+  }
+}
+
+function trRenderLastUpdated() {
+  const el = document.getElementById('trLastUpdated');
+  if (!el) return;
+  const dates = Object.keys(TRENDRANK.snapshots[TRENDRANK.curCat] || {}).sort();
+  const latest = dates[dates.length - 1];
+  el.textContent = latest ? `마지막 수집: ${latest}` : '';
+}
+
+function trRenderResults() {
+  const listEl = document.getElementById('trResultList');
+  const emptyEl = document.getElementById('trEmpty');
+  if (!listEl) return;
+
+  const items = TRENDRANK.items[TRENDRANK.curCat] || [];
+  if (!items.length) {
+    listEl.innerHTML = '';
+    if (emptyEl) emptyEl.style.display = '';
+    return;
+  }
+  if (emptyEl) emptyEl.style.display = 'none';
+
+  // 전일(직전 수집일) 대비 순위 변동 계산
+  const dates = Object.keys(TRENDRANK.snapshots[TRENDRANK.curCat] || {}).sort();
+  const prevDate = dates.length >= 2 ? dates[dates.length - 2] : null;
+  const prevByCode = {};
+  if (prevDate) (TRENDRANK.snapshots[TRENDRANK.curCat][prevDate] || []).forEach(it => { prevByCode[it.code] = it; });
+
+  listEl.innerHTML = items.slice(0, 100).map(it => {
+    const prev = prevByCode[it.code];
+    const rankDelta = prev ? (prev.rank - it.rank) : 0;
+    const trendBadge = !prev
+      ? `<span style="font-size:10px;font-weight:700;color:var(--blue)">🆕 신규</span>`
+      : (rankDelta > 0
+          ? `<span style="font-size:10px;font-weight:700;color:var(--green)">▲ ${rankDelta}</span>`
+          : rankDelta < 0
+            ? `<span style="font-size:10px;font-weight:700;color:var(--red)">▼ ${Math.abs(rankDelta)}</span>`
+            : `<span style="font-size:10px;color:var(--text3)">변동없음</span>`);
+    const priceHtml = it.priceOrig > it.priceNow
+      ? `<span style="text-decoration:line-through;color:var(--text3);font-size:10px">¥${it.priceOrig.toLocaleString()}</span> <b>¥${it.priceNow.toLocaleString()}</b>`
+      : `<b>¥${(it.priceNow || 0).toLocaleString()}</b>`;
+    return `
+      <div style="display:flex;gap:10px;padding:10px;background:var(--bg3);border:1px solid var(--border);border-radius:9px;margin-bottom:6px">
+        <span style="font-size:13px;font-weight:800;color:var(--text3);min-width:26px;text-align:center;align-self:center">${it.rank}</span>
+        <div style="width:52px;height:52px;flex-shrink:0;border-radius:7px;overflow:hidden;background:var(--bg4)">
+          ${it.thumb ? `<img src="${it.thumb}" style="width:100%;height:100%;object-fit:cover" loading="lazy" alt="">` : ''}
+        </div>
+        <div style="flex:1;min-width:0">
+          <a href="${it.href || '#'}" target="_blank" rel="noopener" style="font-size:11px;color:var(--text);line-height:1.3;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none">${escapeHtml(it.title)}</a>
+          <div style="font-size:11px;color:var(--text2);margin-top:3px">${priceHtml}</div>
+        </div>
+        <div style="display:flex;align-items:center;flex-shrink:0">${trendBadge}</div>
+      </div>
+    `;
+  }).join('');
+}
+
+// ══════════════════════════════════════════════════════════════════
+//  🔍 HOTKW — 인기검색어 / 핫트렌드 수집 (v5.13.50)
+//    "🔥 실시간 인기상품" 탭의 서브뷰. 큐텐재팬 공개 홈페이지(www.qoo10.jp) 하단
+//    人気検索ワード(인기검색어) / ホットトレンド(핫트렌드) 위젯을 매일 스냅샷으로 축적.
+//    ⚠️ 로그인/QSM 불필요 — 완전 공개 페이지(사장님 스크린샷으로 확인).
+//    "활용": 신규 진입(🆕) 표시로 뜨는 키워드를 조기 포착 → 복사(📋) 버튼으로
+//    JP타이틀·검색키워드 작성이나 소싱 우선순위 판단에 바로 붙여넣기.
+// ══════════════════════════════════════════════════════════════════
+const HOTKW_STORAGE_KEY = 'q10_hotkw_snapshots';
+const HOTKW_MAX_DAYS = 14; // 스냅샷 보관 일수 (TRENDRANK와 동일 정책)
+
+const HOTKW = {
+  pplrnk: [],      // 최신 수집분 [{rank, keyword}]
+  hotrnk: [],      // 최신 수집분 [{rank, keyword, dir:'up'|'down', score}]
+  snapshots: {},   // { [dateStr]: {pplrnk:[...], hotrnk:[...]} }
+  initialized: false,
+};
+
+function _hkLoad() {
+  return new Promise(resolve => {
+    chrome.storage.local.get([HOTKW_STORAGE_KEY], d => {
+      if (chrome.runtime.lastError) { resolve(); return; }
+      const saved = d[HOTKW_STORAGE_KEY];
+      if (saved && typeof saved === 'object') {
+        HOTKW.snapshots = saved;
+        const dates = Object.keys(saved).sort();
+        if (dates.length) {
+          const latest = saved[dates[dates.length - 1]] || {};
+          HOTKW.pplrnk = latest.pplrnk || [];
+          HOTKW.hotrnk = latest.hotrnk || [];
+        }
+      }
+      resolve();
+    });
+  });
+}
+
+function _hkSave() {
+  return new Promise(resolve => {
+    chrome.storage.local.set({ [HOTKW_STORAGE_KEY]: HOTKW.snapshots }, () => resolve());
+  });
+}
+
+// 서브탭(🏆 베스트셀러 순위 ↔ 🔍 인기검색어·핫트렌드) 전환 — initTrendingPanel에서 최초 1회만 바인딩
+function hkBindSubTabs() {
+  const btns = document.querySelectorAll('#trSubTabs [data-subview]');
+  if (!btns.length) return;
+  btns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      btns.forEach(b => b.classList.toggle('active', b === btn));
+      const bestView = document.getElementById('trBestView');
+      const kwView = document.getElementById('trKeywordView');
+      const isKw = btn.dataset.subview === 'keyword';
+      if (bestView) bestView.style.display = isKw ? 'none' : '';
+      if (kwView) kwView.style.display = isKw ? '' : 'none';
+    });
+  });
+}
+
+async function initHotKeywordPanel() {
+  if (!HOTKW.initialized) {
+    await _hkLoad();
+    hkBindEvents();
+    HOTKW.initialized = true;
+  }
+  hkRenderLastUpdated();
+  hkRenderResults();
+}
+
+function hkBindEvents() {
+  document.getElementById('btnHkRefresh')?.addEventListener('click', hkRefresh);
+  // 복사 버튼: 목록이 재렌더돼도 유실 없도록 이벤트 위임
+  document.getElementById('trKeywordView')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-copy-kw]');
+    if (!btn) return;
+    const kw = btn.dataset.copyKw || '';
+    if (!kw) return;
+    navigator.clipboard.writeText(kw).then(() => toast(`"${kw}" 복사됨✓`, 'ok'));
+  });
+}
+
+// ── 수동 트리거로만 수집 (자동 백그라운드 실행 없음) ──
+async function hkRefresh() {
+  const btn = document.getElementById('btnHkRefresh');
+  const loading = document.getElementById('hkLoading');
+  if (btn) btn.disabled = true;
+  if (loading) loading.style.display = 'flex';
+
+  try {
+    const res = await new Promise(resolve => {
+      chrome.runtime.sendMessage({ type: 'QOO10_HOTKEYWORD_SNAPSHOT' }, r => {
+        if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
+        else resolve(r);
+      });
+    });
+    if (!res?.ok) {
+      toast('❌ 수집 실패: ' + (res?.error || '알 수 없는 오류'), 'err');
+      return;
+    }
+
+    const today = _trToday(); // TRENDRANK와 동일한 날짜 포맷 재사용
+    HOTKW.pplrnk = res.pplrnk || [];
+    HOTKW.hotrnk = res.hotrnk || [];
+    HOTKW.snapshots[today] = { pplrnk: HOTKW.pplrnk, hotrnk: HOTKW.hotrnk }; // 같은 날 재수집하면 덮어씀
+
+    const dates = Object.keys(HOTKW.snapshots).sort();
+    if (dates.length > HOTKW_MAX_DAYS) {
+      dates.slice(0, dates.length - HOTKW_MAX_DAYS).forEach(d => delete HOTKW.snapshots[d]);
+    }
+
+    await _hkSave();
+    hkRenderLastUpdated();
+    hkRenderResults();
+    toast('✅ 인기검색어·핫트렌드 수집 완료', 'ok');
+  } catch (e) {
+    toast('❌ 수집 오류: ' + e.message, 'err');
+  } finally {
+    if (btn) btn.disabled = false;
+    if (loading) loading.style.display = 'none';
+  }
+}
+
+function hkRenderLastUpdated() {
+  const el = document.getElementById('hkLastUpdated');
+  if (!el) return;
+  const dates = Object.keys(HOTKW.snapshots).sort();
+  const latest = dates[dates.length - 1];
+  el.textContent = latest ? `마지막 수집: ${latest} (최근 ${dates.length}일치 축적)` : '';
+}
+
+function hkRenderResults() {
+  const pplEl = document.getElementById('hkPplList');
+  const hotEl = document.getElementById('hkHotList');
+  const emptyEl = document.getElementById('hkEmpty');
+  if (!pplEl || !hotEl) return;
+
+  if (!HOTKW.pplrnk.length && !HOTKW.hotrnk.length) {
+    pplEl.innerHTML = '';
+    hotEl.innerHTML = '';
+    if (emptyEl) emptyEl.style.display = '';
+    return;
+  }
+  if (emptyEl) emptyEl.style.display = 'none';
+
+  // 전일(직전 수집일) 대비 신규 진입 키워드 표시
+  const dates = Object.keys(HOTKW.snapshots).sort();
+  const prevDate = dates.length >= 2 ? dates[dates.length - 2] : null;
+  const prevPplSet = new Set(prevDate ? (HOTKW.snapshots[prevDate].pplrnk || []).map(x => x.keyword) : []);
+  const prevHotSet = new Set(prevDate ? (HOTKW.snapshots[prevDate].hotrnk || []).map(x => x.keyword) : []);
+
+  const rowHtml = (it, isNew, trendHtml) => `
+    <div style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--bg3);border:1px solid var(--border);border-radius:8px;margin-bottom:5px">
+      <span style="font-size:12px;font-weight:800;color:var(--text3);min-width:18px;text-align:center">${it.rank}</span>
+      <span style="flex:1;font-size:12px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(it.keyword)}</span>
+      ${isNew ? `<span style="font-size:9px;font-weight:700;color:var(--blue)">🆕</span>` : ''}
+      ${trendHtml || ''}
+      <button class="btn btn-xs btn-ghost" data-copy-kw="${escapeHtml(it.keyword)}" title="복사">📋</button>
+    </div>
+  `;
+
+  pplEl.innerHTML = HOTKW.pplrnk.map(it => rowHtml(it, !!(prevDate && !prevPplSet.has(it.keyword)), '')).join('');
+
+  hotEl.innerHTML = HOTKW.hotrnk.map(it => {
+    const trendHtml = it.dir
+      ? `<span style="font-size:10px;font-weight:700;color:${it.dir === 'up' ? 'var(--green)' : 'var(--red)'}">${it.dir === 'up' ? '▲' : '▼'} ${it.score}</span>`
+      : '';
+    return rowHtml(it, !!(prevDate && !prevHotSet.has(it.keyword)), trendHtml);
+  }).join('');
 }
 
 // ══════════════════════════════════════════════════════════════════

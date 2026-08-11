@@ -1,0 +1,31 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node --check pages/settings.js)",
+      "Bash(node --check background/service_worker.js)",
+      "Bash(node --check popup/popup.js)",
+      "Bash(node --check qlens/item_manager.js)",
+      "Bash(cd *)",
+      "Bash(git add *)",
+      "Bash(git commit -m ' *)",
+      "Bash(awk 'NR>=16440 && NR<=21100 && /^\\(async \\)?function [A-Za-z_]/ {print NR\": \"$0}' popup/popup.js)",
+      "Bash(node --check design/thumbnail.js)",
+      "Bash(node --check design/sections.js)",
+      "Bash(node --check design/html-builder.js)",
+      "Bash(node -e \"const m=require\\('./manifest.json'\\); console.log\\(JSON.stringify\\(m.content_security_policy||'\\(none\\)',null,1\\)\\); console.log\\('web_accessible_resources:', JSON.stringify\\(m.web_accessible_resources\\)\\)\")",
+      "Bash(grep -o \"\\\\$\\('qd[A-Za-z]*'\\)\" design/html-builder.js)",
+      "Bash(grep -oE \"\\\\\\\\\\\\$\\\\\\('qd[A-Za-z]+'\\\\\\)\" design/html-builder.js)",
+      "Bash(awk -F: '$1>=26000 && $1<=27200')",
+      "Bash(awk -F: '$1>=26150 && $1<=26420')",
+      "Bash(awk -F: '$1>=27050 && $1<=27520')",
+      "Bash(awk -F: '$1>=26550 && $1<=27900')",
+      "Bash(awk -F: '$1>=27100 && $1<=27480')",
+      "Bash(awk -F: '$1>=27660 && $1<=28270')",
+      "Bash(awk -F: '$1>=28100 && $1<=28450')",
+      "Bash(awk 'NR>=28270 && NR<=28420 && \\(/toast/||/완료/||/성공/||/registered/||/tabs.create/||/qsmGoodsCode/\\)' popup/popup.js)",
+      "Bash(node margin_compare.js)",
+      "Bash(node --check pages/registered.js)",
+      "Bash(git apply *)"
+    ]
+  }
+}

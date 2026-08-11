@@ -213,9 +213,15 @@
   };
 
   /** 수출신고비(₩) — 시트 Config!B14. ⚠️ 0이 정상값(대부분 무해당)이라 위 셋과 달리
-   *  "0이면 시트 미확인"으로 취급하지 않는다 — 시트를 못 읽었을 때만 폴백(QM.DEFAULTS=0)한다. */
+   *  "0이면 시트 미확인"으로 취급하지 않는다 — 시트를 못 읽었을 때만 폴백(QM.DEFAULTS=0)한다.
+   *  ★ 버그 수정: `_cache.exportDeclCostKrw`가 **아예 없는(undefined) 경우**까지 그대로
+   *    돌려주고 있었다 — 이 필드가 추가되기 전 버전이 써 둔 chrome.storage 캐시(옛 세션에서
+   *    저장된 오브젝트)를 새로고침 없이 그대로 복원(QC.loadFromStorage)하면 QC.ready()는
+   *    true인데 이 키만 없어(undefined) 총원가 합산식에 그대로 더해져 NaN으로 전염됐다
+   *    (CSV 주문별 손익 탭의 포장비·순이익이 전부 ₩NaN으로 뜬 원인). 값이 있는지(!= null)로
+   *    가려서, 없으면 다른 3개와 같은 방식으로 폴백한다. */
   QC.exportDeclCostKrw = function () {
-    if (QC.ready()) return _cache.exportDeclCostKrw;
+    if (QC.ready() && _cache.exportDeclCostKrw != null) return _cache.exportDeclCostKrw;
     return (root.QM && root.QM.DEFAULTS) ? root.QM.DEFAULTS.exportDeclCostKrw : 0;
   };
 

@@ -4,7 +4,10 @@
 //    셋 중 하나만 고치면 §4 불변식(0.00%p 일치)이 깨진다. 반드시 함께 고칠 것.
 //
 //  정본 수식
-//    총원가     = 구입가 + 국내배송비 + 포장비 + 포장대행비 + 국제배송비 + 유류할증료 + 수출신고비
+//    총원가     = 구입가 + [국내배송비+포장비 (직접포장) 또는 포장대행비 (포장대행)] + 국제배송비
+//                 + 유류할증료 + 수출신고비
+//    ※ 2026-07-26: 포장비/국내배송비 vs 포장대행비는 배송사별 배타적 항목 — usePackAgent로 분기.
+//      (KSE·MIR REG = 직접포장 → 포장비+국내배송비 / 캐리투제이 = 포장대행 → 포장대행비만)
 //    부가세환급 = 소싱가 × 10/110      (소싱가는 부가세 포함가 → 매입세액은 공급대가의 10/110)
 //    수수료엔   = round(판매가엔 × 상품율) + round(고객배송비엔 × 배송비율)   ★ 요율이 둘이다
 //    판매가엔   = ceil( [ (총원가×(1+목표마진율) − 부가세환급)/환율
@@ -52,10 +55,16 @@
   QM.VAT_DIVISOR = 11;
 
   QM.DEFAULTS = {
-    domesticShipKrw:  1000,   // 국내배송비
-    packCostKrw:       500,   // 포장비
-    packAgentCostKrw: 1000,   // 포장대행비
-    exportDeclCostKrw:   0,   // 수출신고비 (건별 입력)
+    domesticShipKrw:   500,   // 국내배송비 (2026-07-26 실측 반영: 사장님 확인값)
+    packCostKrw:      1500,   // 포장비 (2026-07-26 실측 반영: 사장님 확인값 — 직접 포장 기준)
+    packAgentCostKrw: 1000,   // 포장대행비 (3PL 대행 — Config!B13 정본 2000)
+    // ★ 2026-07-26: 배송사에 따라 포장 방식이 갈린다는 걸 사장님이 확인해줬다.
+    //   KSE/MIR REG(직접 포장 후 배대지에 발송) → 포장비+국내배송비만.
+    //   캐리투제이(포장·국내배송까지 대행) → 포장대행비만, 국내배송비는 없음.
+    //   예전엔 이 넷을 배송사 상관없이 무조건 다 더해서, 실제로 안 쓴 비용까지 원가에
+    //   얹고 있었다(역마진의 또 다른 원인). usePackAgent 플래그로 분기한다.
+    usePackAgent:    false,   // true = 포장대행비만 적용, false(기본) = 포장비+국내배송비 적용
+    exportDeclCostKrw:   0,   // 수출신고비 (건별 입력, 배송사 무관 항상 적용)
     intlShipKrw:         0,   // 국제배송비 (요율표 산출)
     fuelSurchargeKrw:    0,   // 유류할증료
     custShipJpy:         0,   // 고객배송비(¥) — 매출에 가산, 수수료 부과 대상
@@ -117,6 +126,7 @@
       domesticShipKrw:   num(i.domesticShipKrw,   d.domesticShipKrw),
       packCostKrw:       num(i.packCostKrw,       d.packCostKrw),
       packAgentCostKrw:  num(i.packAgentCostKrw,  d.packAgentCostKrw),
+      usePackAgent:      i.usePackAgent != null ? !!i.usePackAgent : d.usePackAgent,
       exportDeclCostKrw: num(i.exportDeclCostKrw, d.exportDeclCostKrw),
       intlShipKrw:       num(i.intlShipKrw,       d.intlShipKrw),
       fuelSurchargeKrw:  num(i.fuelSurchargeKrw,  d.fuelSurchargeKrw),
@@ -129,7 +139,10 @@
   };
 
   QM.totalCostKrw = function (s) {
-    return s.sourcePriceKrw + s.domesticShipKrw + s.packCostKrw + s.packAgentCostKrw
+    // ★ 2026-07-26: 포장 방식은 배송사에 따라 배타적이다 — 둘 다 더하면 이중계상.
+    //   usePackAgent=true(캐리투제이 등 포장대행) → 포장대행비만. false(KSE/MIR 직접포장) → 포장비+국내배송비만.
+    var packSideCost = s.usePackAgent ? s.packAgentCostKrw : (s.domesticShipKrw + s.packCostKrw);
+    return s.sourcePriceKrw + packSideCost
          + s.intlShipKrw + s.fuelSurchargeKrw + s.exportDeclCostKrw;
   };
 
@@ -189,12 +202,20 @@
     }
 
     // ★ 두 요율이 다르므로 역산은 단순 차감이 아니라 형태가 바뀐다.
-    //   목표:  매출₩ − 총원가 − 수수료₩ + 부가세환급 = 총원가 × 마진율
-    //   전개:  환율 × [ 판매가×(1−f) + 배송비×(1−g) ] = C×(1+m) − V
-    //   정리:  판매가¥ = [ (C×(1+m) − V)/환율 − 배송비¥×(1−g) ] / (1−f)
+    //   목표:  매출₩ − 총원가 − 수수료₩ = 총원가 × 마진율   (★ 환급전 기준 — 아래 2026-07-27 정정 참조)
+    //   전개:  환율 × [ 판매가×(1−f) + 배송비×(1−g) ] = C×(1+m)
+    //   정리:  판매가¥ = [ C×(1+m)/환율 − 배송비¥×(1−g) ] / (1−f)
     //   ⚠️ 예전엔 배송비에도 f가 걸린다고 보고 `매출원/(1−f) − 배송비원`으로 풀었다.
     //      배송비 몫의 요율이 다르면 그 식은 성립하지 않는다.
-    var sellJpyRaw = ((C * (1 + m) - V) / s.exchangeRate - s.custShipJpy * (1 - g)) / (1 - f);
+    //
+    //   ★★ 2026-07-27 정정 (사용자 지적: "내가 15%라고 설정한건 환급전 15%인거야"):
+    //   예전 식은 우변에 `− V`(부가세환급)가 있어 "매출−총원가−수수료+부가세환급 = 총원가×마진율"을
+    //   풀었다 — 즉 목표 마진율을 환급후(after-VAT) 기준으로 캘리브레이션했다. 그런데 화면엔
+    //   환급전/환급후 두 마진율이 나란히 표시되고, 사용자가 설정하는 목표 마진율은 "환급전" 기준이라는
+    //   전제였다. `− V`를 제거해 목표가 환급전 마진(=이 함수가 상정하는 정의)과 맞도록 정정한다.
+    //   결과: 이 함수가 만든 판매가로 QM.evaluate()를 돌리면 marginBeforeVatPct ≈ targetMarginPct,
+    //   marginPct(환급후)는 그보다 (V/C×100)%p 만큼 더 높게 나온다 — 부가세환급만큼 "덤"이라는 뜻.
+    var sellJpyRaw = (C * (1 + m) / s.exchangeRate - s.custShipJpy * (1 - g)) / (1 - f);
     var sellJpy = Math.ceil(sellJpyRaw / 10) * 10;                   // 10엔 올림
     if (!(sellJpy > 0)) sellJpy = 0;
 
@@ -246,6 +267,85 @@
       vatRefundKrw:       r.vatRefundKrw,
       marginPct:          QM.round2(r.marginPct),           // 분모 = 총원가
       marginBeforeVatPct: QM.round2(r.marginBeforeVatPct),
+    };
+  };
+
+  /* ══════════════════════════════════════════════════════════════
+     ★ v5.13.85: 메가포/메가와리 손익 평가 — 3곳(큐토·큐렌즈·GAS) 통일.
+     popup.js의 calcEventEconomicsJpy(v5.13.13, "분모=총원가로 평상시와 통일")에서 이미
+     검증된 식을 여기로 승격한다. 그 전엔 item_manager.js(분석뷰어)만 따로 분모=매출(grossJpy)·
+     포장비=고정 500엔짜리 별도 계산을 쓰고 있어, 같은 상품·같은 가격이어도 큐토 등록화면과
+     큐렌즈 분석뷰어의 메가포/메가와리 마진율이 서로 달랐다(사장님 지적, 2026-08-04:
+     "시트랑 큐토의 분석뷰어의 데이터는 같은데 결과값은 다르면 안돼").
+     평상시(QM.evaluate)와 동일하게: 총원가/부가세환급은 QM.totalCostKrw/vatRefundKrw,
+     분모는 항상 총원가. 다른 점은 정산액 산식뿐 — Qoo10 수수료 위에 행사 셀러부담을
+     추가로 뺀다(메가포=쿠폰5%+포인트4.5%=9.5% 고정, 메가와리=고객할인·행사수수료·셀러부담
+     3단 차감). ══════════════════════════════════════════════════════════════ */
+  QM.MEGA_DEFAULTS = {
+    megaponSellerBurdenPct: 9.5,  // 메가포 셀러 실질부담 — 쿠폰5%+포인트환원4.5% 고정(공식문서 실측). 가변 아님.
+    megawariRate:           20,   // 메가와리 고객할인율(%)
+    megawariEventFee:       13,   // 메가와리 행사수수료율(%)
+    megawariSellerRate:     10,   // 메가와리 셀러부담율(%)
+  };
+
+  // 상품가 몫 정산액(¥) — "정산 비교" 섹션(popup.js _megaponSettlement/_megawariSettlement)과
+  // 글자 그대로 동일해야 한다. floor로 ¥단위 내림 통일.
+  QM.megaSettlementJpy = function (mode, eventJpy, feeRatePct, mega) {
+    var m = Object.assign({}, QM.MEGA_DEFAULTS, mega || {});
+    var price = num(eventJpy, 0);
+    if (mode === 'megapon') {
+      var fee = price * (feeRatePct / 100);
+      var pointCost = price * (m.megaponSellerBurdenPct / 100);
+      return Math.floor(price - fee - pointCost);
+    }
+    if (mode === 'megawari') {
+      var customerPaid = price * (1 - m.megawariRate / 100);
+      var eventFee = customerPaid * (m.megawariEventFee / 100);
+      var sellerBurden = price * (m.megawariSellerRate / 100);
+      return Math.floor(customerPaid - eventFee - sellerBurden);
+    }
+    return Math.floor(price * (1 - feeRatePct / 100));  // 평상시 폴백(직접 쓸 일은 없음)
+  };
+
+  // mode: 'megapon' | 'megawari'.  eventJpy: 메가포가/메가와리가(¥, 인상 적용된 실제 판매가).
+  // input: QM.evaluate와 동일한 정규화 입력 + 선택적으로 megawariRate/megawariEventFee/
+  //        megawariSellerRate를 직접 섞어 넣을 수 있다(없으면 QM.MEGA_DEFAULTS).
+  QM.evaluateMega = function (mode, eventJpy, input) {
+    var s = QM.normalize(input);
+    var price = num(eventJpy, 0);
+    var C = QM.totalCostKrw(s);
+    var V = QM.vatRefundKrw(s);
+
+    if (!(price > 0) || !(s.exchangeRate > 0) || !(C > 0)) {
+      return { sellJpy: 0, settleJpy: 0, totalCostKrw: C, totalCostJpy: 0, vatRefundKrw: V,
+               profitKrw: null, profitJpy: null, profitBeforeVatKrw: null, profitBeforeVatJpy: null,
+               marginPct: null, marginBeforeVatPct: null };
+    }
+
+    var productSettleJpy  = QM.megaSettlementJpy(mode, price, s.feeRatePct, input);
+    var custShipSettleJpy = s.custShipJpy * (1 - s.shipFeeRatePct / 100);
+    var settleJpy = productSettleJpy + custShipSettleJpy;
+
+    var totalCostJpy = C / s.exchangeRate;
+    var vatRefundJpy = V / s.exchangeRate;
+
+    var profitBeforeVatJpy = settleJpy - totalCostJpy;
+    var profitJpy = profitBeforeVatJpy + vatRefundJpy;   // 환급 후 (정본과 동일 정의)
+    var marginPct          = (profitJpy         / totalCostJpy) * 100;
+    var marginBeforeVatPct = (profitBeforeVatJpy / totalCostJpy) * 100;
+
+    return {
+      sellJpy: price,
+      settleJpy: settleJpy,
+      totalCostKrw: C,
+      totalCostJpy: totalCostJpy,
+      vatRefundKrw: V,
+      profitKrw: profitJpy * s.exchangeRate,
+      profitJpy: profitJpy,
+      profitBeforeVatKrw: profitBeforeVatJpy * s.exchangeRate,
+      profitBeforeVatJpy: profitBeforeVatJpy,
+      marginPct: QM.round2(marginPct),
+      marginBeforeVatPct: QM.round2(marginBeforeVatPct),
     };
   };
 

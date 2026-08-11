@@ -1,18 +1,16 @@
 'use strict';
 /**
- * QLens — dashboard/dashboard.js  v1.0.2
+ * QLens — dashboard/dashboard.js  v1.9.3
  *
- * 스토리지 키 (lens prefix — Q10 Auto와 완전 분리)
- *   lensQsmApiKey, lensQsmUserId, lensQsmPassword  — QSM 자격증명 (XOR+base64 암호화)
- *   lensQsmCertKey / lensQsmCertKeyTime             — 인증서 캐시 4h
+ * 스토리지 키
+ *   ★ QSM 자격증명 = 큐토(주문관리)와 공유. qsmApiKey/qsmUserId/qsmPassword(+캐시 qsmCertKey/
+ *     qsmCertKeyTime)를 최우선으로 읽는다 — 큐토 설정에서 QSM을 연결하면 대시보드도 즉시 그
+ *     값을 쓴다(별도 로그인 불필요). lensQsmApiKey/lensQsmUserId/lensQsmPassword/lensQsmCertKey*는
+ *     통합 전 레거시 폴백일 뿐, settings.html엔 애초에 이 lensQsm* 입력칸이 없다.
  *   lensAnalyticsConfig      — { retentionPeriod, lastCleanupNotice }
  *   lensAnalyticsSnapshots   — 일별 스냅샷 배열
  *   lensAnalyticsProductCache — { ts, items }   TTL 1h
  *   lensAnalyticsOrderCache   — { ts, orders }  TTL 1h
- *
- * Q10 Auto 연동 (향후 연결용 — 현재 스텁)
- *   설정 페이지의 lensQ10AutoExtId 에 Q10 Auto 확장 ID 저장
- *   importFromQ10Auto() 함수에서 chrome.runtime.sendMessage로 자격증명 공유
  */
 
 const CACHE_TTL      = 60 * 60 * 1000;
@@ -96,6 +94,21 @@ async function loadSourcingMap(force = false) {
           sellerCode:  it.sellerCode || '',
           brand:       it.brand || '',     // 브랜드명
           sourceUrl:   it.sourceUrl || '',
+          // ★ v1.9.3: 손익계산(2차)을 QM 정본으로 통일하며 추가 — 배송사(유류할증 산출)·상품별 수수료율
+          carrier:     it.carrier || '',
+          qFeeRate:    +it.qFeeRate || 0,
+          // ★ 버그 수정: O열(고객배송비¥)이 통째로 빠져 있었다. 그래서 _dashEvaluateProfit이
+          //   custShipJpy를 항상 0으로 계산 — 실제로 고객이 상품가와 별도로 낸 배송비(매출)가
+          //   손익 계산에서 통째로 누락돼 순이익이 실제보다 나쁘게 나왔다(사장님 제보로 확인).
+          customerShipJpy: +it.customerShipJpy || 0,
+          // ★ v1.9.4: item_manager.js 실측배송비 CSV 대조(과거 정산 소급)로 이 ItemCode에 실제
+          //   청구된 국제배송비가 한 번이라도 확인되면 AE열에 남는다(GAS LENS_UPDATE_REAL_SHIPFEE).
+          //   있으면 무게×요율표 추정치보다 이 값을 우선한다.
+          realShipFee:     +it.realShipFee || 0,
+          realShipFeeDate: it.realShipFeeDate || '',
+          // ★ v1.9.4: 포장대행비(캐리투제이)도 같은 방식으로 학습 — AG열.
+          realPackFee:     +it.realPackFee || 0,
+          realPackFeeDate: it.realPackFeeDate || '',
         };
         const jaName = (it.name || '').replace(/\s+/g, '');
         const koName = (it.sellerCode || it.seller || '').replace(/\s+/g, '');
@@ -198,54 +211,125 @@ function findSourcingInfo(order) {
   return null;
 }
 
+// ★ v1.9.3: 정본 QM.evaluate 위임. 예전엔 수수료를 고정 10%로 뭉뚱그리고 배송·포장비를
+//   별도 대행요율표(📋 대행요율)에서 찾아 썼는데, §4 정본(총원가=소싱가+국내배송비+포장비+
+//   포장대행비+국제배송비+유류할증료+수출신고비, 수수료 2종 요율)과 어긋나 있었다.
+//   이제 item_manager.js의 costCardJpy와 같은 입력을 QM에 넘긴다 — 3곳(큐토·큐렌즈·GAS) 0.00%p
+//   일치 원칙이 대시보드의 "손익계산(2차)"에도 그대로 적용된다.
+function _dashEvaluateProfit(order, info) {
+  const priceJpy = +order.OrderPrice || 0;
+  const weight = +info.weight || QM.DEFAULTS.weightKg;
+  const fuel = QC.fuelSurchargeKrw(info.carrier, weight);
+  // ★ 버그 수정: info.shipFee는 GAS LENS_LOAD의 r[8](Items시트 I열 "배대지비용₩")이라 이미
+  //   원화다. 예전엔 이 값을 shipFeeJpy로 취급해 QC.costRate()를 한 번 더 곱해서 약 9.7배
+  //   부풀린 채(예: ₩90,550 고정값처럼 보임) 순이익을 계산하고 있었다 — 실측(사장님 스크린샷)으로
+  //   드러남. 시트에 이미 있는 값은 그대로 원화로 쓰고, 없을 때만(요율표 폴백) ¥→₩ 환산한다.
+  // ★ v1.9.4: 우선순위 변경 — item_manager.js 실측배송비 CSV로 이 ItemCode의 실제 청구액이
+  //   확인된 적 있으면(info.realShipFee) 그걸 최우선으로 쓴다. I열 추정치는 무게×요율표 계산이라
+  //   실측과 크게 벌어질 수 있음(예: 추정 ₩9,331 vs 실측 ₩5,071, 사장님 KSE 청구서로 확인).
+  const shipIsReal = info.realShipFee > 0;
+  const intlShipKrw = shipIsReal
+    ? Math.round(info.realShipFee)
+    : (info.shipFee > 0
+        ? Math.round(info.shipFee)
+        : (weight > 0 && info.carrier
+            ? (() => { const j = QS.rateJpy(info.carrier, weight).jpy || 0; return j > 0 ? Math.round(j * QC.costRate()) : 0; })()
+            : 0));
+
+  // ★ v1.9.4: 포장대행비(캐리투제이) 실측값이 있으면 Config 고정값 대신 사용 — item_manager.js
+  //   costCardJpy와 동일 우선순위(실측 > Config).
+  const packIsReal = info.realPackFee > 0;
+  const res = QM.evaluate(priceJpy, {
+    sourcePriceKrw:    info.sourcePrice || 0,
+    domesticShipKrw:   QC.domesticShipKrw(),
+    packCostKrw:       QC.packCostKrw(),
+    packAgentCostKrw:  packIsReal ? info.realPackFee : QC.packAgentCostKrw(),
+    // ★ 2026-07-26: 배송사별 포장방식 분기 — KSE/MIR REG(직접포장)=포장비+국내배송비,
+    //   캐리투제이(포장대행)=포장대행비만. item_manager.js usePackAgentFor와 동일 판정.
+    usePackAgent:      /캐리투제이/.test(String(info.carrier || '')),
+    exportDeclCostKrw: QC.exportDeclCostKrw(),
+    intlShipKrw,
+    fuelSurchargeKrw:  fuel.ok ? fuel.amount : 0,
+    // ★ 버그 수정: 항상 0으로 넘기고 있었다 — info.customerShipJpy(O열, 고객배송비¥)를 이제 반영.
+    //   고객배송비도 매출이자 수수료 부과 대상(§4)이라, 이걸 빼먹으면 매출·수수료가 둘 다
+    //   실제보다 적게 잡혀 순이익이 나쁘게 나온다.
+    custShipJpy:       info.customerShipJpy || 0,
+    exchangeRate:      QC.exchangeRate(),
+    feeRatePct:        info.qFeeRate > 0 ? info.qFeeRate : QC.feeRatePct(),
+    shipFeeRatePct:    QC.shipFeeRatePct(),
+  });
+  // ★ 표시용 분해 — item_manager.js costCardJpy와 동일 트릭: 정본 합산식(totalCostKrw)에서
+  //   소싱가·국제배송비를 뺀 "나머지 전부"로 포장·국내배송·포장대행·수출신고 4항목을 합쳐 보여준다.
+  //   (§4 비용 항목이 늘어나도 내역 합이 총원가와 항상 일치한다)
+  res.intlShipKrw = intlShipKrw;
+  res.packEtcKrw  = res.totalCostKrw - (info.sourcePrice || 0) - intlShipKrw;
+  res.shipIsReal  = shipIsReal;
+  res.packIsReal  = packIsReal;
+  return res;
+}
+
 async function calcProfit() {
   const btn = document.getElementById('btnCalcProfit');
   if (btn) btn.disabled = true;
-  showOv('손익 계산 중...', '소싱가 매칭 + 대행비 구간요금 적용');
+  showOv('손익 계산 중...', 'QM 정본 공식으로 소싱가·비용 매칭');
   try {
-    // 소싱맵 + 대행지 요율 로드
-    await loadSourcingMap();
-    const local = await storageGet(['lensSheetsWebhookUrl', 'lensExchRate', 'lensFeeRate']);
-    const url = local.lensSheetsWebhookUrl;
-    const exchRate = +local.lensExchRate || 9.6;   // 100엔당 원 (기본 9.6 → 환율설정 반영)
-    const feeRate  = +local.lensFeeRate  || 0.10;   // 큐텐 수수료율 (기본 10%)
-
-    // 대행지 구간요율
-    let rates = [];
-    if (url) {
-      const rr = await sendBg({ type: 'LENS_WEBHOOK_PROXY', url, body: { action: 'LENS_AGENCY_RATE_LOAD' } });
-      if (rr && rr.ok) rates = rr.rates || [];
+    // ★ 버그 수정: force=true로 항상 재조회. 예전엔 캐시된 _sourcingMap을 그대로 썼는데,
+    //   상품관리 탭에서 배대지 재계산(무게 변경 등)을 해도 이 탭이 이미 로드해둔 캐시가 갱신되지
+    //   않아 계속 옛 배대지비용(예: ItemCode 1188760323 — 실측 750¥인데 캐시엔 962¥로 남음)으로
+    //   손익을 계산하고 있었다. doFetch()의 새로고침 버튼도 force=true를 쓰는데, "실시간 주문으로
+    //   계산"만 눌렀을 땐 그 새로고침을 안 거쳐 캐시가 안 갱신됐다 — 실측(사장님 스샷)으로 확인.
+    await loadSourcingMap(true);
+    if (!QC.ready()) {
+      toast('⚠️ 시트 정본 설정(환율·수수료율)을 아직 못 불러왔습니다 — 잠시 후 다시 시도하세요', 'warn');
+      return;
     }
-    const findFee = (type, weight) => {
-      const cand = rates.filter(r => r.type === type).sort((a,b)=>a.maxWeight-b.maxWeight);
-      for (const r of cand) if (weight <= r.maxWeight) return r.fee;
-      return cand.length ? cand[cand.length-1].fee : 0;
-    };
 
     const real = cachedOrders.filter(o => !o._synthetic);
     if (!real.length) { toast('계산할 주문이 없습니다. 먼저 새로고침하세요.', 'warn'); return; }
 
+    let _matchLogged = 0;   // ★ 진단용 — 소싱정보 매칭이 실제로 맞는 상품에 붙는지 앞 3건만 콘솔에 남김
     profitRows = real.map(o => {
       const info = findSourcingInfo(o) || {};
-      const priceJpy = +o.OrderPrice || 0;
-      const priceKrw = Math.round(priceJpy * exchRate);   // 엔→원 (판매가)
-      const feeKrw   = Math.round(priceKrw * feeRate);     // 큐텐 수수료
-      const sourcingKrw = +info.sourcePrice || 0;          // 소싱가(시트값)
-      const weight   = +info.weight || 0.5;
-      const shipKrw  = findFee('배송', weight);            // 배송 구간요금
-      const packKrw  = findFee('포장', weight);            // 포장 건당
-      // 부가세 환급 = 소싱가의 10/110 (매입 부가세)
-      const vatRefund = Math.round(sourcingKrw * 10 / 110);
-      const profitKrw = priceKrw - feeKrw - sourcingKrw - shipKrw - packKrw + vatRefund;
-      const marginPct = priceKrw > 0 ? (profitKrw / priceKrw * 100) : 0;
+      // ★ 진단: item_manager.js(상품관리 페이지)와 배송비(¥)가 다르게 나온다는 사장님 제보 —
+      //   같은 ItemCode인데 다른 소싱정보(무게·배대지비용)에 매칭되고 있는지 확인.
+      //   이름 매칭(map.infoByName)은 같은 이름의 옵션/변형 상품이 여러 개면 마지막에 로드된
+      //   행으로 덮어써질 수 있어, 코드매칭 실패 시 엉뚱한 행에 붙을 위험이 있다.
+      if (_matchLogged < 3) {
+        _matchLogged++;
+        console.log('[QLens] 🔍 소싱정보 매칭 진단 —',
+          '주문상품명:', o.GoodsName || o.ItemName,
+          '| 주문ItemCode:', o.ItemCode, '| 주문SellerItemCode:', o.SellerItemCode,
+          '| 매칭된 소싱가(₩):', info.sourcePrice, '| 매칭된 무게(kg):', info.weight,
+          '| 매칭된 배대지비용(원본,₩로 가정):', info.shipFee, '| 매칭된 배송사:', info.carrier,
+          '| 매칭된 상품명(시트):', info.name);
+      }
+      const r = _dashEvaluateProfit(o, info);
       return {
         orderNo: o.OrderNo || o.orderNo || '', orderDate: (o.OrderDate||'').slice(0,10),
         goodsName: o.GoodsName || o.ItemName || '-',
         itemCode: o.ItemCode || o.SellerItemCode || '',
         sellerCode: info.sellerCode || '',
-        priceJpy, priceKrw, feeKrw, sourcingKrw,
-        shipAgencyKrw: shipKrw, packAgencyKrw: packKrw,
-        vatRefundKrw: vatRefund, profitKrw, marginPct,
+        // 일일정산(가주문) upsert용 — 화면엔 안 보이지만 saveProfit()에서 사용
+        qty: +(o.OrderQty || o.orderQty || o.Qty || o.qty || o.GoodsQty || o.ItemQty) || 1,
+        option: String(o.OptionInfo || o.optionInfo || o.Option || o.option || ''),
+        priceJpy: r.sellJpy, priceKrw: Math.round(r.grossJpy * QC.exchangeRate()),
+        feeKrw: Math.round(r.feeJpy * QC.exchangeRate()),
+        sourcingKrw: info.sourcePrice || 0,
+        // ★ 버그 수정: "배송비(엔화)"는 셀러 원가(I열 배대지비용)가 아니라 O열 고객배송비다 —
+        //   Qoo10 상품페이지에 손님에게 보이는 "우송료"가 바로 이 값(사장님 확인). 국제배송비(원가)는
+        //   따로 뒤쪽 "국제배송비" 컬럼(shipAgencyKrw)에 이미 있다. 이전엔 여기도 intlShipKrw를
+        //   보여줘서 두 컬럼이 같은 숫자로 겹쳤었다.
+        custShipJpy: info.customerShipJpy || 0,
+        // renderProfitTable/renderProfitFromCsv와 필드명 통일(shipAgencyKrw/packAgencyKrw) — 의미는 QM 정본 분해값
+        shipAgencyKrw: r.intlShipKrw || 0,               // 국제배송비(₩)
+        shipIsReal: !!r.shipIsReal,                       // ★ 실측배송비 CSV로 확인된 값이면 true
+        packAgencyKrw: Math.max(0, r.packEtcKrw || 0),   // 국내배송비+포장비+포장대행비+수출신고비(₩) 합산
+        packIsReal: !!r.packIsReal,                       // ★ 실측포장비 CSV로 확인된 값이면 true
+        totalCostKrw: r.totalCostKrw,
+        vatRefundKrw: Math.round(r.vatRefundKrw),
+        profitKrw: r.profitKrw != null ? Math.round(r.profitKrw) : 0,
+        // ★ 마진율 분모 = 항상 총원가 (매출 아님) — §4 정본과 통일
+        marginPct: r.marginPct != null ? r.marginPct : 0,
         matched: !!info.sourcePrice,
       };
     });
@@ -287,10 +371,11 @@ function renderProfitTable() {
     return `<tr>
       <td class="td-name" title="${r.goodsName}">${nameWithBrand(profitBrand, dispName.slice(0,28))}${warn}</td>
       <td class="td-mono">¥${r.priceJpy.toLocaleString()}</td>
+      <td class="td-mono">${r.custShipJpy ? '¥'+r.custShipJpy.toLocaleString() : '-'}</td>
       <td class="td-mono">${r.sourcingKrw ? krw(r.sourcingKrw) : '-'}</td>
       <td class="td-mono">${krw(r.feeKrw)}</td>
-      <td class="td-mono">${krw(r.shipAgencyKrw)}</td>
-      <td class="td-mono">${krw(r.packAgencyKrw)}</td>
+      <td class="td-mono">${krw(r.shipAgencyKrw)}${r.shipIsReal ? ' <span title="item_manager.js 실측배송비 CSV 대조로 확인된 실제 청구액" style="color:var(--green,#1fd96a);font-size:10px;font-weight:700">실제배송비(예상)</span>' : ''}</td>
+      <td class="td-mono">${krw(r.packAgencyKrw)}${r.packIsReal ? ' <span title="item_manager.js 실측배송비 CSV(캐리투제이 포장대행비) 대조로 확인된 실제 청구액 포함" style="color:var(--green,#1fd96a);font-size:10px;font-weight:700">실측포함</span>' : ''}</td>
       <td class="td-mono" style="font-weight:800;color:${profitColor}">${krw(r.profitKrw)}</td>
       <td class="td-mono" style="color:${profitColor}">${r.marginPct.toFixed(1)}%</td>
     </tr>`;
@@ -307,20 +392,85 @@ function renderProfitTable() {
   psP.style.color = totalProfit >= 0 ? 'var(--green,#1fd96a)' : 'var(--red,#ff5252)';
 }
 
+// ★ v1.9.3: 별도 "💰 주문정산" 시트 대신 일일정산에 upsert한다.
+//   - 이미 background 폴링(LENS_DSETTLE_ADD)이 주문번호로 가주문 행을 만들어 두는 게 보통이라
+//     대부분은 "구입원가/마진(추정치)만 채우는" 갱신이 되고, 없으면 새로 추가한다.
+//   - GAS 쪽(lensDailySettleEstimate)이 상태='확정'인 행은 절대 덮어쓰지 않는다 — 실측 정산
+//     데이터가 CSV 대조로 확정된 뒤에는 추정치가 다시 밀고 들어올 수 없다.
+//
+// ★★ v5.13.2 — 근본 수정: "💾 시트 저장"이 실제 정산 CSV를 올렸을 때도 항상 LENS_DSETTLE_ESTIMATE
+//   (가주문 추정치)만 호출하고 있었다. item_manager.js의 "📆 과거 정산 소급"만 진짜 확정
+//   (LENS_DSETTLE_BACKFILL)을 했는데, 이 버튼은 대시보드에 없어서 사장님이 실제 정산내역 CSV
+//   두 개(1~6월/7월)를 "월별 매출" 탭에 업로드하고 여기서 저장해도 일일정산이 전부 '가주문'으로
+//   남아 있었다(직접 확인). "여러 경로로 올려도 정산관리가 되어야 한다"는 요청에 따라, 이 버튼
+//   하나가 행별로 알아서 구분해서 처리하도록 바꿨다:
+//     - CSV에 정산완료일이 있는 행(renderProfitFromCsv가 isSettled로 표시) → 실제 정산 확정
+//       (LENS_DSETTLE_BACKFILL, item_manager.js "과거 정산 소급"과 동일 액션) — 상태가 '확정'으로
+//       바뀌고 실정산금액·할인·수수료·정산일자까지 채워진다.
+//     - 아직 정산 전인 행(실시간 주문으로 계산했거나, CSV에 정산완료일이 없는 행) → 지금까지처럼
+//       추정치(LENS_DSETTLE_ESTIMATE)로 가주문 upsert.
+//   한 번의 저장에 두 종류가 섞여 있으면 두 액션을 나눠서 각각 호출하고 결과를 합쳐 보고한다.
 async function saveProfit() {
   if (!profitRows.length) return;
   const local = await storageGet(['lensSheetsWebhookUrl']);
   if (!local.lensSheetsWebhookUrl) { toast('시트 연동 URL이 없습니다 (설정에서 연결)', 'err'); return; }
   const btn = document.getElementById('btnSaveProfit');
   if (btn) btn.disabled = true;
-  showOv('시트 저장 중...', `${profitRows.length}건 손익 데이터`);
+
+  const settled = profitRows.filter(r => r.isSettled);   // CSV 정산완료일 있음 → 진짜 확정 처리
+  const pending = profitRows.filter(r => !r.isSettled);  // 실시간 주문/미정산 CSV행 → 추정치
+
+  showOv('일일정산 저장 중...', `확정 ${settled.length}건 · 추정 ${pending.length}건`);
   try {
-    const res = await sendBg({
-      type: 'LENS_WEBHOOK_PROXY', url: local.lensSheetsWebhookUrl,
-      body: { action: 'LENS_SETTLE_SAVE_ORDER', orders: profitRows },
-    });
-    if (res && res.ok) toast(`✅ 시트 저장 완료 (추가 ${res.added||0}, 수정 ${res.updated||0})`, 'ok');
-    else throw new Error(res?.error || '저장 실패');
+    let backfillRes = null, estimateRes = null;
+
+    if (settled.length) {
+      const rows = settled.map(r => ({
+        orderNo: r.orderNo, buyDate: r.orderDate || '',
+        goodsName: r.goodsName || '', qty: r.qty || 1, option: r.option || '',
+        settleAmt: r.priceJpy || 0,          // 실정산금액(¥) — CSV '정산금액' 원본
+        sellerDiscount: r.sellerDiscount || 0,
+        qoo10Discount:  r.qoo10Discount || 0,
+        realFee:        r.realFee || 0,
+        settleDate:     r.settleDate || '',
+        productPay:     r.productPay || 0,   // 오차(¥) 계산용 — CSV '상품결제금' 원본
+        itemCode:       r.itemCode || '',
+        shipFee:        r.shipFeeJpy || 0,
+        costKrw:        r.totalCostKrw || 0,
+        marginKrw:      r.profitKrw || 0,
+        marginNA:       !!r.marginNA,         // 소싱가 미매칭 — GAS가 '마진계산불가' 문자열로 대체
+      }));
+      backfillRes = await sendBg({
+        type: 'LENS_WEBHOOK_PROXY', url: local.lensSheetsWebhookUrl,
+        body: { action: 'LENS_DSETTLE_BACKFILL', rows },
+      });
+      if (!backfillRes || !backfillRes.ok) throw new Error((backfillRes && backfillRes.error) || '정산 확정 저장 실패');
+    }
+
+    if (pending.length) {
+      const rows = pending.map(r => ({
+        orderNo: r.orderNo, buyDate: r.orderDate || '',
+        goodsName: r.goodsName || '', qty: r.qty || 1, option: r.option || '',
+        // ★ v5.13.1: 시트 헤더가 "표시결제금액(¥)" — 엔화 열인데 priceKrw(원화 환산값)를 그대로
+        //   보내고 있었다. GAS는 단위 변환 없이 그대로 F열에 적으므로, 시트엔 원화 크기의 숫자가
+        //   엔화인 척 찍혀 있었다(사장님이 시트에서 발견). priceJpy(원본 엔화)로 수정.
+        displayAmt: r.priceJpy || 0, itemCode: r.itemCode || '',
+        // totalCostKrw(QM 정본)가 있으면 그대로, 없으면(구경로 폴백) 소싱가+배송+포장 합으로 폴백
+        costKrw: r.totalCostKrw != null ? r.totalCostKrw
+               : (r.sourcingKrw || 0) + (r.shipAgencyKrw || 0) + (r.packAgencyKrw || 0),
+        marginKrw: r.profitKrw || 0,
+      }));
+      estimateRes = await sendBg({
+        type: 'LENS_WEBHOOK_PROXY', url: local.lensSheetsWebhookUrl,
+        body: { action: 'LENS_DSETTLE_ESTIMATE', rows },
+      });
+      if (!estimateRes || !estimateRes.ok) throw new Error((estimateRes && estimateRes.error) || '추정치 저장 실패');
+    }
+
+    const parts = [];
+    if (backfillRes) parts.push(`✅ 확정 — 삽입 ${backfillRes.inserted||0}·확정갱신 ${backfillRes.confirmed||0}·이미확정 ${backfillRes.skipped||0}${backfillRes.marginNA ? `·마진계산불가 ${backfillRes.marginNA}` : ''}`);
+    if (estimateRes) parts.push(`🕒 추정 — 추가 ${estimateRes.added||0}·갱신 ${estimateRes.updated||0}·확정건보존 ${estimateRes.skipped||0}`);
+    toast(`일일정산 저장 완료 (${parts.join(' / ')})`, 'ok');
   } catch (e) {
     toast('저장 실패: ' + e.message, 'err');
   } finally {
@@ -895,25 +1045,20 @@ function renderRankFromCsv(a) {
 }
 
 // CSV → 주문별 손익 탭 (소싱가는 소싱시트 매칭, 없으면 0)
+// ★ v1.9.5: 실시간 계산 경로(_dashEvaluateProfit)와 동일한 데이터·공식으로 통일.
+//   예전엔 별도 웹훅(LENS_AGENCY_RATE_LOAD)의 대행요율표(findFee)와 로컬 캐시 환율(lensExchRate)을
+//   써서 §4 정본(common/margin.js·QM)과 갈라져 있었다 — 두 탭 마진이 서로 다른 숫자를 보여준 원인.
+//   이제 소싱맵(info)의 carrier·weight·customerShipJpy·realShipFee·realPackFee를 그대로 가져와
+//   QC(시트 정본)·QS(배대지 요율표) 경유로 계산하고, 실측이 있으면 실측을 최우선으로 쓴다.
+//   단, 판매가·수수료는 CSV 실제 정산값(이미 확정된 실수령액)을 그대로 쓴다 — 이건 추정이 아니라
+//   실측이므로 QM.evaluate의 수수료 역산식으로 다시 만들 필요가 없다.
 async function renderProfitFromCsv(a) {
-  await loadSourcingMap();
+  await loadSourcingMap(true);   // ★ 실시간 계산 경로와 동일: 상품관리 쪽 실측/재계산 반영을 위해 강제 새로고침
   const num = s => parseInt(String(s).replace(/,/g,'').trim()||0,10)||0;
-  const local = await storageGet(['lensExchRate', 'lensSheetsWebhookUrl']);
-  const exchRate = +local.lensExchRate || 9.6;
-
-  // 대행지 구간요율 로드 (배송비·포장비 = 무게 기준)
-  let rates = [];
-  try {
-    if (local.lensSheetsWebhookUrl) {
-      const rr = await sendBg({ type: 'LENS_WEBHOOK_PROXY', url: local.lensSheetsWebhookUrl, body: { action: 'LENS_AGENCY_RATE_LOAD' } });
-      if (rr && rr.ok) rates = rr.rates || [];
-    }
-  } catch (e) { console.warn('[QLens] 대행요율 로드 실패:', e.message); }
-  const findFee = (type, weight) => {
-    const cand = rates.filter(r => r.type === type).sort((a,b)=>a.maxWeight-b.maxWeight);
-    for (const r of cand) if (weight <= r.maxWeight) return r.fee;
-    return cand.length ? cand[cand.length-1].fee : 0;
-  };
+  if (!QC.ready()) {
+    toast('⚠️ 시트 정본 설정(환율·수수료율)을 아직 못 불러왔습니다 — 잠시 후 다시 시도하세요', 'warn');
+  }
+  const exchRate = QC.exchangeRate();   // ★ 시트 정본 환율 — local storage의 스팟 환율 캐시(lensExchRate) 대신
 
   profitRows = a.rawRows.map(r => {
     const priceJpy = num(r['정산금액']);    // 실수령 정산액
@@ -929,19 +1074,75 @@ async function renderProfitFromCsv(a) {
                  (jaKey && _sourcingMap?.infoByName?.[jaKey]) ||
                  (scKey && _sourcingMap?.infoByName?.[scKey]) || {};
     const sourcingKrw = +info.sourcePrice || 0;
-    const weight   = +info.weight || 0.5;
-    const shipKrw  = sourcingKrw ? findFee('배송', weight) : 0;   // 배송 대행비
-    const packKrw  = sourcingKrw ? findFee('포장', weight) : 0;   // 포장 대행비
-    const vatRefund = Math.round(sourcingKrw * 10 / 110);
-    // CSV 정산액은 이미 수수료 차감 후 → 순익 = 정산액(원) - 소싱가 - 배송비 - 포장비 + 부가세환급
-    const profitKrw = priceKrw - sourcingKrw - shipKrw - packKrw + vatRefund;
-    const marginPct = priceKrw > 0 ? (profitKrw/priceKrw*100) : 0;
+    const weight = +info.weight || QM.DEFAULTS.weightKg;
+
+    // ★ 국제배송비 — _dashEvaluateProfit과 동일 우선순위: 실측(realShipFee) > I열 배대지비용(shipFee, 이미 ₩) > 요율표(QS) 추정
+    const shipIsReal = info.realShipFee > 0;
+    const intlShipKrw = shipIsReal
+      ? Math.round(info.realShipFee)
+      : (info.shipFee > 0
+          ? Math.round(info.shipFee)
+          : (weight > 0 && info.carrier
+              ? (() => { const j = QS.rateJpy(info.carrier, weight).jpy || 0; return j > 0 ? Math.round(j * QC.costRate()) : 0; })()
+              : 0));
+    const fuel = QC.fuelSurchargeKrw(info.carrier, weight);
+
+    // ★ 포장대행비 — 실측(realPackFee) 있으면 우선, 없으면 Config 고정값
+    const packIsReal = info.realPackFee > 0;
+    const packAgentCostKrw = packIsReal ? info.realPackFee : QC.packAgentCostKrw();
+    // ★ 2026-07-26: 배송사별 포장방식 분기 — 포장비+국내배송비 vs 포장대행비는 배타적 항목
+    //   (둘 다 더하면 이중계상). item_manager.js usePackAgentFor와 동일 판정.
+    const usePackAgent = /캐리투제이/.test(String(info.carrier || ''));
+    const packSideKrw = usePackAgent ? packAgentCostKrw : (QC.domesticShipKrw() + QC.packCostKrw());
+
+    // ★ 총원가 = §4 정본 (예전엔 소싱가+배송대행+포장대행 3항목뿐이었다 — 국내배송비·포장비·
+    //   수출신고비·유류할증료가 빠져 CSV 탭 총원가가 실시간 탭보다 항상 낮게 나왔다)
+    const totalCostKrw = sourcingKrw + packSideKrw
+                       + QC.exportDeclCostKrw() + intlShipKrw + (fuel.ok ? fuel.amount : 0);
+    const vatRefund = Math.round(sourcingKrw / QM.VAT_DIVISOR);
+    // CSV 정산액은 이미 Qoo10 수수료 차감 후 실수령액 → 순익 = 실수령액 - 총원가 + 부가세환급
+    const profitKrw = priceKrw - totalCostKrw + vatRefund;
+    // ★ 마진율 분모 = 항상 총원가(매출 아님) — §4 정본, 실시간 계산 경로와 통일 (예전엔 priceKrw로 나눴다)
+    const marginPct = totalCostKrw > 0 ? (profitKrw/totalCostKrw*100) : 0;
+    // 표시용 분해(국내배송비+포장비+포장대행비+수출신고비+유류할증) — item_manager/실시간 탭과 동일 트릭
+    const packEtcKrw = totalCostKrw - sourcingKrw - intlShipKrw;
+
+    // ★ v5.13.2: saveProfit()이 '가주문 추정치'가 아니라 실제 정산 확정 처리(LENS_DSETTLE_BACKFILL)를
+    //   할 수 있으려면 CSV 원본의 이 필드들이 필요하다. 이전엔 화면 표시용 필드만 만들고 버려서,
+    //   "시트 저장" 버튼이 진짜 정산 데이터를 올려도 항상 가주문 추정치로만 기록되고 있었다
+    //   (사장님이 실제 정산 CSV 두 개를 올려도 일일정산이 전부 '가주문'으로 남아있는 걸로 발견).
+    const settleDate = r['정산완료일'] || r['정산예정일'] || '';
+    // 정산 상태 판정: 완료일이 있거나 현재상태에 '정산완료'가 포함되면 확정 데이터로 취급.
+    // (환불/취소 등 아직 정산 전인 행은 실수로 확정 처리하지 않도록 보수적으로 판단)
+    const isSettled = !!(r['정산완료일'] || String(r['현재상태']||'').includes('정산완료'));
+
     return {
       orderNo: r['주문번호']||'', orderDate: (r['구매자결제일']||'').slice(0,10),
       goodsName: r['상품명']||'-', itemCode: code, sellerCode: r['판매자코드']||'',
       priceJpy, priceKrw, feeKrw, sourcingKrw,
-      shipAgencyKrw: shipKrw, packAgencyKrw: packKrw, vatRefundKrw: vatRefund,
+      // ★ CSV 자체엔 상품별 고객배송비(O열) 원본이 없지만, 소싱맵(info)엔 실시간 탭과 같은
+      //   시트 O열 값이 있다 — 여기서도 그대로 가져와 표시(참고용 컬럼, 정산액 계산엔 영향 없음).
+      //   ⚠️ 단, 이 값은 "지금 시트에 설정된" 고객배송비다. CSV는 과거에 이미 끝난 주문이라,
+      //   그 주문 당시 실제로 고객에게 청구됐던 배송비가 그 사이 바뀌었으면 지금 값과 다를 수 있다
+      //   (시트는 현재값만 들고 있고 이력을 안 남긴다). 판매가·수수료·정산액은 CSV 실측 그대로라
+      //   영향 없지만, 이 컬럼만은 "현재 설정 기준 참고치"로 보는 게 정확하다.
+      custShipJpy: info.customerShipJpy || 0,
+      shipAgencyKrw: intlShipKrw, shipIsReal: !!shipIsReal,
+      packAgencyKrw: Math.max(0, packEtcKrw), packIsReal: !!packIsReal,
+      vatRefundKrw: vatRefund,
       profitKrw, marginPct, matched: !!info.sourcePrice,
+      totalCostKrw,
+      // ── 아래는 saveProfit()의 정산 확정(BACKFILL) 처리 전용 — 화면 표시엔 안 쓰임 ──
+      isSettled, settleDate,
+      qty: parseInt(String(r['수량']||'').replace(/[^\d]/g,''), 10) || 1,
+      option: r['옵션정보']||'',
+      sellerDiscount: num(r['판매자할인금액']),
+      qoo10Discount:  num(r['Qoo10할인금액']),
+      realFee: feeJpy,
+      productPay: num(r['상품결제금']),
+      cartNo: r['장바구니번호']||'',
+      shipFeeJpy: exchRate > 0 ? Math.round(intlShipKrw / exchRate) : 0,
+      marginNA: !info.sourcePrice,
     };
   });
   renderProfitTable();
@@ -1019,30 +1220,47 @@ let productPage = 1, filteredProducts = [];
 let orderPage   = 1, filteredOrders   = [];
 
 /* ── QSM 인증서 ── */
+// ★ v1.9.3 통합: 큐토 마스터 QSM 키(qsmApiKey/qsmUserId/qsmPassword + 캐시 qsmCertKey)를 최우선
+//   공유한다. 레거시 lensQsm*는 폴백일 뿐 — settings.html엔 애초에 lensQsm* 입력칸이 없어서
+//   (설정 페이지의 "QSM API" 섹션은 qsmApiKey 하나뿐) 큐토 주문관리에 QSM이 연결돼 있어도
+//   대시보드는 여기가 lensQsm*만 봐서 "QSM 연결 필요"로 막혀 있었다. item_manager.js(상품관리)에는
+//   이미 이 통합 패턴이 있었는데 dashboard.js만 통합 전 버전으로 남아 있던 것 — 별도 자격증명
+//   재입력 문제가 아니라 통합 누락이 근본 원인.
 async function getCertKey(force = false) {
-  const d = await storageGet(['lensQsmApiKey','lensQsmUserId','lensQsmPassword','lensQsmCertKey','lensQsmCertKeyTime']);
+  const d = await storageGet([
+    'qsmApiKey', 'qsmUserId', 'qsmPassword', 'qsmCertKey', 'qsmCertKeyTime',
+    'lensQsmApiKey', 'lensQsmUserId', 'lensQsmPassword'
+  ]);
 
-  if (!d.lensQsmApiKey || !d.lensQsmUserId || !d.lensQsmPassword) {
-    const err = new Error('QSM 자격증명 없음 — 설정에서 API 키를 입력해주세요');
+  // 큐토가 이미 발급해 캐시한 인증서가 유효하면 재인증 없이 즉시 재사용 (양쪽 공유)
+  if (!force && d.qsmCertKey && d.qsmCertKeyTime && Date.now() - d.qsmCertKeyTime < QSM_CERT_TTL)
+    return d.qsmCertKey;
+
+  const apiKeyRaw = d.qsmApiKey || d.lensQsmApiKey;
+  const userId    = d.qsmUserId || d.lensQsmUserId;
+  const pwRaw     = d.qsmPassword || d.lensQsmPassword;
+  if (!apiKeyRaw || !userId || !pwRaw) {
+    const err = new Error('QSM 자격증명 없음 — 설정에서 API 키를 입력해주세요 (큐토 설정의 QSM 계정이 공유됩니다)');
     err.goSettings = true;
     throw err;
   }
 
-  // 캐시 유효
-  if (!force && d.lensQsmCertKey && d.lensQsmCertKeyTime && Date.now() - d.lensQsmCertKeyTime < QSM_CERT_TTL)
-    return d.lensQsmCertKey;
-
   // ⭐ API 키 + 비밀번호 모두 복호화 (암호화된 채로 보내면 인증 실패)
-  const apiKey = decryptKey(d.lensQsmApiKey) || d.lensQsmApiKey;
-  const pw     = decryptKey(d.lensQsmPassword) || d.lensQsmPassword;
+  const apiKey = decryptKey(apiKeyRaw) || apiKeyRaw;
+  const pw     = decryptKey(pwRaw) || pwRaw;
 
-  const res = await sendBg({ type: 'QSM_CREATE_CERT', apiKey, userId: d.lensQsmUserId, password: pw });
+  const res = await sendBg({ type: 'QSM_CREATE_CERT', apiKey, userId, password: pw });
   if (!res.ok) {
     const err = new Error('인증서 발급 실패 — 설정의 API 키/비밀번호를 확인해주세요');
     err.goSettings = true;
     throw err;
   }
-  await storageSet({ lensQsmCertKey: res.certKey, lensQsmCertKeyTime: Date.now() });
+  // 큐토 캐시 키에 기록 → 큐토·큐렌즈 인증서 공유 (재발급 최소화). 레거시 lensQsmCertKey도
+  // 같이 갱신해 예전 코드 경로가 남아 있어도 어긋나지 않게 한다.
+  await storageSet({
+    qsmCertKey: res.certKey, qsmCertKeyTime: Date.now(),
+    lensQsmCertKey: res.certKey, lensQsmCertKeyTime: Date.now(),
+  });
   return res.certKey;
 }
 
@@ -1411,11 +1629,16 @@ async function fetchOrders() {
     const ed = end.replace(/-/g, '');
 
     // 시도할 메서드 + 파라미터 (검증 결과: v2가 정상 동작, v3는 날짜형식 거부)
-    // ShippingStat: 1=배송요청(신규), 2=배송준비, 3=발송완료(Seller confirm)
+    // ★ v1.9.3: shippingStatus 5종 전부 조회 — 큐텐 공식 문서(ShippingBasic.
+    //   GetShippingAndClaimInfoByOrderNo_V2 Response 스펙, 사장님이 직접 확인해 공유)로 확정:
+    //   1=배송대기(신규주문) / 2=배송요청 / 3=배송준비 / 4=배송중 / 5=배송완료.
+    //   GetShippingInfo_v2도 같은 ShippingBasic 패밀리라 동일 코드 체계를 쓴다고 보고 5까지 확장.
     const attempts = [
-      { method: 'ShippingBasic.GetShippingInfo_v2', base: { search_Sdate: sd, search_Edate: ed }, statKey: 'ShippingStat', stats: ['1','2','3'] },
+      { method: 'ShippingBasic.GetShippingInfo_v2', base: { search_Sdate: sd, search_Edate: ed }, statKey: 'ShippingStat', stats: ['1','2','3','4','5'] },
     ];
 
+    let _priceFieldLogged = false;   // ★ 진단용 — 판매가로 실제 어떤 필드가 쓰였는지 최초 1건만 콘솔에 남김
+    let _pageMetaLogged = false;     // ★ 진단용 — 응답에 페이징/총건수 필드가 있는지(누락 의심) 최초 1건만 콘솔에 남김
     for (const at of attempts) {
       let collected = [];
       let anyOk = false;
@@ -1426,6 +1649,15 @@ async function fetchOrders() {
           const res = await qsmCall(at.method, params, '1.0');
           if (res.ok && Array.isArray(res.result)) {
             anyOk = true;
+            // ★ 진단: JQSM CSV(구매자결제일 6월, 30+건)보다 대시보드 집계(24건)가 적게 나온
+            //   원인 후보 중 하나 — 이 API가 사실은 페이징되는데(GetAllGoodsInfo처럼) 여기선
+            //   Page 파라미터를 안 넘겨서 첫 페이지만 받고 있을 가능성. 응답 최상위 키를 찍어
+            //   TotalCount/TotalPages류 필드가 실제로 있는지 확인한다.
+            if (!_pageMetaLogged) {
+              _pageMetaLogged = true;
+              console.log('[QLens] 🔍 페이징 필드 진단 — 응답 최상위 키 목록(페이지당 건수 제한 있는지 확인용):',
+                Object.keys(res.full || {}), '| ResultObject 길이:', res.result.length, '| 전체 응답:', res.full);
+            }
             // v2 응답 필드 → 표준 필드로 정규화 (렌더/소싱매칭용)
             res.result.forEach(o => {
               o._stat = st;
@@ -1435,6 +1667,16 @@ async function fetchOrders() {
               // 상품명 후보 (v2는 itemTitle/goodsName 등 다양)
               if (!o.GoodsName) o.GoodsName = o.itemTitle || o.goodsName || o.GoodsName || o.ItemTitle || '';
               // 금액 후보
+              // ★ 진단: settleAmt(정산금액=수수료 이미 차감된 값)를 판매가로 잘못 쓰면
+              //   손익계산에서 수수료를 또 빼서 마진이 실제보다 훨씬 나쁘게 나올 수 있다.
+              //   상품관리 페이지(설정판매가 기준)와 갭이 크다는 사장님 제보로 의심되는 지점 — 확정 전까지 로그로 실측.
+              if (!_priceFieldLogged) {
+                _priceFieldLogged = true;
+                console.log('[QLens] 🔍 주문 판매가 필드 진단(첫 건) — 이 중 어떤 값이 실제 판매가인지 확인 필요:',
+                  { orderPrice: o.orderPrice, paymentAmt: o.paymentAmt, settleAmt: o.settleAmt, price: o.price,
+                    itemPrice: o.itemPrice, sellPrice: o.sellPrice, goodsPrice: o.goodsPrice, qty: o.orderQty || o.qty,
+                    최종사용값: o.orderPrice || o.paymentAmt || o.settleAmt || o.price || 0, 원본전체: o });
+              }
               if (!o.OrderPrice) o.OrderPrice = o.orderPrice || o.paymentAmt || o.settleAmt || o.price || 0;
               // 상품코드 (소싱 매칭용)
               if (!o.SellerItemCode) o.SellerItemCode = o.sellerItemCode || o.sellerCode || o.SellerCode || '';
@@ -1449,33 +1691,42 @@ async function fetchOrders() {
           console.warn(`[QLens] ${at.method} stat=${st} 오류:`, e.message);
         }
       }
-      if (collected.length > 0) {
-        // 중복 제거 (주문번호 기준)
-        const seen = new Set();
-        const uniq = collected.filter(o => {
-          const k = o.OrderNo || o.orderNo || o.packNo || JSON.stringify(o).slice(0,60);
-          if (seen.has(k)) return false;
-          seen.add(k); return true;
-        });
-        console.log('[QLens] 주문 합산 결과:', uniq.length, '건');
+      // 중복 제거 (주문번호 기준) — 이후 OrderNewslookup 보충 병합에서도 이 Map을 계속 채운다
+      const uniqMap = new Map();
+      collected.forEach(o => {
+        const k = o.OrderNo || o.orderNo || o.packNo || JSON.stringify(o).slice(0,60);
+        if (!uniqMap.has(k)) uniqMap.set(k, o);
+      });
+      if (collected.length > 0) console.log('[QLens] ShippingStat 스윕 결과:', uniqMap.size, '건 (중복제거 후)');
+      else if (anyOk) console.log('[QLens] QAPI 주문 0건 (정상 응답)');
+
+      // ★ v1.9.3: 발송 이후 상태(배송중/배송완료) 커버리지 보강.
+      //   OrderNewslookup은 날짜범위 전체를 상태 필터 없이 반환하는 것으로 보여, ShippingStat
+      //   스윕이 혹시 놓친 주문이 있으면 여기서 채워진다. 예전엔 스윕이 0건일 때만 호출하는
+      //   "최후 폴백"이었는데, 그러면 스윕이 신규주문 몇 건만 잡아도 배송중/완료 주문은 영영 못 봤다
+      //   — 이제 항상 같이 불러서 병합한다(이미 있는 주문번호는 스킵, 원본 상태 보존).
+      try {
+        const res2 = await qsmCall('OrderService.OrderNewslookup', {
+          start_date: start.replace(/-/g, '/'), end_date: end.replace(/-/g, '/')
+        }, '1.0');
+        if (res2.ok && Array.isArray(res2.result)) {
+          let added = 0;
+          res2.result.forEach(o => {
+            const k = o.OrderNo || o.orderNo || o.packNo || JSON.stringify(o).slice(0,60);
+            if (!uniqMap.has(k)) { if (!o._stat) o._stat = 'newslookup'; uniqMap.set(k, o); added++; }
+          });
+          console.log(`[QLens] OrderNewslookup 보충: 전체 ${res2.result.length}건 중 신규 ${added}건 병합`);
+        } else if (res2.code) {
+          console.warn('[QLens] OrderNewslookup 실패:', res2.code, res2.msg);
+        }
+      } catch (e) { console.warn('[QLens] OrderNewslookup 오류:', e.message); }
+
+      if (uniqMap.size > 0) {
+        const uniq = Array.from(uniqMap.values());
+        console.log('[QLens] 주문 합산 최종 결과(스윕+보충):', uniq.length, '건');
         return uniq;
       }
-      if (anyOk) {
-        // 호출은 성공했지만 0건 → 다음 attempt 시도 안 하고 종료 (실제 0건)
-        console.log('[QLens] QAPI 주문 0건 (정상 응답)');
-        break;
-      }
     }
-    // 구 메서드도 마지막으로 한 번 (혹시 셀러 계정이 구형 API면)
-    try {
-      const res = await qsmCall('OrderService.OrderNewslookup', {
-        start_date: start.replace(/-/g, '/'), end_date: end.replace(/-/g, '/')
-      }, '1.0');
-      if (res.ok && Array.isArray(res.result) && res.result.length > 0) {
-        console.log('[QLens] OrderNewslookup 폴백 성공:', res.result.length, '건');
-        return res.result;
-      }
-    } catch (e) { /* 무시 */ }
   } catch (e) {
     console.warn('[QLens] 주문 QAPI 전체 오류:', e.message);
   }
@@ -1952,27 +2203,33 @@ function renderProductTable() {
 function orderBadge(s) {
   s = String(s || '');
   const low = s.toLowerCase();
-  // 큐텐 배송 흐름: 주문 → (신규주문) → JQSM 배송요청일 입력 → (배송요청)
-  //   배송완료/추적은 미구현이라 '배송요청'까지만 표시
-  //   _stat 숫자코드: 1=신규주문 / 2~3=배송요청(셀러 확인·발송준비)
+  // ★ v1.9.3: 큐텐 공식 문서(ShippingBasic.GetShippingAndClaimInfoByOrderNo_V2 Response 스펙)로
+  //   확정된 shippingStatus 5종. _stat 숫자코드: 1=배송대기(신규주문) / 2=배송요청 / 3=배송준비 /
+  //   4=배송중 / 5=배송완료.
   if (s === '1') return '<span class="badge badge-new">신규주문</span>';
   if (s === '2' || s === '3') return '<span class="badge badge-ship">배송요청</span>';
+  if (s === '4') return '<span class="badge badge-ship">배송중</span>';
+  if (s === '5') return '<span class="badge badge-done">배송완료</span>';
+  if (s === 'newslookup') return '<span class="badge badge-ship">발송(구API)</span>';
   // v2 텍스트 상태
   if (low.includes('new') || /\(1\)/.test(s))
     return '<span class="badge badge-new">신규주문</span>';
-  if (low.includes('seller confirm') || low.includes('preparing') || low.includes('shipping') ||
-      low.includes('shipped') || low.includes('delivered') || /\(2\)/.test(s) || /\(3\)/.test(s))
+  if (low.includes('seller confirm') || low.includes('preparing') || /\(2\)/.test(s) || /\(3\)/.test(s))
     return '<span class="badge badge-ship">배송요청</span>';
+  if (low.includes('shipping'))  return '<span class="badge badge-ship">배송중</span>';
+  if (low.includes('shipped'))   return '<span class="badge badge-ship">배송중</span>';
+  if (low.includes('delivered')) return '<span class="badge badge-done">배송완료</span>';
   if (low.includes('cancel') || low.includes('취소'))
     return '<span class="badge badge-cancel">취소</span>';
   if (['11','OrderNew'].includes(s))      return '<span class="badge badge-new">신규주문</span>';
   if (['21','31','done','Done','Complete'].includes(s)) return '<span class="badge badge-ship">배송요청</span>';
   if (['9'].includes(s)) return '<span class="badge badge-cancel">취소</span>';
-  return `<span class="badge badge-off">${s || '-'}</span>`;
+  // 미확인 코드 — 원본 코드를 그대로 노출해 진단 가능하게 둠
+  return `<span class="badge badge-off">코드:${s || '-'}</span>`;
 }
 function renderOrderTable() {
   const f  = document.getElementById('orderFilter')?.value || 'all';
-  const sm = { new:['1'], shipping:['2','3'], cancel:['9'] };
+  const sm = { new:['1'], shipping:['2','3'], intransit:['4'], delivered:['5'], cancel:['9'] };
   // synthetic(건수만 파악된) 주문은 테이블에서 제외
   filteredOrders = cachedOrders.filter(o => {
     if (o._synthetic) return false;
@@ -2078,48 +2335,25 @@ function confirm2({ icon, title, desc, detail, okText = '삭제' }) {
 }
 
 /* ════════════════════════════════════════
-   Q10 Auto 연동 — 향후 연결용 스텁
-   실제 사용 시: 설정에서 lensQ10AutoExtId 입력
-   Q10 Auto가 chrome.runtime.onMessageExternal로 응답해야 함
+   ★ v1.9.3: "Q10 Auto 연동" 스텁(importFromQ10Auto) 제거.
+   큐토+큐렌즈가 하나의 확장으로 통합되면서(Qooto Unified) 별도 확장 간 메시지 전달이
+   필요 없어졌다 — chrome.runtime.sendMessage(extId,...)로 "다른 확장"에 물어보는 구조 자체가
+   더 이상 성립하지 않는다(같은 확장 안에 있음). settings.html에도 애초에 lensQ10AutoExtId
+   입력칸이 없어서 이 버튼은 눌러도 항상 "확장 ID를 먼저 입력해주세요" → 없는 설정 화면으로
+   안내하는 죽은 경로였다. getCertKey()/init()이 이제 qsmApiKey(큐토 마스터 키)를 직접 읽으므로
+   가져오기 버튼 자체가 필요 없다 — 큐토 설정에서 QSM 연결하면 대시보드도 즉시 그 값을 쓴다.
    ════════════════════════════════════════ */
-async function importFromQ10Auto() {
-  const d = await storageGet(['lensQ10AutoExtId']);
-  const extId = d.lensQ10AutoExtId;
-  if (!extId) {
-    toast('⚙️ 설정에서 Q10 Auto 확장 ID를 먼저 입력해주세요', 'err');
-    setTimeout(() => chrome.tabs.create({ url: chrome.runtime.getURL('pages/settings.html') }), 1500);
-    return;
-  }
-  showOv('Q10 Auto 연결 중...', '확장 프로그램에 메시지 전송');
-  try {
-    const res = await new Promise(r =>
-      chrome.runtime.sendMessage(extId, { type: 'Q10_EXPORT_DATA' }, res => {
-        if (chrome.runtime.lastError) r({ ok: false, error: chrome.runtime.lastError.message });
-        else r(res || { ok: false, error: '응답 없음' });
-      })
-    );
-    if (!res.ok) throw new Error(res.error || 'Q10 Auto 응답 없음');
-    const upd = {};
-    if (res.qsmApiKey)   upd.lensQsmApiKey   = res.qsmApiKey;   // Q10 Auto는 평문 저장
-    if (res.qsmUserId)   upd.lensQsmUserId   = res.qsmUserId;
-    if (res.qsmPassword) upd.lensQsmPassword  = res.qsmPassword; // 암호화된 채로 전달
-    if (Object.keys(upd).length) {
-      await storageSet(upd);
-      toast('✅ Q10 Auto 자격증명 가져오기 완료 — 새로고침을 눌러주세요', 'ok');
-    } else {
-      toast('⚠️ Q10 Auto에서 가져올 자격증명이 없습니다', 'err');
-    }
-  } catch (e) {
-    toast('❌ Q10 Auto 연결 실패: ' + e.message, 'err');
-  } finally { hideOv(); }
-}
 
 /* ── 초기화 ── */
 async function init() {
   const autoRefresh = location.search.includes('refresh=1');
-  const d = await storageGet(['lensQsmApiKey','lensQsmUserId','lensQsmPassword','lensAnalyticsConfig','lensAnalyticsSnapshots']);
-  // 3가지 자격증명 모두 있어야 대시보드 표시
-  const hasKey = !!(d.lensQsmApiKey && d.lensQsmUserId && d.lensQsmPassword);
+  const d = await storageGet([
+    'qsmApiKey','qsmUserId','qsmPassword',
+    'lensQsmApiKey','lensQsmUserId','lensQsmPassword',
+    'lensAnalyticsConfig','lensAnalyticsSnapshots'
+  ]);
+  // 3가지 자격증명 모두 있어야 대시보드 표시 — 큐토 마스터 키(qsmApiKey 등) 우선, lensQsm*는 폴백
+  const hasKey = !!((d.qsmApiKey || d.lensQsmApiKey) && (d.qsmUserId || d.lensQsmUserId) && (d.qsmPassword || d.lensQsmPassword));
 
   document.getElementById('mainPage').style.display  = hasKey ? 'block' : 'none';
   document.getElementById('emptyPage').style.display = hasKey ? 'none'  : 'flex';
@@ -2138,6 +2372,41 @@ async function init() {
   await checkRetention();
   await measure();
   if (autoRefresh) await doFetch();
+
+  // ★ v1.9.3: 손익계산(2차)이 QM 정본(환율·수수료율·포장비 등)을 쓰도록 QC 캐시 복원.
+  //   item_manager.js와 동일 패턴 — 시트 정본, 확장은 조회만(캐시). 계산마다 조회하지 않는다.
+  await QC.loadFromStorage();
+  if (!QC.ready()) {
+    const { lensSheetsWebhookUrl: url } = await storageGet(['lensSheetsWebhookUrl']);
+    if (url) {
+      const r = await QC.refresh(action => sendBg({ type: 'LENS_WEBHOOK_PROXY', url, body: { action } }));
+      if (!r.ok) console.warn('[QLens] 시트 정본 설정 로드 실패:', r.error);
+    }
+  }
+
+  // ★ v5.13.0: 연결된 시트명을 헤더에 상시 표시 (item_manager.js의 "🩺 시트 확인" 버튼 제거와 짝) —
+  //   분석뷰어(대시보드)를 열 때(=여기, QSM 자격증명이 확인된 시점)마다 자동 갱신.
+  updateHeaderSheetTag().catch(() => {});
+}
+
+async function updateHeaderSheetTag() {
+  const el = document.getElementById('hdrSheetTag');
+  if (!el) return;
+  try {
+    const { lensSheetsWebhookUrl: url } = await storageGet(['lensSheetsWebhookUrl']);
+    if (!url) { el.style.display = 'none'; return; }
+    const d = await sendBg({ type: 'LENS_WEBHOOK_PROXY', url, body: { action: 'LENS_DIAG' } });
+    if (d && d.ok) {
+      const verOk = !!d.gasVersion;
+      el.textContent = `📊 ${d.spreadsheetName}${verOk ? '' : ' · GAS 미상(재배포 필요)'}`;
+      el.title = `GAS ${d.gasVersion || '미상(옛 배포)'}`;
+      el.style.color = verOk ? '' : 'var(--red)';
+      el.style.borderColor = verOk ? '' : 'var(--red)';
+      el.style.display = 'inline-block';
+    } else {
+      el.style.display = 'none';
+    }
+  } catch (e) { el.style.display = 'none'; }
 }
 
 /* ── 이벤트 ── */
@@ -2289,7 +2558,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btnFetch').addEventListener('click', doFetch);
   document.getElementById('btnSettings').addEventListener('click', () =>
     chrome.tabs.create({ url: chrome.runtime.getURL('pages/settings.html') }));
-  document.getElementById('btnImportQ10').addEventListener('click', importFromQ10Auto);
 
   // ★ 상품관리 페이지 열기 (CSP로 인해 인라인 onclick 사용 불가)
   document.getElementById('btnItemManager')?.addEventListener('click', () => {

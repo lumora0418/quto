@@ -13,6 +13,12 @@ const TELEGRAM_API_BASE  = 'https://api.telegram.org/bot' + TELEGRAM_BOT_TOKEN;
 
 // ★ 배포 후 이 값을 채워 넣고 setupTelegramWebhook() 를 1회 실행하세요.
 //   (웹 앱 배포 URL — 확장 웹훅과 동일한 그 /exec URL)
+//
+// ⚠️ 2026-08-02 수정: 예전 값(AKfycbxV2tIy…)은 현재 살아있는 배포와 달랐다.
+//    아래 URL은 큐토 모바일 앱이 실제로 통신에 성공한, 검증된 주소다.
+//    ★ 배포 URL을 새로 만들면(= "새 배포") 이 값도 반드시 같이 고치고
+//      setupTelegramWebhook() 를 다시 실행해야 봇이 동작한다.
+//      (배포는 항상 "기존 배포 편집 → 새 버전"으로 하면 URL이 안 바뀐다)
 const GAS_WEB_APP_URL = 'https://script.google.com/macros/s/__GAS_DEPLOY_ID_REMOVED__/exec';
 
 // ── 2. 범용 발송 함수 ───────────────────────────────────────────────────────

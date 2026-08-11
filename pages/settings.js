@@ -1513,16 +1513,32 @@ async function _refreshFuelSurcharge() {
    이제 화면은 읽기 전용이고, QC(시트) 값을 calcSettings에도 함께 적어 둔다 —
    popup.js(큐토)는 여전히 calcSettings에서 프리필하므로 이 미러링이 없으면 그 화면만 옛값에 멈춘다. */
 function _syncCostFieldsFromSheet() {
-  const set = (id, v) => {
+  // ⭐ v5.13.63: 사장님 보고 — "시트 수정했는데 갱신 눌러도 반영 안 됨"(포장비 1500 고정 표시,
+  //   시트 B8=500인데 안 바뀜). 확인해보니 국내배송비·포장대행비·수출신고비 3개는 정상 갱신됐고
+  //   포장비 1개만 QM.DEFAULTS.packCostKrw(코드 폴백값, 우연히 1500)로 조용히 떨어져 있었다 —
+  //   GAS가 해당 필드를 못 돌려주면(배포 버전이 최신이 아니거나 응답 누락) 화면은 "정상처럼 보이는
+  //   숫자"를 계속 보여줘서 사장님이 눈으로는 원인을 알 방법이 없었다. 이제 시트 원본값이 아니라
+  //   코드 폴백값이 표시 중이면 빨간 테두리 + 경고 문구로 즉시 드러낸다(값 자체는 안 바꾼다 —
+  //   폴백은 기존과 동일하게 계산에 계속 쓰인다. 단지 "이건 시트값이 아니다"를 눈에 보이게 할 뿐).
+  const raw = QC.get() || {};
+  const set = (id, v, isFallback) => {
     const el = document.getElementById(id);
     if (!el) return;
     el.value = v; el.readOnly = true;
-    el.title = '시트 Config 셀이 정본입니다. 시트에서 고치고 [🔄 시트에서 갱신]을 누르세요.';
+    if (isFallback) {
+      el.title = '⚠️ 시트에서 이 값을 못 읽어 코드 기본값(폴백)을 표시 중입니다 — 시트 값이 아닙니다. GAS 배포가 최신인지 확인 후 [🔄 시트에서 갱신]을 다시 눌러보세요.';
+      el.style.borderColor = 'var(--red)';
+      el.style.color = 'var(--red)';
+    } else {
+      el.title = '시트 Config 셀이 정본입니다. 시트에서 고치고 [🔄 시트에서 갱신]을 누르세요.';
+      el.style.borderColor = '';
+      el.style.color = '';
+    }
   };
-  set('setDomesticShipping', QC.domesticShipKrw());
-  set('setPackCost',         QC.packCostKrw());
-  set('setPackAgentCost',    QC.packAgentCostKrw());
-  set('setExportDeclCost',   QC.exportDeclCostKrw());
+  set('setDomesticShipping', QC.domesticShipKrw(),  !(QC.ready() && raw.domesticShipKrw > 0));
+  set('setPackCost',         QC.packCostKrw(),       !(QC.ready() && raw.packCostKrw > 0));
+  set('setPackAgentCost',    QC.packAgentCostKrw(),  !(QC.ready() && raw.packAgentCostKrw > 0));
+  set('setExportDeclCost',   QC.exportDeclCostKrw(), !(QC.ready() && raw.exportDeclCostKrw != null));
 
   // ★ calcSettings에도 미러링 — popup.js(큐토)가 여기서 프리필을 읽는다.
   chrome.storage.local.get(['calcSettings'], d => {
