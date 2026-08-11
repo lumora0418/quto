@@ -1520,6 +1520,7 @@
   <!-- 2그룹: 판매 운영 -->
   <button class="tab" data-tab="analytics">👁️ 분석뷰어</button>
   <button class="tab" data-tab="orders">📦 주문관리</button>
+  <button class="tab" data-tab="shopdiag">🩺 샵진단</button>
   <span class="tab-sep" aria-hidden="true"></span>
   <!-- 3그룹: 아이템 발굴 -->
   <button class="tab" data-tab="sourcing">📈 경쟁샵</button>
@@ -2788,6 +2789,56 @@
   <iframe id="analyticsFrame" src="../qlens/item_manager.html" style="width:100%;height:560px;border:1px solid var(--border);border-radius:10px;background:#fff" title="큐렌즈 분석뷰어"></iframe>
 </div>
 
+<!-- ══ PANEL: 🩺 샵 진단 (v5.13.89 신설) ══ -->
+<div class="panel" id="panel-shopdiag">
+  <div class="sec-title"><h2>🩺 샵 진단</h2><span class="sec-badge">4개 파일 업로드</span></div>
+  <p style="font-size:11px;color:var(--text2);margin:-6px 0 12px">
+    QSM에서 내려받은 거래(Transaction)·트래픽(CVR)·상품정보(ItemInfo) 엑셀과 마진계산 CSV(📦 상품관리 시트 내보내기)를
+    올리면 매출구조·SKU활용도·트래픽전환·마진 4가지를 진단합니다. 파일은 로컬에서만 분석되고 외부로 전송되지 않습니다.
+  </p>
+
+  <!-- 파일 업로드 4종 -->
+  <div id="sdFileList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px"></div>
+
+  <!-- 실행 모드 -->
+  <div style="background:var(--bg3);border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:12px">
+    <div style="font-size:11px;font-weight:700;color:var(--text2);margin-bottom:6px">진단 범위</div>
+    <div id="sdModeBar" style="display:flex;gap:6px;flex-wrap:wrap">
+      <button class="btn btn-ghost btn-sm sd-mode active" data-mode="all">전체기간</button>
+      <button class="btn btn-ghost btn-sm sd-mode" data-mode="last1">최근 1기간</button>
+      <button class="btn btn-ghost btn-sm sd-mode" data-mode="last2">최근 2기간 비교</button>
+      <button class="btn btn-ghost btn-sm sd-mode" data-mode="event">이벤트 비교</button>
+    </div>
+    <div id="sdEventDateRow" style="display:none;margin-top:8px;align-items:center;gap:8px">
+      <span style="font-size:11px;color:var(--text2)">이벤트 종료일</span>
+      <input type="date" id="sdEventDate" style="background:var(--bg2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 8px;font-size:12px">
+      <span style="font-size:10px;color:var(--text3)">이 날짜를 기준으로 이벤트기간 vs 평상시기간을 나눠 비교합니다</span>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:8px;margin-bottom:14px">
+    <button class="btn btn-blue" id="btnSdRun" disabled>🩺 진단 실행</button>
+    <button class="btn btn-ghost btn-sm" id="btnSdExportMd" disabled>📝 마크다운 저장</button>
+    <button class="btn btn-ghost btn-sm" id="btnSdExportXlsx" disabled>📊 엑셀 저장</button>
+  </div>
+
+  <div id="sdResults"></div>
+
+  <!-- 스냅샷 히스토리 -->
+  <details style="margin-top:16px">
+    <summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--text2)">📚 진단 히스토리 (최근 저장분과 비교)</summary>
+    <div id="sdHistoryList" style="margin-top:8px;display:flex;flex-direction:column;gap:6px"></div>
+  </details>
+
+  <!-- 리마인더 -->
+  <div style="margin-top:14px;display:flex;align-items:center;gap:8px;background:var(--bg3);border:1px solid var(--border);border-radius:10px;padding:10px">
+    <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text2);cursor:pointer">
+      <input type="checkbox" id="sdReminderToggle">
+      매주 알림으로 "샵 진단 해볼 때예요" 리마인드 받기 (자동 분석 아님 — 클릭하면 이 탭이 열립니다)
+    </label>
+  </div>
+</div>
+
 <div class="panel" id="panel-history">
   <div class="sec-title"><h2>📚 저장 목록 (등록 이력)</h2><span class="sec-badge">최대 100건</span></div>
 
@@ -2920,6 +2971,9 @@
 </div>
 
 <div class="toast" id="toast"></div>
+<!-- 🩺 샵 진단 — SheetJS(xlsx 파싱, CDN 아닌 로컬 번들 — MV3 CSP 준수) + 전용 모듈 -->
+<script src="libs/xlsx.full.min.js"></script>
+<script src="qlens/shop_diagnosis.js"></script>
 <script src="popup/popup.js"></script>
 <!-- 🎁 큐텐 세트 디자인 모듈 (popup.js 뒤에 로드 — 전역 스코프 공유) -->
 </body>

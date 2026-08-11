@@ -33,6 +33,9 @@ chrome.runtime.onInstalled.addListener(() => {
 
   // 📅 월말 정산 알림
   _setupSettleReminderAlarm();
+
+  // 🩺 샵 진단 주간 리마인더 — 사용자가 켠 경우만 (기본 꺼짐, item_manager 강제 자동분석 아님)
+  _restoreShopDiagReminderAlarm();
 });
 
 // 시작 시에도 사이드패널 동작 유지
@@ -42,6 +45,7 @@ chrome.runtime.onStartup.addListener(() => {
   _setupAnalyticsRetentionAlarm();  // QSM Analytics 보존기간 체크 알람
   _setupOrderPollAlarm();           // 🔔 건3: 주문 폴링 알람 재등록
   _setupSettleReminderAlarm();      // 📅 월말 정산 알림 재등록
+  _restoreShopDiagReminderAlarm();  // 🩺 샵 진단 리마인더 재등록 (켜져 있었으면)
 });
 
 // 🔄 v4 마이그레이션: 구 masterSheetUrl → 통합 sheetsWebhookUrl
@@ -186,7 +190,55 @@ chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === 'q10_settle_reminder') {
     _checkSettleReminder();
   }
+
+  // ── 🩺 샵 진단 주간 리마인더 ──
+  if (alarm.name === 'q10_shopdiag_reminder') {
+    _fireShopDiagReminder();
+  }
 });
+
+/* ═══════════════════════════════════════════════════════════
+   🩺 샵 진단 주간 리마인더 (v5.13.89)
+   - qlens/shop_diagnosis.js가 자동으로 파일을 받아 분석하는 게 아니다(MV3는 브라우저가
+     꺼져 있으면 백그라운드 실행이 안 됨) — 그냥 "이번 주 샵 진단 해볼 때예요" 알림만
+     띄우고, 클릭하면 sidepanel.html#shopdiag 를 열어준다. 실제 분석은 사람이 파일을 올려야 한다.
+   - 사용자가 사이드패널의 [매주 알림 받기] 체크박스를 켰을 때만 알람이 존재한다
+     (정산 알림과 달리 기본 OFF — 파일 준비가 안 된 사람에게 매주 알림이 뜨면 성가시다).
+   ═══════════════════════════════════════════════════════════ */
+function _setupShopDiagReminderAlarm() {
+  try {
+    chrome.alarms.get('q10_shopdiag_reminder', existing => {
+      if (existing) return;
+      const now = new Date();
+      // 다음 월요일 10:00
+      const daysUntilMon = (8 - now.getDay()) % 7 || 7;
+      const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysUntilMon, 10, 0, 0);
+      chrome.alarms.create('q10_shopdiag_reminder', { when: next.getTime(), periodInMinutes: 60 * 24 * 7 });
+      console.log('[Q10-Alarm] 샵 진단 리마인더 등록:', next.toLocaleString('ko-KR'));
+    });
+  } catch (e) { console.warn('[Q10-Alarm] 샵 진단 리마인더 등록 실패:', e.message); }
+}
+function _clearShopDiagReminderAlarm() {
+  chrome.alarms.clear('q10_shopdiag_reminder', () => {
+    console.log('[Q10-Alarm] 샵 진단 리마인더 해제');
+  });
+}
+function _restoreShopDiagReminderAlarm() {
+  chrome.storage.local.get(['shopDiagReminderOn'], d => {
+    if (d && d.shopDiagReminderOn) _setupShopDiagReminderAlarm();
+  });
+}
+function _fireShopDiagReminder() {
+  try {
+    chrome.notifications.create('q10_shopdiag_reminder_' + Date.now(), {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('assets/icons/q10-128.png'),
+      title: '🩺 이번 주 샵 진단 해볼 때예요',
+      message: 'QSM에서 거래·트래픽·상품정보 엑셀을 받아 샵진단 탭에 올리면 매출/재고/전환/마진을 한번에 봅니다.',
+      priority: 1, requireInteraction: false
+    }, () => { if (chrome.runtime.lastError) console.warn('[Q10-Notif] 샵진단 알림 실패:', chrome.runtime.lastError.message); });
+  } catch (e) { console.warn('[Q10-Notif] 샵진단 알림 오류:', e.message); }
+}
 
 /* ═══════════════════════════════════════════════════════════
    🔔 건3: 신규 주문 실시간 알림 (chrome.alarms 폴링 + chrome.notifications)
@@ -453,6 +505,10 @@ chrome.notifications?.onClicked?.addListener(id => {
     chrome.tabs.create({ url: chrome.runtime.getURL('qlens/item_manager.html') });
     chrome.notifications.clear(id);
   }
+  if (id.startsWith('q10_shopdiag_reminder_')) {
+    chrome.tabs.create({ url: chrome.runtime.getURL('sidepanel.html#shopdiag') });
+    chrome.notifications.clear(id);
+  }
 });
 
 // ════════════════════════════════════════════════════════════════
@@ -654,6 +710,13 @@ async function _uploadToDrive(token, blob, fileName, folderId) {
 
 // 메시지 핸들러 - CORS 없이 외부 API 호출
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+
+  // 🩺 샵 진단 주간 리마인더 on/off (사이드패널 체크박스)
+  if (msg.type === 'SD_REMINDER_CONFIG') {
+    if (msg.enabled) _setupShopDiagReminderAlarm(); else _clearShopDiagReminderAlarm();
+    sendResponse({ ok: true });
+    return true;
+  }
 
   // 🔔 건3: 신규 주문 폴링 설정 변경 → 알람 재구성
   if (msg.type === 'Q10_ORDER_POLL_CONFIG') {

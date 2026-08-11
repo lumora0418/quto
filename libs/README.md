@@ -70,3 +70,23 @@ cp _rmbg_tmp/onnx/model.onnx                                  libs/models/briaai
 4. `manifest.json` → `content_security_policy.extension_pages` 에 `wasm-unsafe-eval` 부여됨(WASM 구동 필수).
 
 > 네트워크 탭에 jsdelivr/huggingface.co 로의 외부 요청이 **전혀 없어야** 합니다(완전 오프라인).
+
+## 4) libs/xlsx.full.min.js — 🩺 샵 진단 xlsx 파싱 (SheetJS)
+
+`qlens/shop_diagnosis.js`(사이드패널 "🩺 샵진단" 탭)가 업로드된 거래/트래픽/상품정보 엑셀을
+브라우저 안에서만 파싱하는 데 쓴다. CDN(cdn.jsdelivr.net/npm/xlsx 등)은 MV3 CSP(`script-src 'self'`)에
+막혀 로드가 안 되므로, npm 패키지에서 추출한 단일 파일을 여기 둔다.
+
+```
+libs/xlsx.full.min.js   # SheetJS(xlsx) 0.18.5 정식 배포본 dist/xlsx.full.min.js
+```
+
+받는 방법(예시):
+```bash
+npm pack xlsx@0.18.5   # 또는 npm install xlsx@0.18.5 후 node_modules/xlsx/dist/에서 추출
+tar -xzf xlsx-0.18.5.tgz
+cp package/dist/xlsx.full.min.js libs/xlsx.full.min.js
+```
+
+> eval/new Function 미사용 확인됨(MV3 strict CSP 안전). `window.XLSX` 전역으로 노출되므로
+> `<script src="libs/xlsx.full.min.js">`를 shop_diagnosis.js보다 먼저 로드하면 된다.

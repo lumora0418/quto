@@ -5606,6 +5606,10 @@ function switchTab(name) {
   if (name === 'register' && typeof kpRenderRecommendPanel === 'function') {
     setTimeout(kpRenderRecommendPanel, 100);
   }
+  // ⭐ v5.13.89: 샵 진단 탭 진입 시 초기화 (qlens/shop_diagnosis.js — 별도 파일, sidepanel 전용)
+  if (name === 'shopdiag' && typeof initShopDiagPanel === 'function') {
+    initShopDiagPanel();
+  }
 }
 
 // 📦 등록탭 상품정보 카드 토글 (펼치기/접기)
