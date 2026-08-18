@@ -315,6 +315,9 @@
     .opt-badge-delivery { background:rgba(167,139,250,.15); color:#a78bfa; border:1px solid rgba(167,139,250,.3); }
     .opt-badge-lowest { background:linear-gradient(90deg,#ffb800,#ff7a2f); color:#fff; font-weight:700; }
     .opt-item-lowest { border:2px solid #ffb800 !important; background:linear-gradient(90deg, rgba(255,184,0,.05), transparent) !important; box-shadow: 0 0 0 1px rgba(255,184,0,.2); }
+    /* ⭐ v5.13.98: 소싱 기준 옵션 지정 (상품정보 이름·가격을 이 옵션으로 사용) */
+    .opt-item-base { border:2px solid var(--blue) !important; background:linear-gradient(90deg, rgba(61,158,255,.08), transparent) !important; box-shadow: 0 0 0 1px rgba(61,158,255,.25); }
+    .opt-set-base-btn { margin-top:5px; }
     /* ⭐ v2.5.51: 1차 옵션 (색상/타입) — 쿠팡 tab-selector + 올리브영 색상칩 */
     .color-opt-list {
       display:flex; flex-wrap:wrap; gap:8px; margin-top:4px;
@@ -1725,6 +1728,11 @@
     <input type="file" id="designFileInput" accept="image/*">
     📁 직접 이미지 업로드 (JPG · PNG · WEBP)
   </label>
+  <label class="design-upload-label" id="nukkiMultiUploadLabel" style="background:var(--bg4)">
+    <input type="file" id="nukkiMultiFileInput" accept="image/png,image/webp" multiple>
+    ✂️📤 누끼 여러 장 한번에 업로드 (기획세트 A+B+C)
+  </label>
+  <div id="nukkiMultiList" style="display:none;font-size:10px;color:var(--text2);margin:-4px 0 8px;align-items:center;gap:8px;flex-wrap:wrap"></div>
   <div id="designPreviewWrap" style="display:none; margin-bottom:10px">
     <div class="design-section-head">
       <span class="sec-lbl" style="margin:0">👁️ 선택된 이미지</span>
@@ -2424,13 +2432,17 @@
   <div class="qsm-stock-box" style="margin-top:10px;padding:10px 12px;background:var(--bg3);border:1px solid var(--border);border-radius:8px">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       <span style="font-size:12px;font-weight:700;color:var(--text)">📦 재고 수량</span>
-      <input type="number" id="reg-main-stock" value="20" min="0" step="1" style="width:88px;background:var(--bg4);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:6px 8px;font-size:13px;text-align:right">
-      <span style="font-size:10px;color:var(--text3)">개 (기본 20 · 0=품절)</span>
+      <input type="number" id="reg-main-stock" value="11" min="0" step="1" style="width:88px;background:var(--bg4);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:6px 8px;font-size:13px;text-align:right">
+      <span style="font-size:10px;color:var(--text3)">개 (기본 11 · 0=품절)</span>
       <button class="btn btn-red btn-sm" id="btn-force-soldout" type="button" style="margin-left:auto" title="재고를 0으로 만들어 즉시 품절 처리">🚨 즉시 품절(0개)</button>
     </div>
     <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11px;color:var(--text2);cursor:pointer">
       <input type="checkbox" id="chk-sync-stock" style="width:15px;height:15px;accent-color:var(--blue);flex:none">
       <span>🔄 수정 모드에서 <b>재고 수량도 함께 업데이트</b> (꺼두면 큐텐 기존 재고 유지)</span>
+    </label>
+    <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;color:var(--text2);cursor:pointer">
+      <input type="checkbox" id="chk-sync-shipping" style="width:15px;height:15px;accent-color:var(--blue);flex:none">
+      <span>🚚 수정 모드에서 <b>배송 템플릿도 함께 업데이트</b> (꺼두면 큐텐 기존 배송 템플릿 유지 — 전역 캐시된 값이 이 상품과 안 맞으면 -10004 오류 원인이 됨)</span>
     </label>
   </div>
   <div style="display:flex;gap:8px;margin-top:10px">

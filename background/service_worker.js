@@ -1751,6 +1751,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     console.groupEnd();
 
+    // ★ v5.13.106: 30초 타임아웃 — 예전엔 타임아웃이 없어서 QSM API 응답이 네트워크 단에서
+    //   멈추면(스톨) 이 fetch가 영원히 안 끝나고, 그걸 await하는 화면(전체 동기화의 이름·가격
+    //   보완 456건 루프 등)이 통째로 멈춰 보였다(사장님 실측: "456/456에서 멈춤").
+    const _qsmAbort = new AbortController();
+    const _qsmTimer = setTimeout(() => _qsmAbort.abort(), 30000);
     fetch(url, {
       method: 'POST',
       headers: {
@@ -1758,9 +1763,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         'GiosisCertificationKey': certKey,
         'QAPIVersion': String(version || '1.0')  // 메소드별로 1.0/1.1/1.2 선택
       },
-      body: bodyStr
+      body: bodyStr,
+      signal: _qsmAbort.signal
     })
-    .then(r => r.text())
+    .then(r => { clearTimeout(_qsmTimer); return r.text(); })
     .then(text => {
       let result;
       try { result = JSON.parse(text); } catch { result = { _raw: text.slice(0, 1000) }; }
@@ -1787,8 +1793,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       });
     })
     .catch(e => {
-      console.error(`[Q10-QSM] ${method} 오류:`, e.message);
-      sendResponse({ ok: false, error: e.message });
+      clearTimeout(_qsmTimer);
+      const isTimeout = e.name === 'AbortError';
+      console.error(`[Q10-QSM] ${method} 오류:`, isTimeout ? '타임아웃(30초)' : e.message);
+      sendResponse({ ok: false, error: isTimeout ? 'QSM API 응답 타임아웃(30초) — 네트워크/QSM 서버 지연' : e.message });
     });
     return true;
   }

@@ -541,7 +541,110 @@
       )));
     }
 
+    // 🤖 AI 분석·조언 — 별도 컨테이너로 붙여서 위 숫자 리포트는 즉시 보이고 AI 응답만 비동기로 채운다
+    sections.push(`<div class="sec-title" style="margin-top:16px"><h2 style="font-size:13px">🤖 AI 분석 & 조언</h2>
+      <button class="btn btn-ghost btn-xs" id="btnSdAiRetry" style="display:none">🔄 다시 분석</button></div>`);
+    sections.push(`<div id="sdAiBox" style="background:var(--bg3);border:1px solid var(--border);border-radius:10px;padding:12px;font-size:12px;line-height:1.6;color:var(--text)">
+      <span style="color:var(--text3)">분석 준비 중...</span>
+    </div>`);
+
     el.innerHTML = sections.join('\n');
+
+    document.getElementById('btnSdAiRetry')?.addEventListener('click', () => runAiAdvice(report));
+    runAiAdvice(report);
+  }
+
+  /* ══════════════════════════════════════════════════════
+     🤖 AI 분석 & 조언 — popup.js의 callAI/decryptKey를 그대로 재사용 (사본 만들지 않음)
+     ★ 진단 숫자 자체(매출/마진/CVR 등)는 이미 위에서 코드로 확정 계산했다. AI는 그 숫자를
+       "다시 계산"하지 않고 해석·우선순위 조언만 한다 — AI가 숫자를 지어내 마진 수치가
+       코드 계산값과 어긋나는 일이 없도록 프롬프트에서 명확히 역할을 분리한다.
+  ══════════════════════════════════════════════════════ */
+  function _escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function _buildAiPrompt(report) {
+    const c = report.current;
+    const topRev = c.revenue.top10.slice(0, 5).map(x => `${(x.name || x.itemCode).slice(0, 25)}(¥${Math.round(x.revenue).toLocaleString()})`).join(', ');
+    const lowMarginNames = c.margin.lowMargin.slice(0, 5).map(x => `${(x.name || x.itemCode).slice(0, 25)}(${x.marginPct}%)`).join(', ');
+    const unsoldNames = c.sku.longUnsold.slice(0, 5).map(x => `${(x.name || x.itemCode).slice(0, 25)}(${x.days}일)`).join(', ');
+    const noConvNames = c.traffic.highTrafficNoConv.slice(0, 5).map(x => `${(x.name || x.itemCode).slice(0, 25)}(PV${x.pv})`).join(', ');
+
+    return `당신은 큐텐재팬(Qoo10 Japan)에서 한국 화장품/생활용품을 파는 셀러의 데이터 분석 파트너입니다.
+아래는 이미 코드로 정확히 계산이 끝난 진단 결과입니다. 숫자를 다시 계산하거나 새로운 수치를 지어내지 말고,
+주어진 숫자만 근거로 "① 이 데이터를 어떻게 읽으면 되는지 쉬운 설명"과 "② 우선순위가 높은 순서로 실행 조언 3~5개"를
+한국어로, 존댓말로, 과장 없이 담백하게 작성하세요. 마크다운 헤더(#)나 굵게(**) 없이 자연스러운 문단과 줄바꿈만 쓰세요.
+
+[진단 범위] ${report.label}
+
+[매출구조]
+- 순매출 합계 ¥${Math.round(c.revenue.totalRevenue).toLocaleString()} / 매출 발생 SKU ${c.revenue.totalProducts}개
+- 매출 80%를 차지하는 SKU: ${c.revenue.paretoCount}개 (전체의 ${c.revenue.paretoPct}%)
+- 이벤트(메가/프로모션) 의존 SKU ${c.revenue.eventDependent.length}개
+- 매출 상위: ${topRev || '(데이터 없음)'}
+
+[SKU 활용도] (전체 거래기간 기준, 진단범위와 무관)
+${c.sku.buckets.map(b => `- ${b.label}: 전체 ${b.total} / 무판매 ${b.unsold} (${b.total ? Math.round(b.unsold / b.total * 100) : 0}%)`).join('\n')}
+- 365일 이상 게시 & 무판매(정리 후보): ${c.sku.longUnsold.length}개 — 예: ${unsoldNames || '없음'}
+
+[트래픽전환]
+- 집계 CVR(합산 판매수÷합산PV) ${_fmtPct(c.traffic.aggCvrPct)}
+- 큐텐 자체노출 채널 비중 ${_fmtPct(c.traffic.selfChannelPct)} (나머지는 외부유입/직접URL)
+- PV 상위 10 SKU가 전체 PV의 ${_fmtPct(c.traffic.top10PvSharePct)} 차지
+- 트래픽 있는데 전환 0건: ${c.traffic.highTrafficNoConv.length}개 — 예: ${noConvNames || '없음'}
+
+[마진/가격]
+- 매출가중 평균마진율 ${_fmtPct(c.margin.weightedMarginPct)} (단순평균 ${_fmtPct(c.margin.simpleAvgMarginPct)})
+- 역마진(마이너스) 상품 ${c.margin.negativeCount}개
+- 1.1kg 이상 상품 비율 ${_fmtPct(c.margin.heavyRatioPct)} (배대지 구간상승 위험군)
+- 마진 20% 미만 ${c.margin.lowMargin.length}개 — 예: ${lowMarginNames || '없음'}
+
+800자 내외로 작성하세요.`;
+  }
+
+  async function runAiAdvice(report) {
+    const box = document.getElementById('sdAiBox');
+    const retryBtn = document.getElementById('btnSdAiRetry');
+    if (!box) return;
+    box.innerHTML = `<span style="color:var(--text3)">🤖 AI가 데이터를 읽는 중...</span>`;
+    if (retryBtn) retryBtn.style.display = 'none';
+
+    if (typeof chrome === 'undefined' || !chrome.storage) { box.innerHTML = `<span style="color:var(--text3)">AI 분석을 쓸 수 없는 환경입니다</span>`; return; }
+    if (typeof callAI !== 'function' || typeof decryptKey !== 'function') {
+      box.innerHTML = `<span style="color:var(--text3)">AI 모듈(popup.js)이 아직 로드되지 않았습니다 — 잠시 후 [🔄 다시 분석]을 눌러주세요</span>`;
+      if (retryBtn) retryBtn.style.display = '';
+      return;
+    }
+
+    chrome.storage.local.get(
+      ['default_ai', 'dpApiKey_gemini', 'dpApiKey_gemini_paid', 'dpApiKey_groq', 'dpApiKey_claude', 'dpApiKey_chatgpt', 'dpApiKey_openrouter'],
+      async (d) => {
+        const preferAi = d.default_ai || 'gemini';
+        const order = [preferAi, 'gemini', 'groq', 'claude', 'chatgpt', 'openrouter'].filter((v, i, a) => a.indexOf(v) === i);
+        const ai = order.find(a => d[`dpApiKey_${a}`]);
+        if (!ai) {
+          box.innerHTML = `<span style="color:var(--text3)">AI API 키가 설정되지 않았습니다. ⚙️ 설정 페이지에서 API 키를 등록하면 자동으로 데이터 해석·조언을 받을 수 있습니다.</span>`;
+          return;
+        }
+        const key = decryptKey(d[`dpApiKey_${ai}`]);
+        if (!key) { box.innerHTML = `<span style="color:var(--text3)">저장된 API 키를 읽지 못했습니다 — 설정 페이지에서 다시 등록해주세요.</span>`; return; }
+
+        try {
+          const text = await callAI(_buildAiPrompt(report), key, ai, 900);
+          if (!text) throw new Error('빈 응답');
+          const html = text.split(/\n{2,}/).map(p => `<p style="margin:0 0 8px">${_escapeHtml(p.trim()).replace(/\n/g, '<br>')}</p>`).join('');
+          box.innerHTML = html || `<span style="color:var(--text3)">AI가 빈 응답을 반환했습니다</span>`;
+        } catch (e) {
+          console.error('[SD] AI 분석 실패:', e);
+          box.innerHTML = `<span style="color:var(--red)">AI 분석 실패: ${_escapeHtml(e.message)}</span>`;
+        } finally {
+          if (retryBtn) retryBtn.style.display = '';
+        }
+      }
+    );
   }
 
   /* ══════════════════════════════════════════════════════

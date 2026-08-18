@@ -42,7 +42,9 @@ const SITES = {
   'aladin.co.kr':         { name: '알라딘',      icon: '📖' },
   'shop.weverse.io':      { name: '위버스샵',    icon: '💜' },
   'makestar.com':         { name: '메이크스타',  icon: '⭐' },
-  'app.fans':             { name: 'FANS',        icon: '🎫' }
+  'app.fans':             { name: 'FANS',        icon: '🎫' },
+  // ⭐ v5.13.96: 코스트코코리아(costco.co.kr) — SAP Commerce/Spartacus(Angular SPA) 플랫폼
+  'costco.co.kr':         { name: '코스트코',    icon: '🏬' }
 };
 
 const TMPLS = [
@@ -673,8 +675,8 @@ async function detectSite() {
         //    - 올리브영: ?goodsNo=A000000...
         //    - 무신사: /products/123, /products/123/...
         //    - 다이소: ?pdNo=PROD..., ?prdNo=..., ?goodsNo=...
-        const idMatch = tab.url.match(/\/products?\/(\d+)|itemId=(\d+)|goodsNo=([A-Z0-9]+)|\/item\/(\d+)|[?&](?:pdNo|prdNo|productNo|product_no)=([A-Z0-9]+)/i);
-        const productId = idMatch ? (idMatch[1] || idMatch[2] || idMatch[3] || idMatch[4] || idMatch[5]) : '';
+        const idMatch = tab.url.match(/\/products?\/(\d+)|itemId=(\d+)|goodsNo=([A-Z0-9]+)|\/item\/(\d+)|[?&](?:pdNo|prdNo|productNo|product_no)=([A-Z0-9]+)|\/p\/(\d+)/i);
+        const productId = idMatch ? (idMatch[1] || idMatch[2] || idMatch[3] || idMatch[4] || idMatch[5] || idMatch[6]) : '';
         document.getElementById('siteUrl').textContent = productId ? `${host} · ID: ${productId}` : host;
         const tag = document.getElementById('siteTag');
         tag.textContent = '지원됨 ✓'; tag.classList.add('ok');
@@ -5655,7 +5657,12 @@ function _resetAllTabsData() {
   S.selectedPrice = null;
   S.priceCalc = null;
   S.bundle = { enabled: false, qty: 1 };  // 기획상품 묶음 모드 리셋
-  S.combo = null;                          // A+B 콤보 리셋
+  S.combo = null;                          // A+B 콤보 리셋 (구 위치 — 실제 콤보는 S.bundle.combo)
+  // ⛔ v5.13.113 근본 수정: 메모리(S.bundle)만 지우면 다음에 팝업을 열 때
+  //   _loadComboState()가 chrome.storage의 q10_combo에서 콤보를 **그대로 복원**해
+  //   "이전에 만들어둔 A+B 기획 세트가 아직 남아있습니다" 경고가 [확인]을 눌러도 계속 떴다
+  //   (사장님 보고: "팝업이 계속 나오던데"). 저장소 키까지 같이 지운다.
+  try { chrome.storage.local.remove(['q10_combo', 'q10_bundle']); } catch (_) {}
 
   // (2) 디자인 탭 상태 광범위 리셋
   if (typeof DS !== 'undefined') {
@@ -6783,6 +6790,12 @@ async function doScan() {
                 .replace(/재\s*입\s*고\s*(알\s*림|알림)?\s*(받기|신청)?/g, '')
                 .replace(/(알\s*림|입\s*고)\s*(받기|신청|설정)/g, '')
                 .replace(/SMS\s*(알림|받기)?|이메일\s*(알림|받기)?/gi, '')
+                // ★ v5.13.97: 선택된 옵션 옆에 수량 증감 스테퍼가 같은 li 안에 렌더될 때
+                //   스크린리더 전용 텍스트("선택","취소","수량 감소","수량 증가")가 textContent에
+                //   함께 잡혀 옵션명 끝에 붙는 버그 (예: "...기획(+100ml선택 취소수량 감소수량 증가)")
+                .replace(/선택\s*취소/g, '')
+                .replace(/수량\s*감소/g, '')
+                .replace(/수량\s*증가/g, '')
                 .replace(/오늘드림|BEST|쿠폰|한정|품절|일시품절|무료배송|로켓배송|로켓프레시|로켓|내일|오늘|도착\s*보장|도착|🚀|💎|🎁/g, '')
                 .replace(/\d+\/\d+/g, '')
                 .replace(/[월화수목금토일]요일/g, '')
@@ -7477,11 +7490,11 @@ async function doScan() {
     //   유효한 순간)에 캡처해두면 이후 탭을 얼마나 바꾸든 안전하다.
     if (S.site) { data.sourceSite = S.site.name || ''; data.sourceUrl = S.site.url || ''; }
 
-    // 📦 새 스캔 시 재고 입력칸 기본 20으로 리셋 (사장님 정책: 항상 20으로 시작) + S.product.stock 동기화
+    // 📦 새 스캔 시 재고 입력칸 기본 11로 리셋 (사장님 정책 2026-08-16: 20→11 변경) + S.product.stock 동기화
     try {
       const _stockEl = document.getElementById('reg-main-stock');
-      if (_stockEl) _stockEl.value = '20';
-      data.stock = 20;
+      if (_stockEl) _stockEl.value = '11';
+      data.stock = 11;
     } catch (e) {}
 
     // 🚫🚫 [최상단 하드 가드] 모든 리뷰 images에서 작성자 프로필/기본아이콘 영구 제거 (popup-side — 스니퍼 옛버전·DOM폴백 무관).
@@ -8690,6 +8703,59 @@ async function _removeImageBackground(imageSlot) {
   }
 }
 
+// ⭐ v5.13.98: 옵션마다 가격이 다를 때, 사용자가 실제로 소싱할 옵션을 지정하면
+//   그 옵션의 이름·가격을 "상품정보"(S.product.title/priceNum — 마진계산·등록에 쓰이는 값)에 반영.
+//   ⚠️ 옵션 카드의 "선택" 체크박스(등록 시 하위옵션 포함여부)와는 별개 — 여긴 대표 가격/이름만 바꾼다.
+function setBaseOption(d, idx) {
+  const o = (d.options || [])[idx];
+  if (!o) return;
+  const newPrice = o.totalPrice || o.price || 0;
+  if (!newPrice) { if (typeof toast === 'function') toast('이 옵션은 가격 정보가 없습니다', 'err'); return; }
+  // 최초 지정 시에만 원본 스캔값 백업 (되돌리기용)
+  if (d.baseOptionIndex === undefined || d.baseOptionIndex === null) {
+    d._origTitle = (d._origTitle !== undefined) ? d._origTitle : d.title;
+    d._origPriceNum = (d._origPriceNum !== undefined) ? d._origPriceNum : d.priceNum;
+    d._origPriceOrig = (d._origPriceOrig !== undefined) ? d._origPriceOrig : d.priceOrig;
+    d._origDiscountRate = (d._origDiscountRate !== undefined) ? d._origDiscountRate : d.discountRate;
+  }
+  d.baseOptionIndex = idx;
+  d.title = `${d._origTitle} - ${o.name}`.trim();
+  d.priceNum = newPrice;
+  d.priceOrig = newPrice;   // 이 옵션 기준이므로 원래 할인 표시는 숨김
+  d.discountRate = 0;
+  // 🎯 구입가(costPrice) 입력란도 함께 동기화 — 스캔 직후 자동채움과 동일한 경로(applyBundleCost)
+  //   써서 "선택된 옵션 가격 → 마진계산 원가"까지 실제로 반영되게 한다. 현재 활성 상품(S.product)일 때만.
+  if (S.product === d) {
+    const costEl = document.getElementById('costPrice');
+    if (costEl && typeof applyBundleCost === 'function') {
+      costEl.value = applyBundleCost(newPrice);
+    }
+    if (typeof toast === 'function') {
+      toast(`✅ "${o.name}" 옵션을 상품정보 기준으로 반영 (₩${newPrice.toLocaleString()})`, 'ok');
+    }
+  }
+  renderScanResult(d);
+  if (typeof calcPrices === 'function') { try { calcPrices(); } catch (e) {} }
+}
+
+function resetBaseOption(d) {
+  if (d.baseOptionIndex === undefined || d.baseOptionIndex === null) return;
+  d.title = d._origTitle;
+  d.priceNum = d._origPriceNum;
+  d.priceOrig = d._origPriceOrig;
+  d.discountRate = d._origDiscountRate;
+  d.baseOptionIndex = null;
+  if (S.product === d) {
+    const costEl = document.getElementById('costPrice');
+    if (costEl && typeof applyBundleCost === 'function') {
+      costEl.value = applyBundleCost(d.priceNum || 0);
+    }
+    if (typeof toast === 'function') toast('↩️ 원래 스캔값으로 되돌렸습니다', 'ok');
+  }
+  renderScanResult(d);
+  if (typeof calcPrices === 'function') { try { calcPrices(); } catch (e) {} }
+}
+
 function renderScanResult(d) {
   document.getElementById('scanEmpty').style.display = 'none';
   document.getElementById('scanResult').style.display = 'block';
@@ -9014,6 +9080,27 @@ function renderScanResult(d) {
   if (options.length > 0) {
     optList.style.display = 'flex';
 
+    // ⭐ v5.13.98: 소싱 기준 옵션 배너 — "이 옵션으로 소싱" 지정 시 어떤 옵션이 상품정보 기준인지 안내 + 되돌리기
+    let baseBanner = document.getElementById('optBaseBanner');
+    if (!baseBanner && optList.parentElement) {
+      baseBanner = document.createElement('div');
+      baseBanner.id = 'optBaseBanner';
+      optList.parentElement.insertBefore(baseBanner, optList);
+    }
+    if (baseBanner) {
+      const bIdx = d.baseOptionIndex;
+      const bOpt = (bIdx !== undefined && bIdx !== null) ? options[bIdx] : null;
+      if (bOpt) {
+        const bPrice = bOpt.totalPrice || bOpt.price || 0;
+        baseBanner.style.cssText = 'display:block;margin:6px 0;padding:6px 10px;border-radius:8px;font-size:11px;background:rgba(61,158,255,.12);border:1px solid rgba(61,158,255,.35);color:var(--blue)';
+        baseBanner.innerHTML = `📌 상품정보 소싱 기준: <b>${bOpt.name}</b> (₩${bPrice.toLocaleString()}) <button type="button" id="btnResetBaseOpt" class="btn btn-xs btn-ghost" style="margin-left:6px">↩️ 원래 스캔값으로</button>`;
+        const rb = document.getElementById('btnResetBaseOpt');
+        if (rb) rb.onclick = () => resetBaseOption(d);
+      } else {
+        baseBanner.style.display = 'none';
+      }
+    }
+
     // 옵션 이미지: 올리브영은 옵션 아이템에 썸네일이 있을 수 있음
     // 없으면 대표이미지의 순서에 맞게 매칭 시도
     const thumbs = d.thumbnails || [];
@@ -9053,6 +9140,8 @@ function renderScanResult(d) {
         : `<div class="opt-thumb-placeholder">🛍️</div>`;
 
       const isLowest = i === lowestUnitOptIdx && lowestUnitOptIdx !== -1 && options.length > 1;
+      // ⭐ v5.13.98: 소싱 기준 옵션 — 사용자가 지정하면 상품정보(이름·가격)를 이 옵션 기준으로 교체
+      const isBaseOpt = d.baseOptionIndex === i;
 
       // ─── 가격 표시 (절대가격 우선, 폴백 추가가) ───
       const displayPrice = o.totalPrice || o.price || 0;
@@ -9074,15 +9163,21 @@ function renderScanResult(d) {
       if (o.deliveryDate) badges.push(`<span class="opt-badge opt-badge-delivery">📅 ${o.deliveryDate}</span>`);
       const badgesHtml = badges.length ? `<div class="opt-badges">${badges.join('')}</div>` : '';
 
+      // ⭐ v5.13.98: 소싱 기준 지정 버튼 — 옵션이 2개 이상일 때만 (단일 옵션이면 이미 상품정보=그 옵션)
+      const setBaseBtnHtml = (!o.soldOut && options.length > 1)
+        ? `<button type="button" class="btn btn-xs ${isBaseOpt ? 'btn-blue' : 'btn-ghost'} opt-set-base-btn" data-opt-base="${i}" title="이 옵션의 이름·가격을 상품정보(마진계산·등록)에 사용">${isBaseOpt ? '📌 소싱 기준' : '📌 이 옵션으로 소싱'}</button>`
+        : '';
+
       // ⭐ v2.5.55: 선택 체크박스
       const isSelected = o.selected !== false;
-      return `<div class="opt-item ${o.soldOut ? 'soldout' : ''}${isLowest ? ' opt-item-lowest' : ''}${isSelected ? ' opt-item-selected' : ' opt-item-deselected'}" data-oi="${i}">
+      return `<div class="opt-item ${o.soldOut ? 'soldout' : ''}${isLowest ? ' opt-item-lowest' : ''}${isBaseOpt ? ' opt-item-base' : ''}${isSelected ? ' opt-item-selected' : ' opt-item-deselected'}" data-oi="${i}">
         <input type="checkbox" class="opt-check" data-opt-check="${i}" ${isSelected ? 'checked' : ''} ${o.soldOut ? 'disabled' : ''} title="${isSelected ? '등록에서 제외하려면 체크 해제' : '등록에 포함하려면 체크'}">
         ${thumbHtml}
         <div class="opt-info">
           <div class="opt-name">${o.dim1 ? `<span class="opt-color-chip">🎨 ${o.dim1}</span>` : ''}${o.name}${unitPriceHtml}</div>
           ${priceHtml}
           ${badgesHtml}
+          ${setBaseBtnHtml}
         </div>
         ${o.soldOut ? '<span class="opt-badge-soldout">일시품절</span>' : ''}
       </div>`;
@@ -9115,12 +9210,23 @@ function renderScanResult(d) {
         if (e.target.classList.contains('opt-check') || e.target.tagName === 'INPUT') return;
         // 이미지 클릭은 preview로 (별도 핸들러)
         if (e.target.classList.contains('opt-thumb')) return;
+        // ⭐ v5.13.98: 소싱기준 버튼 클릭은 자체 핸들러에서 처리 (여기서 체크박스 토글 안 함)
+        if (e.target.classList.contains('opt-set-base-btn')) return;
         const idx = parseInt(card.dataset.oi, 10);
         const cb = card.querySelector('.opt-check');
         if (cb && !cb.disabled && options[idx]) {
           cb.checked = !cb.checked;
           cb.dispatchEvent(new Event('change', { bubbles: true }));
         }
+      });
+    });
+
+    // ⭐ v5.13.98: "이 옵션으로 소싱" 버튼 — 해당 옵션의 이름·가격을 상품정보(S.product.title/priceNum) 기준으로 반영
+    optList.querySelectorAll('.opt-set-base-btn').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        const idx = parseInt(btn.dataset.optBase, 10);
+        setBaseOption(d, idx);
       });
     });
 
@@ -9185,6 +9291,9 @@ function renderScanResult(d) {
     // ⭐ v2.5.55: 옵션 없으면 일괄 액션도 숨김
     const bulkBar = document.getElementById('optBulkActions');
     if (bulkBar) bulkBar.style.display = 'none';
+    // ⭐ v5.13.98: 옵션이 없는 상품으로 새로 스캔했을 때 이전 상품의 소싱기준 배너가 남지 않도록 숨김
+    const _staleBaseBanner = document.getElementById('optBaseBanner');
+    if (_staleBaseBanner) _staleBaseBanner.style.display = 'none';
   }
 
   // 리뷰 (중복 제거 후 5개 표시, 처음 3개 자동 선택)
@@ -13524,6 +13633,50 @@ async function pageScan(domain) {
     c24log('⚠️ 카페24 범용 스캐너(기본: 상품명/가격/이미지만, 테마별 정확도 편차 있음) —', d.title, '|', d.priceNum, '원 |', d.images.length, '장');
   }
 
+  // ══════════════════════════════════════════
+  //  ⑮ 코스트코코리아 (www.costco.co.kr)  v1 — v5.13.96 신규
+  //  SAP Commerce(Hybris) + Spartacus(Angular) SPA — 로그인/회원가입 없이도 가격 노출됨.
+  //  전략: h1(상품명) + .product-price-container(가격, 페이지 유일 요소로 확인됨 — 스코프 없이
+  //  .product-price-amount만 쓰면 하단 추천상품 캐러셀 가격을 잘못 채택함) + .image-zoom-container
+  //  (갤러리 이미지). JSON-LD 없음. 옵션(색상/사이즈) 없는 단일 SKU 위주.
+  //  ⚠️ 실브라우저 확인 완료(2026-08-12, /Appliances/.../p/637774) — 카테고리(cx-breadcrumb)는
+  //     렌더 타이밍에 따라 비어 있을 때가 있어 다른 신규 사이트들과 동일하게 '-' 고정.
+  // ══════════════════════════════════════════
+  else if (domain.includes('costco')) {
+    const cclog = (...a) => { try { console.log('[Q10-Costco]', ...a); } catch (e) {} };
+    const ccMatch = location.pathname.match(/\/p\/(\d+)/i);
+    d.productCode = ccMatch ? ccMatch[1] : '';
+
+    d.title = cleanTitle(
+      document.querySelector('h1')?.textContent
+      || document.querySelector('meta[property="og:title"]')?.content?.split('|')[0]?.trim()
+      || document.title.split('|')[0].trim()
+    );
+    d.brand = '-';
+
+    // 가격: .product-price-container(페이지 유일) 안의 첫 금액만 — 스코프 없이 .product-price-amount로
+    //   전체 페이지를 뒤지면 "이 상품과 함께 구매한 상품" 캐러셀의 다른 상품 가격을 잘못 채택함.
+    const ccPriceContainer = document.querySelector('.product-price-container');
+    const ccPriceText = ccPriceContainer?.querySelector('.product-price-amount')?.textContent
+      || ccPriceContainer?.textContent || '';
+    d.priceNum = num(ccPriceText);
+    d.priceCurrency = 'KRW';
+    d.priceOrig = d.priceNum;
+    d.category = '-';
+
+    const ccThumbs = [];
+    const ccOg = document.querySelector('meta[property="og:image"]')?.content;
+    if (ccOg) ccThumbs.push(ccOg);
+    [...document.querySelectorAll('.image-zoom-container img')].forEach(img => {
+      const src = img.src;
+      if (src && /costco\.co\.kr\/medias/.test(src)) ccThumbs.push(src);
+    });
+    d.thumbnails = [...new Set(ccThumbs.filter(u => u && u.startsWith('http')))].slice(0, 8);
+    d.images = [];
+    d.options = [];
+    cclog('스캔 완료:', d.title, '|', d.priceNum, '원 |', d.thumbnails.length, '장');
+  }
+
   // ══════════════════════════
   //  최종 폴백
   // ══════════════════════════
@@ -14943,7 +15096,8 @@ function renderQ10KwChips(keywords) {
 
 // 🔒 재고 널세이프 가드 — 0(품절)은 반드시 보존, null/undefined/빈값/비숫자만 기본값(20)로 폴백.
 //   ★ falsy(`|| 20`) 절대 금지: 0이 falsy로 처리돼 품절이 풀리는 대형사고 방지. 0은 0으로 페이로드 끝까지 도달.
-function _safeStock(v, fallback = 20) {
+// ★ 2026-08-16 사장님 정책 변경: 기본 재고 20 → 11 (품절 0은 그대로 보존)
+function _safeStock(v, fallback = 11) {
   if (v === 0 || v === '0') return 0;                          // ★ 품절 0 완벽 보존
   if (v === null || v === undefined || v === '') return fallback;
   const n = Number(v);
@@ -17876,6 +18030,13 @@ async function generateKeywordsWithAI(koTitle, jaTitle, apiKey, ai) {
 const DS = {
   selectedUrl: null,     // 선택된 이미지 URL (원본)
   removedBgUrl: null,    // 배경 제거된 이미지 URL (blob:)
+  // ⭐ v5.13.92: 기획상품(A+B+C) 각 구성품별 누끼 결과 개별 저장 — { 원본URL: 누끼dataURL/blobURL }
+  //   슬롯을 바꿔도 이전에 처리한 누끼가 사라지지 않도록 함 (예전엔 DS.removedBgUrl 하나뿐이라
+  //   B를 누끼 처리한 뒤 C를 선택하면 B 결과가 사라졌음).
+  slotNukki: {},
+  // ⭐ v5.13.93: 사용자가 직접 따 놓은 누끼 PNG를 한번에 여러 장 업로드한 세트.
+  //   이게 있으면 자동 썸네일 생성이 배경제거 없이(이미 누끼이므로) 이 목록 그대로 합성한다.
+  manualNukkiList: [],  // [{ id, dataUrl, name }]
   activeStyle: 0,        // 선택된 배경 스타일 번호
   lang: 'ko',            // 'ko' | 'ja' — 출력 언어
   // ── 썸네일 에디터 상태 ──
@@ -18063,6 +18224,7 @@ function initDesignTab() {
   document.getElementById('btnTextureRemoveBg')?.addEventListener('click', doTextureRemoveBg);
   document.getElementById('btnTextureClear')?.addEventListener('click', clearTexture);
   document.getElementById('nukkiFileInput')?.addEventListener('change', handleNukkiUpload);
+  document.getElementById('nukkiMultiFileInput')?.addEventListener('change', handleNukkiMultiUpload);
 
   // ═══════ 🏷️ Qoo10 BrandNo 자동 매칭 핸들러 ═══════
   document.getElementById('btnBrandNoMatch')?.addEventListener('click', async () => {
@@ -22541,11 +22703,14 @@ function renderDesignImgGrid() {
     .map((e, i) => ({ src: e.thumbnails?.[0], label: String.fromCharCode(66 + i), title: e.title || '' }))
     .filter(x => x.src);
 
+  // ⭐ v5.13.93: 직접 업로드한 누끼 세트(DS.manualNukkiList)도 그리드에 포함 — 스캔 없이도 표시됨
+  const manualList = DS.manualNukkiList || [];
+
   // ⭐ 2026-07-29: 헤더의 "(N장)" 표시가 항상 하드코딩된 "(1장)"으로 고정돼 있던 버그 수정
   //   — 실제 스캔된 대표이미지 개수로 매번 갱신 (B/C 추가상품 썸네일도 합산)
-  { const _cnt = document.getElementById('designImgCountLabel'); if (_cnt) _cnt.textContent = `(${thumbs.length + extraThumbs.length}장)`; }
-  if (thumbs.length === 0 && extraThumbs.length === 0) {
-    grid.innerHTML = '<div class="design-empty-hint">⬅️ 스캔 탭에서 상품을 먼저 스캔해주세요</div>';
+  { const _cnt = document.getElementById('designImgCountLabel'); if (_cnt) _cnt.textContent = `(${thumbs.length + extraThumbs.length + manualList.length}장)`; }
+  if (thumbs.length === 0 && extraThumbs.length === 0 && manualList.length === 0) {
+    grid.innerHTML = '<div class="design-empty-hint">⬅️ 스캔 탭에서 상품을 먼저 스캔하거나, 위에서 누끼 PNG를 직접 업로드해주세요</div>';
     return;
   }
 
@@ -22558,8 +22723,10 @@ function renderDesignImgGrid() {
     if (!src) return;
     const slot = document.createElement('div');
     slot.className = 'design-slot';
+    if (src === DS.selectedUrl) slot.classList.add('selected');
     slot.dataset.src = src;
-    slot.innerHTML = `<span class="slot-num">${i+1}</span><img src="${src}" alt="" loading="lazy">`;
+    const nukkiBadge = DS.slotNukki[src] ? `<span class="slot-nukki-ok" title="누끼 완료" style="position:absolute;bottom:2px;left:2px;background:var(--green,#1fd96a);color:#04160a;font-size:9px;font-weight:800;border-radius:4px;padding:1px 3px;line-height:1.3">✂️✓</span>` : '';
+    slot.innerHTML = `<span class="slot-num">${i+1}</span><img src="${src}" alt="" loading="lazy">${nukkiBadge}`;
     slot.querySelector('img').addEventListener('error', () => { slot.style.display = 'none'; });
     slot.addEventListener('click', () => selectDesignImage(src, slot));
     grid.appendChild(slot);
@@ -22568,11 +22735,25 @@ function renderDesignImgGrid() {
   extraThumbs.forEach(({ src, label, title }) => {
     const slot = document.createElement('div');
     slot.className = 'design-slot';
+    if (src === DS.selectedUrl) slot.classList.add('selected');
     slot.dataset.src = src;
     slot.title = title ? `${label} 상품: ${title}` : `${label} 상품`;
-    slot.innerHTML = `<span class="slot-num" style="background:var(--blue,#3d9eff)">${label}</span><img src="${src}" alt="" loading="lazy">`;
+    const nukkiBadge = DS.slotNukki[src] ? `<span class="slot-nukki-ok" title="누끼 완료" style="position:absolute;bottom:2px;left:2px;background:var(--green,#1fd96a);color:#04160a;font-size:9px;font-weight:800;border-radius:4px;padding:1px 3px;line-height:1.3">✂️✓</span>` : '';
+    slot.innerHTML = `<span class="slot-num" style="background:var(--blue,#3d9eff)">${label}</span><img src="${src}" alt="" loading="lazy">${nukkiBadge}`;
     slot.querySelector('img').addEventListener('error', () => { slot.style.display = 'none'; });
     slot.addEventListener('click', () => selectDesignImage(src, slot));
+    grid.appendChild(slot);
+  });
+
+  // ⭐ v5.13.93: 직접 업로드한 누끼 세트 — 항상 누끼완료 배지 표시(업로드 자체가 이미 누끼이므로)
+  manualList.forEach((item, i) => {
+    const slot = document.createElement('div');
+    slot.className = 'design-slot';
+    if (item.dataUrl === DS.selectedUrl) slot.classList.add('selected');
+    slot.dataset.src = item.dataUrl;
+    slot.title = item.name ? `누끼${i + 1}: ${item.name}` : `누끼${i + 1}`;
+    slot.innerHTML = `<span class="slot-num" style="background:var(--orange,#ff7a2f)">누끼${i + 1}</span><img src="${item.dataUrl}" alt="" loading="lazy"><span class="slot-nukki-ok" title="누끼 완료" style="position:absolute;bottom:2px;left:2px;background:var(--green,#1fd96a);color:#04160a;font-size:9px;font-weight:800;border-radius:4px;padding:1px 3px;line-height:1.3">✂️✓</span>`;
+    slot.addEventListener('click', () => selectDesignImage(item.dataUrl, slot));
     grid.appendChild(slot);
   });
 }
@@ -22875,10 +23056,13 @@ function selectDesignImage(url, slotEl) {
   document.querySelectorAll('#designImgGrid .design-slot').forEach(s => s.classList.remove('selected'));
   if (slotEl) slotEl.classList.add('selected');
   DS.selectedUrl = url;
-  DS.removedBgUrl = null;
-  document.getElementById('designPreviewImg').src = url;
-  document.getElementById('designPreviewStatus').textContent = '원본 선택됨';
-  document.getElementById('removeBgStatus').textContent = '';
+  // ⭐ v5.13.92: 이 슬롯을 예전에 누끼 처리해둔 적 있으면 복원 (없으면 초기화)
+  const savedNukki = DS.slotNukki[url];
+  DS.removedBgUrl = savedNukki || null;
+  document.getElementById('designPreviewImg').src = savedNukki || url;
+  document.getElementById('designPreviewStatus').textContent = savedNukki ? '✅ 누끼 완료(저장됨)' : '원본 선택됨';
+  document.getElementById('removeBgStatus').textContent = savedNukki ? '이 상품은 누끼 처리가 이미 저장되어 있습니다.' : '';
+  document.getElementById('removeBgStatus').style.color = savedNukki ? 'var(--green)' : '';
   document.getElementById('designPreviewWrap').style.display = 'block';
 }
 
@@ -23455,14 +23639,78 @@ function handleNukkiUpload(e) {
   reader.onload = ev => {
     const dataUrl = ev.target.result;
     DS.removedBgUrl = dataUrl;  // 누끼 슬롯에 직접 저장
+    // ⭐ v5.13.92: 현재 선택된 슬롯(A/B/C 등) 기준으로 개별 저장 — 슬롯 전환해도 유지됨
+    if (DS.selectedUrl) DS.slotNukki[DS.selectedUrl] = dataUrl;
     document.getElementById('designPreviewImg').src = dataUrl;
     document.getElementById('designPreviewStatus').textContent = '✅ 누끼 업로드됨';
     document.getElementById('removeBgStatus').textContent = '직접 업로드한 누끼 PNG가 적용되었습니다.';
     document.getElementById('removeBgStatus').style.color = 'var(--green)';
     e.target.value = '';
     toast('✅ 누끼 업로드 완료!', 'ok');
+    renderDesignImgGrid();  // 그리드에 누끼완료 배지 갱신
   };
   reader.readAsDataURL(file);
+}
+
+// ⭐ v5.13.93: 누끼 PNG 여러 장을 한번에 업로드 — 기획세트(A+B+C)를 스캔 없이도 바로 구성해서
+//   자동 썸네일 합성에 쓸 수 있게 함. 파일마다 이미 배경이 제거된 상태라고 가정하고
+//   removeBg 없이 그대로 DS.manualNukkiList에 순서대로 담는다 (1번째 = 메인, 나머지 = 보조).
+//   같은 컨트롤을 다시 쓰면 이전 세트를 완전히 교체한다("이걸로 썸네일 작업해줘" 요청 그대로 반영).
+function handleNukkiMultiUpload(e) {
+  const files = Array.from(e.target.files || []);
+  if (!files.length) return;
+  const MAX = 5 * 1024 * 1024;
+  const tooBig = files.filter(f => f.size > MAX);
+  if (tooBig.length) {
+    toast(`❌ 5MB 이하 PNG/WEBP만 업로드 가능합니다 (${tooBig.length}개 초과)`, 'err');
+    e.target.value = '';
+    return;
+  }
+  Promise.all(files.map(f => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = ev => resolve({ id: 'manual_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), dataUrl: ev.target.result, name: f.name });
+    reader.onerror = reject;
+    reader.readAsDataURL(f);
+  }))).then(results => {
+    DS.manualNukkiList = results;
+    // 각 항목을 슬롯 누끼로도 등록 — 그리드 클릭 시에도 "이미 처리됨"으로 인식되게
+    results.forEach(r => { DS.slotNukki[r.dataUrl] = r.dataUrl; });
+    // 첫 장을 메인 선택 이미지로도 반영 (미리보기/개별 편집에 바로 쓸 수 있게)
+    if (results[0]) {
+      DS.selectedUrl = results[0].dataUrl;
+      DS.removedBgUrl = results[0].dataUrl;
+      const preview = document.getElementById('designPreviewImg');
+      if (preview) preview.src = results[0].dataUrl;
+      document.getElementById('designPreviewStatus').textContent = '✅ 누끼 세트 업로드됨 (1번=메인)';
+      document.getElementById('removeBgStatus').textContent = `총 ${results.length}장 — 자동 썸네일 생성 시 전부 합성됩니다.`;
+      document.getElementById('removeBgStatus').style.color = 'var(--green)';
+      document.getElementById('designPreviewWrap').style.display = 'block';
+    }
+    renderNukkiMultiList();
+    renderDesignImgGrid();
+    e.target.value = '';
+    toast(`✅ 누끼 ${results.length}장 업로드 완료 — 자동 썸네일 생성 시 전부 합성됩니다`, 'ok');
+  }).catch(err => {
+    console.error('[Q10-Design] 누끼 다중업로드 실패:', err);
+    toast('❌ 파일 읽기 실패', 'err');
+  });
+}
+
+function renderNukkiMultiList() {
+  const box = document.getElementById('nukkiMultiList');
+  if (!box) return;
+  if (!DS.manualNukkiList.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.style.display = 'flex';
+  box.innerHTML = `
+    <span>✂️ 업로드된 누끼 ${DS.manualNukkiList.length}장 (1번=메인)</span>
+    <button type="button" id="btnClearNukkiMulti" class="btn btn-ghost btn-xs">🗑️ 세트 초기화</button>
+  `;
+  document.getElementById('btnClearNukkiMulti')?.addEventListener('click', () => {
+    DS.manualNukkiList = [];
+    renderNukkiMultiList();
+    renderDesignImgGrid();
+    toast('누끼 세트를 초기화했습니다', 'ok');
+  });
 }
 
 async function doRemoveBg() {
@@ -23474,20 +23722,26 @@ async function doRemoveBg() {
   if (statusEl) { statusEl.textContent = '🤗 AI 처리 시작...'; statusEl.style.color = 'var(--text3)'; }
 
   try {
-    const blob = await removeBgWithFallback(DS.selectedUrl, (msg) => {
+    const srcUrl = DS.selectedUrl;  // ⭐ v5.13.92: 처리 시작 시점의 슬롯 기억 (비동기 도중 슬롯이 바뀌어도 정확히 매칭)
+    const blob = await removeBgWithFallback(srcUrl, (msg) => {
       if (statusEl) { statusEl.textContent = msg; statusEl.style.color = 'var(--text3)'; }
     });
 
-    DS.removedBgUrl = URL.createObjectURL(blob);
-    const preview = document.getElementById('designPreviewImg');
-    if (preview) preview.src = DS.removedBgUrl;
-    const previewStatus = document.getElementById('designPreviewStatus');
-    if (previewStatus) previewStatus.textContent = '✅ 배경 제거 완료';
+    const bgUrl = URL.createObjectURL(blob);
+    DS.slotNukki[srcUrl] = bgUrl;  // ⭐ v5.13.92: 이 슬롯 전용으로 개별 저장
+    if (DS.selectedUrl === srcUrl) {
+      DS.removedBgUrl = bgUrl;
+      const preview = document.getElementById('designPreviewImg');
+      if (preview) preview.src = bgUrl;
+      const previewStatus = document.getElementById('designPreviewStatus');
+      if (previewStatus) previewStatus.textContent = '✅ 배경 제거 완료';
+    }
     if (statusEl) {
       statusEl.textContent = '✅ 배경 제거 완료 — 누끼 이미지로 메인 이미지를 생성할 수 있습니다.';
       statusEl.style.color = 'var(--green)';
     }
     toast('✅ 배경 제거 완료!', 'ok');
+    renderDesignImgGrid();  // 그리드에 누끼완료 배지 갱신
 
   } catch (e) {
     if (statusEl) { statusEl.textContent = '❌ ' + (e.message.split('\n')[0] || '실패'); statusEl.style.color = 'var(--red)'; }
@@ -24714,31 +24968,49 @@ function drawColorBorderFrame(ctx, W, H, hex) {
 //   기존 doGenerateThumbImage와 동일한 오버레이 파이프라인이라 생성 후에도 그대로 드래그·
 //   리사이즈·재편집이 가능하고, 기존 다운로드 버튼도 그대로 쓸 수 있다.
 async function doGenerateAutoThumb() {
-  if (!DS.selectedUrl) { toast('먼저 위에서 상품 이미지를 선택해주세요', 'err'); return; }
+  // ⭐ v5.13.93: 누끼를 여러 장 직접 업로드해둔 세트가 있으면 그걸 최우선으로 쓴다
+  //   (스캔된 A/B/C 대신 사용자가 고른 누끼 그대로 — "그냥 내가 누끼 여러개 올릴 수 있게" 요청 반영).
+  const manualList = (DS.manualNukkiList && DS.manualNukkiList.length) ? DS.manualNukkiList : null;
+  if (!DS.selectedUrl && !manualList) { toast('먼저 위에서 상품 이미지를 선택하거나 누끼를 업로드해주세요', 'err'); return; }
   const statusEl = document.getElementById('aiThumbGenStatus');
 
   showLoading('✨ 자동 썸네일 생성 중...', 10, '누끼 확인 중');
   try {
     await document.fonts.ready;
 
-    // ① 누끼 확인 — 이미 배경 제거된 이미지가 없으면 지금 자동으로 처리한다.
-    //   실패해도 전체 자동생성을 막지 않고 원본 이미지로 계속 진행(경고만 콘솔에 남김).
-    if (!DS.removedBgUrl) {
-      if (statusEl) statusEl.textContent = '✂️ 누끼(배경 제거) 처리 중...';
-      prog(20, '배경 제거 중...');
-      try {
-        const bgBlob = await removeBgWithFallback(DS.selectedUrl, (msg) => { if (statusEl) statusEl.textContent = msg; });
-        DS.removedBgUrl = URL.createObjectURL(bgBlob);
-        const preview = document.getElementById('designPreviewImg');
-        if (preview) preview.src = DS.removedBgUrl;
-      } catch (e) {
-        console.warn('[Q10-AutoThumb] 배경 제거 실패 — 원본 이미지로 계속 진행:', e.message);
+    let productDataUrl, productImgUrl;
+    if (manualList) {
+      // 이미 배경 제거된 PNG를 직접 올린 경우 — 재처리 없이 그대로 사용
+      if (statusEl) statusEl.textContent = `✂️ 업로드된 누끼 ${manualList.length}장 사용 중...`;
+      prog(25, '누끼 세트 확인...');
+      productImgUrl = manualList[0].dataUrl;
+      productDataUrl = manualList[0].dataUrl;  // 이미 dataURL이라 urlToDataUrl 불필요
+      DS.removedBgUrl = productDataUrl;
+    } else {
+      // ① 누끼 확인 — 이미 배경 제거된 이미지가 없으면 지금 자동으로 처리한다.
+      //   실패해도 전체 자동생성을 막지 않고 원본 이미지로 계속 진행(경고만 콘솔에 남김).
+      if (!DS.removedBgUrl) {
+        // ⭐ v5.13.92: 이 슬롯을 예전에 처리해둔 누끼가 있으면 재사용 (재처리 안 함)
+        DS.removedBgUrl = DS.slotNukki[DS.selectedUrl] || null;
       }
-    }
+      if (!DS.removedBgUrl) {
+        if (statusEl) statusEl.textContent = '✂️ 누끼(배경 제거) 처리 중...';
+        prog(20, '배경 제거 중...');
+        try {
+          const bgBlob = await removeBgWithFallback(DS.selectedUrl, (msg) => { if (statusEl) statusEl.textContent = msg; });
+          DS.removedBgUrl = URL.createObjectURL(bgBlob);
+          DS.slotNukki[DS.selectedUrl] = DS.removedBgUrl;
+          const preview = document.getElementById('designPreviewImg');
+          if (preview) preview.src = DS.removedBgUrl;
+        } catch (e) {
+          console.warn('[Q10-AutoThumb] 배경 제거 실패 — 원본 이미지로 계속 진행:', e.message);
+        }
+      }
 
-    const productImgUrl = DS.removedBgUrl || DS.selectedUrl;
-    const productDataUrl = await urlToDataUrl(productImgUrl);
-    if (!productDataUrl) throw new Error("상품 이미지를 로드할 수 없습니다.\n\n원인:\n• 이미지 URL이 차단됨 (CORS)\n• 다른 이미지를 선택하거나 직접 업로드해주세요\n\n실패 URL: " + (productImgUrl || "").slice(0, 80));
+      productImgUrl = DS.removedBgUrl || DS.selectedUrl;
+      productDataUrl = await urlToDataUrl(productImgUrl);
+      if (!productDataUrl) throw new Error("상품 이미지를 로드할 수 없습니다.\n\n원인:\n• 이미지 URL이 차단됨 (CORS)\n• 다른 이미지를 선택하거나 직접 업로드해주세요\n\n실패 URL: " + (productImgUrl || "").slice(0, 80));
+    }
 
     // ② 색상 분석 → 테두리 컬러
     prog(35, '색상 분석 중...');
@@ -24777,10 +25049,76 @@ async function doGenerateAutoThumb() {
     DS.thumbOverlays.unshift(productOverlay);
     DS.selectedOverlayId = productOverlay.id;
 
+    // ③b [v5.13.92/93] 여러 상품 이미지를 함께 배치 — 우선순위: 직접 업로드한 누끼 세트 > 스캔된
+    //   기획상품(A+B+C) 구성품. 누끼 세트가 있으면 그것만 쓰고(배경제거 불필요, 이미 누끼이므로),
+    //   없으면 기존처럼 콤보 구성품을 자동으로 배경 제거해서 쓴다. 하나 실패해도 전체를 막지 않음.
+    let comboExtraCount = 0;
+    try {
+      DS.thumbOverlays = DS.thumbOverlays.filter(o => o.type !== 'productExtra');  // 재생성 시 중복 방지
+
+      if (manualList && manualList.length > 1) {
+        // ⭐ v5.13.93: 업로드한 누끼 세트의 2번째부터 전부 보조 이미지로 배치
+        for (let i = 1; i < manualList.length; i++) {
+          const exDataUrl = manualList[i].dataUrl;
+          const exImg = await loadImage(exDataUrl);
+          const scaleFactor = Math.max(0.35, 0.55 - (i - 1) * 0.08);
+          const exSize = Math.round(initSize * scaleFactor);
+          const rawX = productOverlay.x + initSize * (0.45 + (i - 1) * 0.15);
+          const rawY = productOverlay.y + initSize * (0.45 + (i - 1) * 0.15);
+          DS.thumbOverlays.push({
+            id: `product_extra_${i - 1}`, type: 'productExtra', src: exDataUrl,
+            x: Math.min(Math.max(0, rawX), W - exSize),
+            y: Math.min(Math.max(0, rawY), H - exSize),
+            size: exSize, origW: exImg.width, origH: exImg.height,
+          });
+          comboExtraCount++;
+        }
+        if (comboExtraCount > 0) console.log(`[Q10-AutoThumb] 업로드된 누끼 세트 ${comboExtraCount}개 자동 합성 완료`);
+      } else {
+      const comboExtras = (S.bundle?.combo?.enabled && Array.isArray(S.bundle.combo.extras)) ? S.bundle.combo.extras : [];
+      for (let i = 0; i < comboExtras.length; i++) {
+        const ex = comboExtras[i];
+        const exSrc = (ex?.thumbnails || [])[0];
+        if (!exSrc || exSrc === DS.selectedUrl) continue;
+        if (statusEl) statusEl.textContent = `✂️ 구성품 ${String.fromCharCode(66 + i)} 누끼 확인 중...`;
+        let exImgUrl = DS.slotNukki[exSrc];
+        if (!exImgUrl) {
+          try {
+            const exBgBlob = await removeBgWithFallback(exSrc, (msg) => { if (statusEl) statusEl.textContent = `구성품 ${String.fromCharCode(66 + i)}: ${msg}`; });
+            exImgUrl = URL.createObjectURL(exBgBlob);
+            DS.slotNukki[exSrc] = exImgUrl;
+          } catch (e) {
+            console.warn(`[Q10-AutoThumb] 구성품 ${String.fromCharCode(66 + i)} 배경 제거 실패 — 원본으로 대체:`, e.message);
+            exImgUrl = exSrc;
+          }
+        }
+        const exDataUrl = await urlToDataUrl(exImgUrl);
+        if (!exDataUrl) { console.warn('[Q10-AutoThumb] 구성품 이미지 로드 실패:', exSrc); continue; }
+        const exImg = await loadImage(exDataUrl);
+        // 메인 상품 우하단에 점점 작아지며 겹치도록 배치 (전형적인 "듀오/세트" 구성)
+        const scaleFactor = Math.max(0.35, 0.55 - i * 0.08);
+        const exSize = Math.round(initSize * scaleFactor);
+        const rawX = productOverlay.x + initSize * (0.45 + i * 0.15);
+        const rawY = productOverlay.y + initSize * (0.45 + i * 0.15);
+        DS.thumbOverlays.push({
+          id: `product_extra_${i}`, type: 'productExtra', src: exDataUrl,
+          x: Math.min(Math.max(0, rawX), W - exSize),
+          y: Math.min(Math.max(0, rawY), H - exSize),
+          size: exSize, origW: exImg.width, origH: exImg.height,
+        });
+        comboExtraCount++;
+      }
+      if (comboExtraCount > 0) console.log(`[Q10-AutoThumb] 기획상품 구성품 ${comboExtraCount}개 자동 합성 완료`);
+      }
+    } catch (e) {
+      console.warn('[Q10-AutoThumb] 구성품 합성 중 오류 — 메인 상품만으로 계속 진행:', e.message);
+    }
+
     document.getElementById('designResult').style.display = 'block';
     document.getElementById('designThumbResult').style.display = 'block';
     renderOverlays();
     updateOverlayCtrl();
+    renderDesignImgGrid();  // 그리드 누끼완료 배지 갱신
 
     // ④ 로고 자동 배치 — 저장된 로고 0/1/2개 이상 분기는 기존 "내 스타일로 자동생성" 관행 그대로 재사용
     prog(65, '로고 확인 중...');
@@ -24827,9 +25165,10 @@ async function doGenerateAutoThumb() {
     if (statusEl) {
       statusEl.innerHTML = `✨ 자동 생성 완료 — 컬러 <b style="color:${borderHex}">${borderHex}</b> 테두리 · `
         + `${chosenLogoDataUrl ? '로고 적용됨' : '저장된 로고 없음(로고 라이브러리에 추가하면 다음부터 자동 적용됩니다)'} · `
+        + `${comboExtraCount > 0 ? `구성품 ${comboExtraCount}개 함께 합성됨 · ` : ''}`
         + `문구: "${hookText || '(없음)'}"。 마음에 안 드는 부분은 캔버스에서 드래그·리사이즈로 조정하세요.`;
     }
-    toast(`✅ 자동 썸네일 생성 완료 (${borderHex})`, 'ok');
+    toast(`✅ 자동 썸네일 생성 완료${comboExtraCount > 0 ? ` (기획상품 ${comboExtraCount + 1}종 포함)` : ''}`, 'ok');
     loadDesignLibrary();
   } catch (e) {
     hideLoading(); showErrorModal(e.message);
@@ -27535,9 +27874,13 @@ async function _loadAdjustRates() {
   const s = d.calcSettings || {};
   return {
     megaponRate:        +s.megaponRate        || 9.5,  // 메가포 셀러부담률(%) — 9.5 고정(쿠폰5%+포인트4.5%)
-    megawariRate:       +s.megawariRate       || 20,   // 메가와리 고객 할인율 (%)
+    // ★ v5.13.112: 메가와리 고객 할인율은 큐텐이 정하는 고정값(20%) — 정본 상수만 사용.
+    //   큐렌즈에서 입력칸이 삭제됐으므로 calcSettings에 남아있는 옛 값을 읽으면 두 화면이 갈라진다.
+    megawariRate:       QM.MEGA_DEFAULTS.megawariRate,
     megawariSellerRate: +s.megawariSellerRate || 10,   // 메가와리 셀러 부담률 (%)
     megawariEventFee:   +s.megawariEventFee   || 13,   // 메가와리 행사 수수료 (%)
+    // ★ v5.13.109: 메가할인 시스템 이용료 — 구매자 결제금액의 1%(공식 안내문). QM.MEGA_DEFAULTS와 동일.
+    megawariSysFeePct:  (s.megawariSysFeePct == null ? QM.MEGA_DEFAULTS.megawariSysFeePct : +s.megawariSysFeePct),
     qFeeRate:           +s.qFeeRate           || 10,   // 평상시 큐텐 수수료 (%)
     // ★ 배송비 수수료율은 상품 요율과 **다른 값**. SSOT = 시트 Config!B11 → QC.
     //   calcSettings에 저장하지 않는다 (환율·수수료율과 같은 이유 — 이중출처 금지).
@@ -27596,11 +27939,16 @@ function _normalSettlement(priceJpy, rates) {
 }
 
 // 메가와리 후 정산금
+// ★★ v5.13.110: common/margin.js QM.megaSettlementJpy('megawari', …)와 **글자 그대로 동일**해야 함.
+//   실질정산 = 고객결제(0.8P) + Qoo10보상금(0.1P) − 총수수료(13%) − 시스템이용료(결제액 1%) ≈ 0.762P
+//   ⚠️ 셀러부담 10%는 Q통장에서 **별도 차감**되고, CSV의 할인지원수수료 감면은 그걸 미리 상계한 것이라
+//      둘 다 이 식에 넣지 않는다(하나만 넣으면 10%p 어긋남). 자세한 근거·과거 오답 2건은 margin.js 주석 참조.
 function _megawariSettlement(adjustedPriceJpy, rates) {
-  const customerPaid = adjustedPriceJpy * (1 - rates.megawariRate / 100);
-  const eventFee = customerPaid * (rates.megawariEventFee / 100);
-  const sellerBurden = adjustedPriceJpy * (rates.megawariSellerRate / 100);
-  return Math.floor(customerPaid - eventFee - sellerBurden);
+  const customerPaid    = adjustedPriceJpy * (1 - rates.megawariRate / 100);
+  const qooCompensation = adjustedPriceJpy * (Math.max(0, rates.megawariRate - rates.megawariSellerRate) / 100);
+  const grossFee        = adjustedPriceJpy * (rates.megawariEventFee / 100);
+  const sysFee          = customerPaid * ((+rates.megawariSysFeePct || 0) / 100);
+  return Math.floor(customerPaid + qooCompensation - grossFee - sysFee);
 }
 
 // 메가포 후 정산금
@@ -27616,11 +27964,14 @@ function _calcAdjustedPrice(mode, basePriceJpy, rates) {
   const targetSettlement = _normalSettlement(basePriceJpy, rates);  // 평상시 정산금 = 목표
 
   if (mode === 'megawari') {
-    // 인상가 × (0.8 − 0.8×행사수수료 − 셀러부담률) = 평상시 정산
-    const customerRatio = 1 - rates.megawariRate / 100;             // 0.8
-    const feeRatio = rates.megawariEventFee / 100;                  // 0.13
-    const sellerRatio = rates.megawariSellerRate / 100;             // 0.10
-    const denom = customerRatio * (1 - feeRatio) - sellerRatio;     // 0.8 × 0.87 − 0.10 = 0.596
+    // ★★ v5.13.110: 분모를 _megawariSettlement와 동일하게 유지 (≈0.762 → 배수 ×1.14).
+    //   인상가 × [고객결제 + Qoo10보상금 − 총수수료 − 시스템이용료] = 평상시 정산
+    //   ⚠️ 과거 오답: 0.596(셀러부담 이중계상 → ×1.46) / 0.862(Q통장 별도차감 누락 → ×1.01).
+    const customerRatio = 1 - rates.megawariRate / 100;                                     // 0.8
+    const qooRatio      = Math.max(0, rates.megawariRate - rates.megawariSellerRate) / 100; // 0.1
+    const feeRatio      = rates.megawariEventFee / 100;                                     // 0.13
+    const sysRatio      = customerRatio * ((+rates.megawariSysFeePct || 0) / 100);          // 0.008
+    const denom = customerRatio + qooRatio - feeRatio - sysRatio;                           // ≈ 0.762
     if (denom <= 0) return basePriceJpy * 99;  // 비현실적 — 큰 값 반환
     const adjusted = targetSettlement / denom;
     return Math.ceil(adjusted / 10) * 10;  // 10엔 단위 올림
@@ -27772,17 +28123,25 @@ function _applyMegaAdjust(mode) {
         // 행사 상세 (수식)
         let formulaHtml = '';
         if (mode === 'megawari') {
+          // ★ v5.13.110: 실제 정산 구조 — 셀러부담금은 Q통장에서 별도 차감(주문정산엔 미반영)
           const customerPaid = Math.floor(adjustedPriceJpy * (1 - rates.megawariRate / 100));
-          const eventFee = Math.floor(customerPaid * (rates.megawariEventFee / 100));
+          const qooComp      = Math.floor(adjustedPriceJpy * (Math.max(0, rates.megawariRate - rates.megawariSellerRate) / 100));
+          const grossFee     = Math.floor(adjustedPriceJpy * (rates.megawariEventFee / 100));
           const sellerBurden = Math.floor(adjustedPriceJpy * (rates.megawariSellerRate / 100));
+          const sysFee       = Math.floor(customerPaid * ((+rates.megawariSysFeePct || 0) / 100));
           formulaHtml = `
             <div style="margin-top:6px;padding:6px;background:var(--bg);border-radius:4px;font-size:10px;line-height:1.6;color:var(--text2)">
               <div style="font-weight:700;color:var(--text);margin-bottom:3px">📐 메가와리 정산 내역</div>
               <div style="display:flex;justify-content:space-between"><span>인상 판매가</span><span>¥${adjustedPriceJpy.toLocaleString()}</span></div>
               <div style="display:flex;justify-content:space-between"><span>− 고객 할인 (${rates.megawariRate}%)</span><span>−¥${(adjustedPriceJpy - customerPaid).toLocaleString()}</span></div>
               <div style="display:flex;justify-content:space-between;padding-left:10px;color:var(--text3)"><span>= 고객 결제액</span><span>¥${customerPaid.toLocaleString()}</span></div>
-              <div style="display:flex;justify-content:space-between"><span>− 행사 수수료 (${rates.megawariEventFee}%)</span><span>−¥${eventFee.toLocaleString()}</span></div>
-              <div style="display:flex;justify-content:space-between"><span>− 셀러 부담 (${rates.megawariSellerRate}%)</span><span>−¥${sellerBurden.toLocaleString()}</span></div>
+              <div style="display:flex;justify-content:space-between;color:var(--green)"><span>+ Qoo10 보상금 (${Math.max(0, rates.megawariRate - rates.megawariSellerRate)}%)</span><span>+¥${qooComp.toLocaleString()}</span></div>
+              <div style="display:flex;justify-content:space-between"><span>− 큐텐 수수료 (${rates.megawariEventFee}%)</span><span>−¥${grossFee.toLocaleString()}</span></div>
+              ${sysFee > 0 ? `<div style="display:flex;justify-content:space-between"><span>− 시스템 이용료 (결제액 ${rates.megawariSysFeePct}%)</span><span>−¥${sysFee.toLocaleString()}</span></div>` : ''}
+              <div style="margin-top:4px;padding-top:4px;border-top:1px solid var(--border);color:var(--text3);font-size:9px">
+                ※ 셀러부담 ${rates.megawariSellerRate}%(¥${sellerBurden.toLocaleString()})는 Q통장에서 별도 차감되며,
+                정산서의 "할인지원수수료 감면"이 이를 미리 상계합니다 → 위 계산에 이미 반영됨(이중계상 방지)
+              </div>
             </div>
           `;
         } else if (mode === 'megapon') {
@@ -29268,6 +29627,11 @@ async function doRegister() {
   let qsmRegisterResult = null;
   let qsmGoodsCode = null;
   let qsmRegisterError = null;
+  // ⭐ v5.13.94: 수정(UpdateGoods) 모드는 qsmGoodsCode가 API 호출 "전"에 이미 채워진다(기존
+  //   ItemCode를 그대로 씀) — 그래서 UpdateGoods 자체가 실패해도 catch에서 qsmGoodsCode만 보고
+  //   "등록은 성공했으나 이후 처리 중 오류"라고 잘못 안내하던 버그가 있었다. 실제 QSM 기본정보
+  //   호출(SetNewGoods/UpdateGoods)이 ok:true를 반환했을 때만 true로 세팅해서 구분한다.
+  let _qsmBaseCallOk = false;
   try {
     // ═══════ ① 인증서 발급/캐시 ═══════
     prog(20, '🔑 인증서 발급 중...', 'Qoo10 QAPI 인증');
@@ -30116,8 +30480,18 @@ async function doRegister() {
         Weight:              weight,
         Keyword:             keywords.join(','),
       };
-      if (brandNo)    updateParams.BrandNo = brandNo;
-      if (shippingNo) updateParams.ShippingNo = shippingNo;
+      if (brandNo) updateParams.BrandNo = brandNo;
+      // ⭐ v5.13.95: 배송 템플릿(ShippingNo)은 상품별 저장값이 아니라 "마지막으로 선택한 값"을
+      //   전역 캐시해서 재사용하는 구조 — 다른 상품 작업 중 템플릿을 바꿨다면 이 상품엔 안 맞거나
+      //   QSM에서 이미 삭제된 번호가 실려서 -10004(Delivery information is wrong)가 난다.
+      //   #chk-sync-shipping 체크 시에만 갱신(=현재 선택된 템플릿으로 덮어쓰기), 꺼져 있으면
+      //   ShippingNo를 페이로드에서 제외해 큐텐에 이미 등록된 기존 배송 템플릿을 그대로 유지한다.
+      const _syncShipping = document.getElementById('chk-sync-shipping')?.checked;
+      if (_syncShipping && shippingNo) {
+        updateParams.ShippingNo = shippingNo;
+      } else {
+        console.log('[Q10-Update] 배송 템플릿 동기화 OFF 또는 미선택 → ShippingNo 제외(큐텐 기존 배송 템플릿 유지)');
+      }
       console.log('[Q10-Update] ItemsBasic.UpdateGoods params:', JSON.stringify(updateParams).slice(0, 500));
       qsmRegisterResult = await _qsmCall('ItemsBasic.UpdateGoods', updateParams, '1.1');
       console.log('[Q10-Update] UpdateGoods 결과:', qsmRegisterResult);
@@ -30229,7 +30603,9 @@ async function doRegister() {
         );
         return;
       } else if (msgLower.includes('shippingno') || msgLower.includes('shipping')) {
-        specificHint = '\n\n🚚 배송 템플릿 미설정\n  ① QSM → 배송비관리 → 배송비 코드 발급\n  ② 등록 탭 → "QSM에서 배송 템플릿 가져오기" → 선택';
+        specificHint = _isUpdate
+          ? '\n\n🚚 배송 템플릿(ShippingNo) 불일치 — 이 상품엔 안 맞는 값일 수 있음\n  ① 등록 탭 → "🚚 수정 모드에서 배송 템플릿도 함께 업데이트" 체크 해제 → 재시도 (큐텐 기존 배송 템플릿 그대로 유지)\n  ② 그래도 안 되면 "QSM에서 배송 템플릿 가져오기"로 유효한 템플릿 재선택 후 체크박스 켜고 재시도'
+          : '\n\n🚚 배송 템플릿 미설정\n  ① QSM → 배송비관리 → 배송비 코드 발급\n  ② 등록 탭 → "QSM에서 배송 템플릿 가져오기" → 선택';
       } else if (msgLower.includes('subcat') || msgLower.includes('category')) {
         specificHint = '\n\n📁 카테고리 코드 오류 — 큐텐에서 정확한 SecondSubCat 매칭 실패\n  ① 등록 탭 → 카테고리를 직접 검색하여 재선택\n  ② 또는 상세페이지 탭에서 AI 카테고리 추천 다시 실행';
       } else if (msgLower.includes('seller') || msgLower.includes('duplicate')) {
@@ -30238,6 +30614,9 @@ async function doRegister() {
 
       throw new Error('QSM 등록 실패\n\n' + qsmRegisterError + (specificHint || '\n\n💡 일반적인 실패 원인:\n• SellerCode 중복 (이미 등록된 상품코드)\n• 카테고리 코드(SecondSubCat) 잘못됨\n• ShippingNo 미설정 — QSM에서 먼저 배송 템플릿 등록 필요\n• ItemTitle 100자 초과\n• 인증서(SAK) 만료 — 자동 재발급 시도됨'));
     }
+    // ⭐ v5.13.94: 여기 도달 = SetNewGoods/UpdateGoods 자체가 ok:true — 이 뒤에서 터지는 예외만
+    //   "등록/수정은 성공했으나 이후 처리 중 오류"로 안내해야 정확하다.
+    _qsmBaseCallOk = true;
 
     // ⭐ v2.5.7: ResultObject에서 GdNo (Qoo10 상품 코드) 추출 — 견고한 다단계 파싱
     //
@@ -30634,7 +31013,7 @@ async function doRegister() {
           const jpyAdd = Math.ceil(finalAdd / exch / 10) * 10;  // 10엔 단위 올림
           return jpyAdd;
         });
-        // 옵션 재고: 스캔된 옵션 재고(o.stockQuantity) 우선, 0(품절)은 보존, 누락시 기본 20. (999 하드코딩 폐기)
+        // 옵션 재고: 스캔된 옵션 재고(o.stockQuantity) 우선, 0(품절)은 보존, 누락시 기본 11. (999 하드코딩 폐기)
         const stocks = optionsToRegister.map(o => _safeStock(o.stockQuantity));
         // ═══════ ⑤ 옵션 등록 ═══════
         // ⭐ v2.5.28: 정확한 API로 교체!
@@ -30978,12 +31357,21 @@ async function doRegister() {
     // ⭐ v5.13.61: qsmGoodsCode가 이미 발급된 뒤에 터진 예외라면 QSM 등록 자체는 성공한
     //   것이다 — "QSM 등록 실패"라고 뭉뚱그리면 실제로는 상품이 만들어졌는데 사장님이
     //   "등록이 안 됐다"고 오해하게 된다(등록 후처리 단계 실패와 등록 자체 실패를 구분).
-    if (qsmGoodsCode) {
+    if (qsmGoodsCode && _qsmBaseCallOk) {
       showErrorModal(
-        `⚠️ QSM 등록은 성공했으나(GoodsCode: ${qsmGoodsCode}) 이후 처리 중 오류가 발생했습니다.\n\n` +
+        `⚠️ QSM 등록/수정은 성공했으나(GoodsCode: ${qsmGoodsCode}) 이후 처리 중 오류가 발생했습니다.\n\n` +
         `🔗 https://www.qoo10.jp/g/${qsmGoodsCode}\n\n` +
         `오류: ${e.message}\n\n` +
         `시트에 행이 없다면 ④ 등록탭 "시트에만 추가"로 수동 기록해주세요.`
+      );
+    } else if (qsmGoodsCode) {
+      // ⭐ v5.13.94: 수정(UpdateGoods) 모드는 qsmGoodsCode가 호출 전부터 이미 채워져 있어서
+      //   이 케이스는 "등록 성공 후 후속 오류"가 아니라 UpdateGoods/SetNewGoods 자체가 실패한
+      //   것이다 — "성공했으나"라고 오해하게 만들지 않도록 문구를 분리.
+      showErrorModal(
+        `❌ QSM 상품 수정 실패 (GoodsCode: ${qsmGoodsCode})\n\n` +
+        `${e.message}\n\n` +
+        `이 상품은 아직 새 내용으로 반영되지 않았습니다. 위 오류 내용을 해결한 뒤 다시 시도해주세요.`
       );
     } else {
       showErrorModal('❌ QSM 등록 실패\n\n' + e.message);

@@ -46,12 +46,24 @@ function decryptKey(enc) {
 /* ── 유틸 ── */
 const storageGet = k => new Promise(r => chrome.storage.local.get(k, r));
 const storageSet = o => new Promise(r => chrome.storage.local.set(o, r));
-const sendBg = msg => new Promise(r =>
-  chrome.runtime.sendMessage(msg, res => {
-    if (chrome.runtime.lastError) r({ ok: false, error: chrome.runtime.lastError.message });
-    else r(res || { ok: false, error: '응답 없음' });
-  })
-);
+// ★ v5.13.106: 45초 안전 타임아웃 — 서비스워커가 응답 없이 죽거나 fetch가 스톨되면
+//   이 Promise가 영원히 pending으로 남아 화면 전체(전체 동기화 등)가 멈춰 보였다.
+//   SW 쪽 fetch에도 30초 타임아웃을 넣었지만, SW 자체가 재시작되는 경우까지 대비한 이중 안전망.
+const sendBg = msg => new Promise(r => {
+  let settled = false;
+  const done = v => { if (!settled) { settled = true; r(v); } };
+  const to = setTimeout(() => done({ ok: false, error: '백그라운드 응답 타임아웃(45초)' }), 45000);
+  try {
+    chrome.runtime.sendMessage(msg, res => {
+      clearTimeout(to);
+      if (chrome.runtime.lastError) done({ ok: false, error: chrome.runtime.lastError.message });
+      else done(res || { ok: false, error: '응답 없음' });
+    });
+  } catch (e) {
+    clearTimeout(to);
+    done({ ok: false, error: e.message });
+  }
+});
 const fmtP = n => (n && n > 0) ? '¥' + n.toLocaleString('ja-JP') : '-';
 const fmtW = n => (n && n > 0) ? '₩' + n.toLocaleString('ko-KR') : '-';
 
@@ -267,12 +279,19 @@ function getRates() {
     // ★ 배송비 수수료율(Config!B11) — 상품 요율과 **다른 값**. 상품별 오버라이드는 없다
     //   (실측상 카테고리·외부광고와 무관하게 10.0% 고정이었다).
     shipFeeRate:        QC.shipFeeRatePct(),
-    shipFeeJpy:         +document.getElementById('rShipFee').value            || 0,   // ★ 엔화
+    // ★ v5.13.111: "기본 배송비 ¥" 입력칸 삭제 (사장님 요청) — 항상 0.
+    //   이 값이 0이 아니면 상품 I열이 빈 경우 무게×요율표 계산을 가로막았다(과소계상 원인).
+    //   이제 I열이 비면 calcShipFromWeight(무게, 배송사)로 정확히 산출된다.
+    shipFeeJpy:         0,
     marginRate:         +document.getElementById('rMarginRate').value         || 10,   // ★ 평상시 기본 마진율 10%
     megaponRate:        +document.getElementById('rMegaponRate').value        || 9.5,  // ★ 메가포 셀러부담 9.5% 고정
-    megawariRate:       +document.getElementById('rMegawariRate').value       || 20,
+    // ★ v5.13.112: "고객 할인율" 입력칸 삭제 — 큐텐이 정하는 고정값(20%)이라 정본 상수에서 읽는다.
+    //   계산에는 계속 쓰인다: 고객결제 = P×(1−이 값), Qoo10보상금 = P×(이 값 − 셀러부담률), 시스템이용료 기준액.
+    megawariRate:       (typeof QM !== 'undefined' && QM.MEGA_DEFAULTS) ? QM.MEGA_DEFAULTS.megawariRate : 20,
     megawariEventFee:   +document.getElementById('rMegawariEventFee').value   || 13,
     megawariSellerRate: +document.getElementById('rMegawariSellerRate').value || 10,
+    // ★ v5.13.109: 메가할인 시스템 이용료(구매자 결제액 %) — 화면 입력칸 없이 정본 상수만 사용
+    megawariSysFeePct:  (typeof QM !== 'undefined' && QM.MEGA_DEFAULTS) ? QM.MEGA_DEFAULTS.megawariSysFeePct : 1,
   };
 }
 
@@ -319,9 +338,12 @@ function saveRatesToStorage() {
     const r = getRates();
     const cur = (await storageGet(['calcSettings'])).calcSettings || {};
     const next = Object.assign({}, cur, {
-      shipFeeJpy:         r.shipFeeJpy,
+      // ★ v5.13.111: shipFeeJpy(기본 배송비 ¥) 저장 제거 — 입력칸 삭제됨.
+      //   기존 저장값이 남아 있어도 읽지 않으므로 무해하지만, 여기서 0으로 덮어 잔재를 정리한다.
+      shipFeeJpy:         0,
       marginRate:         r.marginRate,
       megaponRate:        r.megaponRate,
+      // ★ v5.13.112: megawariRate는 정본 상수(20) — 입력칸 삭제됨. 옛 값이 남지 않도록 상수로 덮어쓴다.
       megawariRate:       r.megawariRate,
       megawariEventFee:   r.megawariEventFee,
       megawariSellerRate: r.megawariSellerRate,
@@ -502,9 +524,15 @@ function calcMegaponPrice(basePriceJpy, r) {
 
 function calcMegawariPrice(basePriceJpy, r) {
   if (!basePriceJpy) return 0;
+  // ★★ v5.13.110: popup.js _calcAdjustedPrice·common/margin.js와 동일한 분모(≈0.762 → 배수 ×1.14).
+  //   ⚠️ 셀러부담 10%는 Q통장 별도차감이고 할인지원수수료 감면이 그걸 상계하므로 둘 다 식에 안 넣는다.
+  //   과거 오답: 0.596(셀러부담 이중계상 ×1.46) / 0.862(Q통장 차감 누락 ×1.01). 근거는 margin.js 주석.
   const targetSettle = Math.floor(basePriceJpy * (1 - r.qFeeRate / 100));
-  const cr = 1 - r.megawariRate / 100;
-  const denom = cr * (1 - r.megawariEventFee / 100) - r.megawariSellerRate / 100;
+  const cr    = 1 - r.megawariRate / 100;                                            // 0.8
+  const qooR  = Math.max(0, r.megawariRate - r.megawariSellerRate) / 100;             // 0.1
+  const feeR  = r.megawariEventFee / 100;                                             // 0.13
+  const sysR  = cr * ((+r.megawariSysFeePct || QM.MEGA_DEFAULTS.megawariSysFeePct || 0) / 100); // 0.008
+  const denom = cr + qooR - feeR - sysR;                                              // ≈ 0.762
   if (denom <= 0) return basePriceJpy;
   return Math.ceil(targetSettle / denom / 10) * 10;
 }
@@ -1219,6 +1247,16 @@ function openBundleComponentEditor(qsmCode, idx) {
       </select>
       <label style="color:var(--text2);font-weight:600">소싱 URL</label>
       <input id="bcInpUrl" type="text" value="${(c.url||'').replace(/"/g,'&quot;')}" placeholder="https://..." class="inline-input" style="padding:8px;font-size:13px;text-align:left">
+      <div style="grid-column:1/-1;background:var(--bg4);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin:2px 0">
+        <div style="font-size:11px;color:var(--text2);font-weight:600;margin-bottom:6px">🧮 묶음 나누기 계산기 (선택 — 2개·6개 묶음을 나눠 판매할 때)</div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <input id="bcInpBundlePrice" type="number" min="0" step="100" placeholder="묶음 전체가격(₩)" class="inline-input" style="flex:1;min-width:110px;padding:6px;font-size:12px;text-align:right;font-family:var(--mono)">
+          <input id="bcInpBundleWeight" type="number" min="0" step="0.1" placeholder="묶음 전체무게(kg)" class="inline-input" style="flex:1;min-width:110px;padding:6px;font-size:12px;text-align:right;font-family:var(--mono)">
+          <span style="color:var(--text3);font-size:12px">÷</span>
+          <input id="bcInpBundleCount" type="number" min="1" step="1" placeholder="묶음 수(예:6)" class="inline-input" style="width:80px;padding:6px;font-size:12px;text-align:right;font-family:var(--mono)">
+          <button type="button" id="bcBtnBundleApply" class="btn btn-blue btn-xs">1개당 값 채우기</button>
+        </div>
+      </div>
       <label style="color:var(--text2);font-weight:600">가격(₩)</label>
       <input id="bcInpPrice" type="number" value="${c.price||0}" min="0" step="100" class="inline-input" style="padding:8px;font-size:13px;text-align:right;font-family:var(--mono)">
       <label style="color:var(--text2);font-weight:600">무게(kg)</label>
@@ -1232,6 +1270,17 @@ function openBundleComponentEditor(qsmCode, idx) {
     </div>
   `;
   document.getElementById('modalPreview').style.display = 'none';
+
+  document.getElementById('bcBtnBundleApply').onclick = () => {
+    const bp = +document.getElementById('bcInpBundlePrice').value || 0;
+    const bw = +document.getElementById('bcInpBundleWeight').value || 0;
+    const n  = +document.getElementById('bcInpBundleCount').value || 0;
+    if (n <= 0) { toast('묶음 수를 입력하세요 (예: 6)', 'err'); return; }
+    if (bp > 0) document.getElementById('bcInpPrice').value = Math.round(bp / n);
+    if (bw > 0) document.getElementById('bcInpWeight').value = +(bw / n).toFixed(3);
+    document.getElementById('bcInpQty').value = 1;
+    toast(`✅ 1개당 값 반영 (÷${n}) — 수량은 1로 설정됨`, 'ok');
+  };
 
   const okBtn = document.getElementById('modalOk');
   okBtn.className = 'modal-btn confirm';
@@ -3654,7 +3703,7 @@ function renderTable() {
           <input type="number" class="inline-input qsm-price-input" data-field="curPrice" data-code="${it.code}"
                  value="${it.curPrice || ''}" placeholder="${event || '0'}" step="10" min="0"
                  style="width:90px;text-align:right;font-weight:800;font-size:13px;padding:7px 5px"
-                 title="판매가(¥) 입력 → Enter = QSM 즉시 반영, Tab/포커스해제 = 시트만 저장">
+                 title="판매가(¥) 입력 → Enter 또는 Tab/포커스해제 = QSM 즉시 반영(확인창 뜸). 실제 반영까지 확인 후 성공 표시됩니다.">
         </div>
         ${custShipJpy > 0 ? `<div class="qsm-ship-fee">+¥${custShipJpy.toLocaleString()} 고객배송</div>` : ''}
         <div class="rec-hint" style="font-size:9px;margin-top:1px;${it.curPrice > 0 ? 'color:var(--text3)' : 'color:var(--orange)'}">${
@@ -3671,7 +3720,7 @@ function renderTable() {
       <!-- ★ 고객배송비(¥) — 배송 그룹 드롭다운(있으면) 또는 숫자 입력 -->
       <td class="td-right">
         ${_deliveryGroups.length ? `
-          <select class="carrier-select cust-ship-select" data-code="${it.code}" style="width:100%;font-size:11px" title="QSM 배송 그룹 선택 → 저장+QSM반영 시 ShippingNo 적용">
+          <select class="carrier-select cust-ship-select" data-code="${it.code}" style="width:100%;font-size:11px" title="QSM 배송 그룹 선택 → 확인창에서 [확인] 시 QSM에 즉시 반영 (실반영 확인까지 수행)">
             <option value="">— 배송비 —</option>
             ${_deliveryGroups.slice().sort((a,b)=>(+a.ShippingFee||0)-(+b.ShippingFee||0)).map(g => {
               const fee = Math.round(+g.ShippingFee||0);
@@ -3941,25 +3990,57 @@ function renderTable() {
       }, 1000);
     });
 
-    // ★ Enter 키 — curPrice 변경 시 QSM에 즉시 적용
-    inp.addEventListener('keydown', async (e) => {
-      if (e.key !== 'Enter') return;
-      const field = inp.dataset.field;
-      if (field !== 'curPrice') return;  // 판매가만 즉시 적용 가능
-      e.preventDefault();
+    // ★ v5.13.104: curPrice 즉시 적용 — Enter뿐 아니라 Tab/포커스 해제(blur)에서도 동작하게 확장.
+    //   (사장님 요청: "가격 수정은 바로바로 적용되게 해줘" — 예전엔 Enter만 인정, Tab은 로컬 저장만이라
+    //   "탭 눌렀는데 왜 안 바뀌지"로 헷갈렸음)
+    //   disabled=true로 만들면 브라우저가 자동으로 blur를 발생시켜 이 blur 리스너가 중복 실행될 수
+    //   있어 inp.dataset.applying 플래그로 가드.
+    const _applyCurPriceNow = async (inp) => {
+      if (inp.dataset.field !== 'curPrice') return;
+      if (inp.dataset.applying === '1') return;
       const code = inp.dataset.code;
       const it = allProducts.find(x => x.code === code);
       if (!it || !it.curPrice || it.curPrice <= 0) return;
-      // 확인 다이얼로그
+      if (!inp.classList.contains('dirty')) return;  // 값이 안 바뀌었으면 물어볼 필요 없음
       if (!confirm(`${it.name.slice(0,30)}\n\nQSM에 판매가 ¥${it.curPrice.toLocaleString()} 즉시 적용?`)) return;
+      inp.dataset.applying = '1';
       inp.disabled = true;
       try {
-        await applyPriceToItems([it], it.curPrice);
-        inp.classList.remove('dirty');
+        // ⛔ v5.13.107 근본원인 수정: 예전엔 applyPriceToItems([it], it.curPrice)를 호출했는데,
+        //   그 함수의 대상 필터가 `newPrice !== it.curPrice`(현재값과 다를 때만)라서 —
+        //   입력칸에 타이핑하는 순간 input 이벤트가 이미 it.curPrice를 새 값으로 바꿔놓기 때문에
+        //   항상 "같음"으로 걸러져 **"변경할 가격이 없습니다"로 아무것도 안 보내졌다**
+        //   (사장님 재현: 일괄은 되는데 개별만 안 됨). 개별 수정은 사용자가 의도를 명시한
+        //   조작이므로 필터/모달 없이 _pushPriceToQsm으로 직접 푸시 + read-back 검증하고,
+        //   시트에도 즉시 부분 저장한다(저장 = 시트+QSM 동시 원칙과 동일).
+        const pr = await _pushPriceToQsm(it, it.curPrice);
+        if (pr.ok) {
+          log(`✅ ${String(it.name || it.code).slice(0, 25)} → ¥${it.curPrice.toLocaleString()}${pr.usedFallback ? ' (구API)' : ''}${pr.verified ? ' ✓실반영확인' : ''}`, 'ok');
+          inp.classList.remove('dirty');
+          inp.closest('tr')?.classList.remove('dirty-row');
+          // 시트에도 즉시 저장 (실패해도 QSM 반영은 이미 됨 — dirty 유지해서 다음 저장 때 재시도)
+          try {
+            if (_webhookUrl) { await savePartialToSheet([it]); _dirty.delete(it.code); updateSummary(); }
+            toast(`✅ ¥${it.curPrice.toLocaleString()} QSM+시트 반영 완료`, 'ok');
+          } catch (e) {
+            toast(`✅ QSM 반영 완료 / ⚠️ 시트 저장 실패(${e.message}) — 💾 저장으로 재시도`, 'info');
+          }
+        } else {
+          const mismatchNote = pr.verified ? ` (QSM 실제가 여전히 ¥${(pr.live || 0).toLocaleString()})` : '';
+          toast(`❌ QSM 가격 반영 실패${mismatchNote}`, 'err');
+          log(`⚠️ ${String(it.name || it.code).slice(0, 25)}: [${pr.res?.code}] ${pr.res?.msg || pr.res?.error || '가격 반영 실패'}${mismatchNote}`, 'warn');
+        }
       } finally {
         inp.disabled = false;
+        delete inp.dataset.applying;
       }
+    };
+    inp.addEventListener('keydown', async (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      await _applyCurPriceNow(inp);
     });
+    inp.addEventListener('blur', async () => { await _applyCurPriceNow(inp); });
   });
 
   // 판매자코드 인라인 편집
@@ -3999,8 +4080,11 @@ function renderTable() {
   });
 
   // ★ v1.9.29: 고객배송비 = 배송 그룹 드롭다운 선택 → ShippingNo + 배송비(¥) 설정
+  // ★ v5.13.107: 선택 즉시 QSM에도 반영 (사장님 요청: "배송비 수정하면 QSM에서 바로 수정") —
+  //   확인창 후 UpdateGoods.ShippingNo 방식(_setMainShippingViaUpdateGoods)으로 직접 푸시 + 시트 부분 저장.
+  //   [취소]하면 화면/시트 값만 바뀌고 QSM 반영은 다음 💾 저장 때 일괄 처리(기존 동작).
   tbody.querySelectorAll('.cust-ship-select').forEach(sel => {
-    sel.addEventListener('change', () => {
+    sel.addEventListener('change', async () => {
       const it = allProducts.find(x => x.code === sel.dataset.code);
       if (!it) return;
       const opt = sel.selectedOptions[0];
@@ -4013,6 +4097,31 @@ function renderTable() {
       row?.classList.add('dirty-row');
       if (row) rerenderRowCells(it, row, getRates());
       updateSummary();
+
+      // 즉시 QSM 반영 (배송그룹을 실제로 선택한 경우만 — 빈 값 "— 배송비 —"는 제외)
+      if (!it.shippingNo) return;
+      const feeTxt = it.customerShipJpy > 0 ? `¥${it.customerShipJpy.toLocaleString()}` : '무료';
+      if (!confirm(`${String(it.name || it.code).slice(0, 30)}\n\nQSM 배송비를 ${feeTxt} 그룹(#${it.shippingNo})으로 즉시 변경?`)) return;
+      sel.disabled = true;
+      try {
+        const res = await _setMainShippingViaUpdateGoods(it, it.shippingNo, null);
+        if (res?.ok) {
+          log(`✅ 배송비 반영 ${it.code}: ShippingNo ${it.shippingNo}·${feeTxt}${res.verified ? ' ✓실반영확인' : ''}`, 'ok');
+          sel.classList.remove('dirty');
+          try {
+            if (_webhookUrl) { await savePartialToSheet([it]); _dirty.delete(it.code); updateSummary(); }
+            row?.classList.remove('dirty-row');
+            toast(`✅ 배송비 ${feeTxt} QSM+시트 반영 완료`, 'ok');
+          } catch (e) {
+            toast(`✅ 배송비 QSM 반영 완료 / ⚠️ 시트 저장 실패 — 💾 저장으로 재시도`, 'info');
+          }
+        } else {
+          toast(`❌ QSM 배송비 반영 실패: ${res?.error || '실패'}`, 'err');
+          log(`⚠️ 배송비 반영 실패 ${it.code}: ${res?.error || '실패'}`, 'warn');
+        }
+      } finally {
+        sel.disabled = false;
+      }
     });
   });
 
@@ -4222,6 +4331,14 @@ function updateSummary() {
   document.getElementById('sumOnSale').textContent  = allProducts.filter(x=>x.status==='S2').length;
   document.getElementById('sumStopped').textContent = allProducts.filter(x=>x.status!=='S2').length;
   document.getElementById('sumDirty').textContent   = _dirty.size;
+
+  // ★ v5.13.108: "임시 저장분입니다" 배너를 미저장 변경 유무와 연동.
+  //   예전엔 복원 시 한 번 띄우고 [닫기]로만 사라져서, 저장을 끝낸 뒤에도 배너가 남아
+  //   "아직 저장 안 됐나?" 하는 오해를 만들었다(사장님 지적). updateSummary는 _dirty가
+  //   바뀌는 모든 시점(추가·clear·delete 후)에 호출되므로 여기 한 곳에서 제어하면
+  //   저장 완료 → 자동으로 사라지고, 새 수정이 생기면 다시 뜬다.
+  const _draftBanner = document.getElementById('draftBanner');
+  if (_draftBanner) _draftBanner.classList.toggle('show', _dirty.size > 0);
 }
 
 function updateBulkBar() {
@@ -4292,38 +4409,21 @@ async function applyPriceToItems(items, fixedPrice = null, forceMode = null) {
     const { it, newPrice } = pushList[i];
     setOv(`${it.name.slice(0,30)}... (${i+1}/${pushList.length})`, (i/pushList.length)*100);
     try {
-      // 1차: 새 API
-      let res = await qsmCall('ItemsOrder.SetGoodsPriceQty', {
-        ItemCode: String(it.code),
-        Price: String(Math.round(newPrice)),
-        SellerCode: it.seller || ''
-      }, '1.0');
+      const pr = await _pushPriceToQsm(it, newPrice);
 
-      // 2차 폴백: 검증된 구 API
-      if (!res?.ok) {
-        const isInvalidApi = res?.code === undefined || res?.code === -90001 ||
-                             /Can't find|HTML|DOCTYPE/i.test(String(res?._raw || res?.msg || ''));
-        if (isInvalidApi) {
-          log(`⚠️ SetGoodsPriceQty 미작동 → EditGoodsPrice 폴백`, 'warn');
-          res = await qsmCall('ItemsBasic.EditGoodsPrice', {
-            ItemCode: String(it.code),
-            Price: String(Math.round(newPrice)),
-            SellerCode: it.seller || ''
-          }, '1.0');
-        }
-      }
-
-      if (res?.ok) {
+      if (pr.ok) {
         // ★ Undo 기록 (이전 가격 → 새 가격)
         const oldPrice = it.curPrice || 0;
         pushUndo(it.code, 'curPrice', oldPrice, Math.round(newPrice), `일괄 가격 적용 (${modeName || '평상시'})`);
         it.curPrice = Math.round(newPrice);
         if (mode === 'normal') it.basePrice = Math.round(newPrice);
-        okN++; log(`✅ ${it.name.slice(0,25)} → ¥${Math.round(newPrice).toLocaleString()}`, 'ok');
+        okN++;
+        log(`✅ ${it.name.slice(0,25)} → ¥${Math.round(newPrice).toLocaleString()}${pr.usedFallback ? ' (구API)' : ''}${pr.verified ? ' ✓실반영확인' : ''}`, 'ok');
       } else {
         fail++;
-        const raw = res?._raw ? ` (raw: ${String(res._raw).slice(0,60)})` : '';
-        log(`⚠️ ${it.name.slice(0,25)}: [${res?.code}] ${res?.msg || res?.error || '실패'}${raw}`, 'warn');
+        const raw = pr.res?._raw ? ` (raw: ${String(pr.res._raw).slice(0,60)})` : '';
+        const mismatchNote = pr.verified ? ` — QSM 실제가는 여전히 ¥${(pr.live||0).toLocaleString()}` : '';
+        log(`⚠️ ${it.name.slice(0,25)}: [${pr.res?.code}] ${pr.res?.msg || pr.res?.error || '실패'}${mismatchNote}${raw}`, 'warn');
       }
     } catch (e) { fail++; log(`❌ ${it.name.slice(0,25)}: ${e.message}`, 'err'); }
     await new Promise(r => setTimeout(r, 200));
@@ -4519,6 +4619,74 @@ function _confirmQsmDriftOverride(drifted) {
 }
 
 /* ══════════════════════════════════════════════════════
+   ★ v5.13.104: QSM 가격 반영 후 검증(read-back)
+   근본원인(사장님 실측 재현, 2026-08-16): ItemsOrder.SetGoodsPriceQty가 ok:true를 반환해도
+   Price 필드가 조용히 무시되고 Qty만 실제로 반영되는 경우가 확인됨 — 큐토 화면(¥5,879) ↔
+   QSM 판매자센터(¥6,410) ↔ 실제 판매페이지(¥6,630)가 전부 다른 값으로 어긋났었음.
+   기존 코드는 "응답이 명백히 실패로 보일 때"만 구API(EditGoodsPrice)로 폴백했는데, 이 케이스는
+   응답 자체가 ok:true라 그 폴백 조건에 안 걸렸다 — "ok:true=실제 반영"을 의심하라는 CLAUDE.md
+   원칙과 정확히 같은 유형의 버그.
+   대책: 가격을 보낸 뒤 무조건 GetItemDetailInfo로 재조회해 실제 반영 여부를 직접 확인한다.
+   안 맞으면 EditGoodsPrice로 1회 더 시도 + 재검증. 그래도 안 맞으면 성공으로 표시하지 않고
+   화면 가격(curPrice)도 덮어쓰지 않는다 — 상품당 API 호출이 최소 1번(성공 시) ~ 3번(재시도 시)
+   늘어 반영이 느려지지만, "성공했다는데 실제론 안 바뀜"보다는 낫다(사장님 확인: 정확성 우선).
+══════════════════════════════════════════════════════ */
+async function _verifyQsmPrice(code, expectedPrice) {
+  try {
+    const res = await qsmCall('ItemsLookup.GetItemDetailInfo', { ItemCode: String(code) }, '1.2');
+    if (!res?.ok || !res.result) return { checked: false };
+    const d = Array.isArray(res.result) ? res.result[0] : res.result;
+    const live = parseFloat(d?.ItemPrice || d?.RetailPrice || 0) || 0;
+    return { checked: true, live, matched: live > 0 && live === Math.round(expectedPrice) };
+  } catch (e) {
+    return { checked: false };
+  }
+}
+
+// 가격 변경 API 호출 + read-back 검증 + 필요시 구API(EditGoodsPrice) 재시도.
+// extraParams로 Qty/ExpireDate를 함께 실어 보낼 수 있음(1차 호출에서만 — 검증/재시도는 Price 전용).
+async function _pushPriceToQsm(it, newPrice, extraParams = {}) {
+  const params = { ItemCode: String(it.code), Price: String(Math.round(newPrice)), ...extraParams };
+  if (it.seller && !params.SellerCode) params.SellerCode = it.seller;
+
+  let res = await qsmCall('ItemsOrder.SetGoodsPriceQty', params, '1.0');
+  let usedFallback = false;
+
+  // 1) 응답 자체가 실패로 보이면 기존처럼 구API 폴백
+  if (!res?.ok) {
+    const isInvalidApi = res?.code === undefined || res?.code === -90001 ||
+                         /Can't find|HTML|DOCTYPE/i.test(String(res?._raw || res?.msg || ''));
+    if (isInvalidApi) {
+      res = await qsmCall('ItemsBasic.EditGoodsPrice', {
+        ItemCode: String(it.code), Price: String(Math.round(newPrice)), SellerCode: it.seller || ''
+      }, '1.0');
+      usedFallback = true;
+    }
+  }
+  if (!res?.ok) return { ok: false, res, usedFallback, verified: false };
+
+  // 2) ★ 응답은 ok지만 실제로 반영됐는지 재조회로 확인 (이번에 새로 추가된 핵심 부분)
+  await new Promise(r => setTimeout(r, 500));  // read-back이 너무 빠르면 캐시된 옛값을 볼 수 있어 살짝 대기
+  let check = await _verifyQsmPrice(it.code, newPrice);
+  if (check.checked && !check.matched) {
+    log(`⚠️ ${it.name?.slice(0, 25) || it.code}: SetGoodsPriceQty가 ok를 반환했지만 실제 가격 미반영 확인(QSM 실측 ¥${check.live.toLocaleString()}) → EditGoodsPrice 재시도`, 'warn');
+    const res2 = await qsmCall('ItemsBasic.EditGoodsPrice', {
+      ItemCode: String(it.code), Price: String(Math.round(newPrice)), SellerCode: it.seller || ''
+    }, '1.0');
+    usedFallback = true;
+    if (res2?.ok) {
+      await new Promise(r => setTimeout(r, 500));
+      check = await _verifyQsmPrice(it.code, newPrice);
+    }
+    if (!check.checked || !check.matched) {
+      return { ok: false, res: res2?.ok ? res2 : res, usedFallback, verified: check.checked, live: check.live };
+    }
+    res = res2;
+  }
+  return { ok: true, res, usedFallback, verified: check.checked, live: check.live };
+}
+
+/* ══════════════════════════════════════════════════════
    ★ NEW: ItemsOrder.SetGoodsPriceQty — 가격/수량/종료일 수정
    Required: ItemCode
    Optional: SellerCode, Price, TaxRate, Qty, ExpireDate
@@ -4573,63 +4741,74 @@ async function setPriceAndQty(items, { price, qty, expireDate, perItemPrice = fa
     setOv(`${it.name.slice(0, 30)} (${i + 1}/${items.length})`, (i / items.length) * 100);
 
     const itemPrice = perItemPrice ? (it.curPrice || 0) : price;  // ★ 상품별 가격
-    const params = { ItemCode: String(it.code) };
-    if (it.seller) params.SellerCode = it.seller;
-    if (itemPrice && itemPrice > 0) params.Price = String(Math.round(itemPrice));
-    if (qty !== undefined && qty >= 0) params.Qty = String(qty);
-    if (expireDate) params.ExpireDate = expireDate;
+    const hasPriceChange = itemPrice && itemPrice > 0;
 
     try {
-      // 1차: 새 API ItemsOrder.SetGoodsPriceQty
-      let res = await qsmCall('ItemsOrder.SetGoodsPriceQty', params, '1.0');
-      console.log(`[QLens-Price] ${it.code} SetGoodsPriceQty 요청:`, JSON.stringify(params), '→ 응답:', JSON.stringify(res)?.slice(0, 400));
+      if (hasPriceChange) {
+        // ★ v5.13.104: 가격이 포함된 경우 — _pushPriceToQsm으로 read-back 검증까지 수행.
+        //   Qty/ExpireDate는 1차 SetGoodsPriceQty 호출에 같이 실어 보낸다(기존과 동일하게 한 번에).
+        const extra = {};
+        if (qty !== undefined && qty >= 0) extra.Qty = String(qty);
+        if (expireDate) extra.ExpireDate = expireDate;
+        const pr = await _pushPriceToQsm(it, itemPrice, extra);
+        console.log(`[QLens-Price] ${it.code} _pushPriceToQsm →`, JSON.stringify({ ok: pr.ok, verified: pr.verified, usedFallback: pr.usedFallback, live: pr.live }));
 
-      // 2차 폴백: 구 API 조합 (가격/수량 분리 호출)
-      if (!res?.ok) {
-        const isInvalidApi = res?.code === undefined || res?.code === -90001 ||
-                             /Can't find|HTML|DOCTYPE/i.test(String(res?._raw || res?.msg || ''));
-        if (isInvalidApi) {
-          log(`⚠️ SetGoodsPriceQty 미작동 [${res?.code}] → 구 API 폴백 시도`, 'warn');
-          let priceOk = true, qtyOk = true;
-
-          // 가격 변경
-          if (itemPrice && itemPrice > 0) {
-            const r1 = await qsmCall('ItemsBasic.EditGoodsPrice', {
-              ItemCode: String(it.code), Price: String(Math.round(itemPrice)),
-              SellerCode: it.seller || ''
-            }, '1.0');
-            console.log(`[QLens-Price] ${it.code} EditGoodsPrice 폴백 → 응답:`, JSON.stringify(r1)?.slice(0, 400));
-            priceOk = r1?.ok || false;
-            if (!priceOk) log(`⚠️ EditGoodsPrice 실패: [${r1?.code}] ${r1?.msg || r1?.error}`, 'warn');
-          }
-          // 수량 변경
+        if (pr.ok) {
+          it.curPrice = Math.round(itemPrice);
+          if (qty !== undefined) it._inventory = qty;
+          okN++;
+          const parts = [`¥${Math.round(itemPrice).toLocaleString()}`];
+          if (qty !== undefined) parts.push(`재고 ${qty}개`);
+          if (expireDate) parts.push(`종료 ${expireDate}`);
+          log(`✅ ${it.name.slice(0, 25)} → ${parts.join(' / ')}${pr.usedFallback ? ' (구API)' : ''}${pr.verified ? ' ✓실반영확인' : ''}`, 'ok');
+          _dirty.add(it.code);
+        } else {
+          fail++;
+          // ★ 가격 반영이 검증 실패로 걸렸는데 수량만이라도 살리기 위해 별도로 한 번 더 시도
           if (qty !== undefined && qty >= 0) {
-            const r2 = await qsmCall('ItemsBasic.EditGoodsInventory', {
-              ItemCode: String(it.code), Qty: String(qty),
-              SellerCode: it.seller || ''
-            }, '1.0');
-            qtyOk = r2?.ok || false;
-            if (!qtyOk) log(`⚠️ EditGoodsInventory 실패: [${r2?.code}] ${r2?.msg}`, 'warn');
+            try {
+              const rq = await qsmCall('ItemsBasic.EditGoodsInventory', { ItemCode: String(it.code), Qty: String(qty), SellerCode: it.seller || '' }, '1.0');
+              if (rq?.ok) { it._inventory = qty; log(`  └ 재고 ${qty}개는 별도 반영 성공`, 'ok'); }
+            } catch (e2) { /* 재고 별도시도 실패는 조용히 무시 — 아래 경고 로그가 메인 */ }
           }
-          // 둘 다 성공 (또는 안 보냄)이면 OK
-          if (priceOk && qtyOk) res = { ok: true, _fallback: true };
+          const raw = pr.res?._raw ? ` (raw: ${String(pr.res._raw).slice(0,80)})` : '';
+          const mismatchNote = pr.verified ? ` — QSM 실제가는 여전히 ¥${(pr.live||0).toLocaleString()} (반영 안 됨)` : '';
+          log(`⚠️ ${it.name.slice(0, 25)}: [${pr.res?.code}] ${pr.res?.msg || pr.res?.error || '가격 반영 실패'}${mismatchNote}${raw}`, 'warn');
         }
-      }
-
-      if (res?.ok) {
-        if (itemPrice && itemPrice > 0) it.curPrice = Math.round(itemPrice);
-        if (qty !== undefined) it._inventory = qty;
-        okN++;
-        const parts = [];
-        if (itemPrice && itemPrice > 0) parts.push(`¥${Math.round(itemPrice).toLocaleString()}`);
-        if (qty !== undefined) parts.push(`재고 ${qty}개`);
-        if (expireDate) parts.push(`종료 ${expireDate}`);
-        log(`✅ ${it.name.slice(0, 25)} → ${parts.join(' / ')}${res._fallback ? ' (구API)' : ''}`, 'ok');
-        _dirty.add(it.code);
       } else {
-        fail++;
-        const raw = res?._raw ? ` (raw: ${String(res._raw).slice(0,80)})` : '';
-        log(`⚠️ ${it.name.slice(0, 25)}: [${res?.code}] ${res?.msg || res?.error || '수정 실패'} ${res?.code === undefined ? '(응답코드없음)' : ''}${raw}`, 'warn');
+        // ★ 가격 변경 없음(재고/종료일만) — 기존 로직 그대로. 가격이 없어 read-back 검증 대상이 아님.
+        const params = { ItemCode: String(it.code) };
+        if (it.seller) params.SellerCode = it.seller;
+        if (qty !== undefined && qty >= 0) params.Qty = String(qty);
+        if (expireDate) params.ExpireDate = expireDate;
+
+        let res = await qsmCall('ItemsOrder.SetGoodsPriceQty', params, '1.0');
+        console.log(`[QLens-Price] ${it.code} SetGoodsPriceQty(재고전용) 요청:`, JSON.stringify(params), '→ 응답:', JSON.stringify(res)?.slice(0, 400));
+
+        if (!res?.ok) {
+          const isInvalidApi = res?.code === undefined || res?.code === -90001 ||
+                               /Can't find|HTML|DOCTYPE/i.test(String(res?._raw || res?.msg || ''));
+          if (isInvalidApi && qty !== undefined && qty >= 0) {
+            log(`⚠️ SetGoodsPriceQty 미작동 [${res?.code}] → EditGoodsInventory 폴백 시도`, 'warn');
+            const r2 = await qsmCall('ItemsBasic.EditGoodsInventory', { ItemCode: String(it.code), Qty: String(qty), SellerCode: it.seller || '' }, '1.0');
+            if (r2?.ok) res = { ok: true, _fallback: true };
+            else log(`⚠️ EditGoodsInventory 실패: [${r2?.code}] ${r2?.msg}`, 'warn');
+          }
+        }
+
+        if (res?.ok) {
+          if (qty !== undefined) it._inventory = qty;
+          okN++;
+          const parts = [];
+          if (qty !== undefined) parts.push(`재고 ${qty}개`);
+          if (expireDate) parts.push(`종료 ${expireDate}`);
+          log(`✅ ${it.name.slice(0, 25)} → ${parts.join(' / ')}${res._fallback ? ' (구API)' : ''}`, 'ok');
+          _dirty.add(it.code);
+        } else {
+          fail++;
+          const raw = res?._raw ? ` (raw: ${String(res._raw).slice(0,80)})` : '';
+          log(`⚠️ ${it.name.slice(0, 25)}: [${res?.code}] ${res?.msg || res?.error || '수정 실패'} ${res?.code === undefined ? '(응답코드없음)' : ''}${raw}`, 'warn');
+        }
       }
     } catch (e) {
       fail++;
@@ -4648,19 +4827,78 @@ async function setPriceAndQty(items, { price, qty, expireDate, perItemPrice = fa
 }
 
 /* ══════════════════════════════════════════════════════
-   ★ v1.9.29: QSM 배송비(배송 그룹) 반영
-   - 메소드: ItemsBasic.SetGoodsSubDeliveryGroup (공식 — 옵션 배송비 추가 설정)
-   - AddSRcode1 = 구매자가 선택 가능한 추가 배송비 코드(ShippingNo)
+   ★ QSM 배송비(배송 템플릿) 반영 — v5.13.105부터 UpdateGoods.ShippingNo 방식
 ══════════════════════════════════════════════════════ */
-async function _callShippingEdit(it, shippingNo) {
-  // ItemCode(필수)만 사용 — SellerCode는 큐렌즈에선 한국어 상품명이라 -10001 위험
-  const params = {
-    ItemCode: String(it.code),
-    AddSRcode1: String(shippingNo),
+/* ⛔ v5.13.105 근본 전환(2026-08-16): SetGoodsSubDeliveryGroup(AddSRcode1) 완전 폐기.
+   기록된 모든 시도(2026-07-27 53건 + 2026-08-04 재현 다수 + 2026-08-16 F타입 2건)가 그룹 타입·
+   값 일치 여부·캐시 신선도와 무관하게 100% "Object reference not set..."(null-ref)로 실패했다.
+   반면 상품의 "메인" 배송템플릿(ShippingNo)을 바꾸는 검증된 경로는 큐토 수정모드가 쓰는
+   ItemsBasic.UpdateGoods(v1.1)다 — 실제로 반영되고, 템플릿이 무효하면 -10004 같은 명확한
+   에러를 준다(조용한 null-ref가 아님). 이제 배송비 반영은 이 경로를 쓴다.
+   ⚠️ UpdateGoods는 제목·카테고리 등 다른 필드도 같이 받는 API라, 푸시 직전 GetItemDetailInfo로
+   읽은 **현재값을 그대로 에코**해서 배송템플릿만 바뀌게 한다. 에코에 필요한 핵심값(카테고리·제목)을
+   못 읽으면 다른 필드를 지울 위험이 있으므로 아예 전송하지 않고 명확한 사유로 실패 처리한다. */
+async function _setMainShippingViaUpdateGoods(it, shippingNo, detail) {
+  let d = detail;
+  if (!d) {
+    try {
+      const dRes = await qsmCall('ItemsLookup.GetItemDetailInfo', { ItemCode: String(it.code) }, '1.2');
+      if (dRes?.ok) d = Array.isArray(dRes.result) ? dRes.result[0] : (dRes.result || dRes.full?.ResultObject);
+    } catch (_) {}
+  }
+  if (!d) return { ok: false, error: '상품 상세 조회 실패 — UpdateGoods 에코에 필요한 현재값을 읽을 수 없어 중단(다른 필드 훼손 방지)' };
+
+  const pick = (...keys) => {
+    for (const k of keys) {
+      const v = d[k];
+      if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+    }
+    return '';
   };
-  const res = await qsmCall('ItemsBasic.SetGoodsSubDeliveryGroup', params, '1.0');
-  console.log(`[QLens-Ship] SetGoodsSubDeliveryGroup ${it.code} (AddSRcode1=${shippingNo}) →`, JSON.stringify(res)?.slice(0, 300));
-  return res;
+
+  const secondSubCat = pick('SecondSubCat', 'SecondSubCatCd', 'SecondSubCatNo', 'CategoryCode', 'CategoryCd');
+  const itemTitle    = pick('ItemTitle', 'PromotionName');
+  if (!secondSubCat || !itemTitle) {
+    console.log(`[QLens-Ship] UpdateGoods 에코값 부족 ${it.code} — 상세 응답 키:`, Object.keys(d).slice(0, 40).join(','));
+    return { ok: false, error: `UpdateGoods 에코값 부족(카테고리 ${secondSubCat ? 'OK' : '없음'} / 제목 ${itemTitle ? 'OK' : '없음'}) — 빈 값 전송으로 기존 정보를 지울 위험이 있어 중단` };
+  }
+
+  const params = {
+    ItemCode:     String(it.code),
+    SecondSubCat: secondSubCat,
+    ItemTitle:    itemTitle,
+    ShippingNo:   String(shippingNo),
+  };
+  // 현재값이 읽힌 필드만 그대로 에코 — 빈 값을 보내 기존 데이터(키워드·브랜드 등)를 지우지 않기 위함.
+  const sellerCode = pick('SellerCode');           if (sellerCode) params.SellerCode = sellerCode;
+  const weight     = pick('Weight');               if (weight)     params.Weight = weight;
+  const keyword    = pick('Keyword');              if (keyword)    params.Keyword = keyword;
+  const brandNo    = pick('BrandNo');              if (brandNo)    params.BrandNo = brandNo;
+  const adultYN    = pick('AdultYN');              params.AdultYN = adultYN || 'N';
+  const ppt        = pick('ProductionPlaceType');  if (ppt) params.ProductionPlaceType = ppt;
+  const pp         = pick('ProductionPlace');      if (pp)  params.ProductionPlace = pp;
+  const adt        = pick('AvailableDateType');    if (adt) params.AvailableDateType = adt;
+  const adv        = pick('AvailableDateValue');   if (adv) params.AvailableDateValue = adv;
+
+  console.log(`[QLens-Ship] UpdateGoods(배송템플릿) ${it.code} → ShippingNo=${shippingNo}, 에코필드:`, Object.keys(params).join(','));
+  const res = await qsmCall('ItemsBasic.UpdateGoods', params, '1.1');
+  console.log(`[QLens-Ship] UpdateGoods ${it.code} 응답:`, JSON.stringify(res)?.slice(0, 300));
+  if (!res?.ok) return { ok: false, error: res?.msg || res?.error || res?._raw || 'UpdateGoods 실패', res };
+
+  // ★ read-back 검증 — "ok:true=실제 반영"을 믿지 않는다 (가격 반영 v5.13.104와 동일 원칙)
+  await new Promise(r => setTimeout(r, 500));
+  try {
+    const vRes = await qsmCall('ItemsLookup.GetItemDetailInfo', { ItemCode: String(it.code) }, '1.2');
+    if (vRes?.ok) {
+      const vd = Array.isArray(vRes.result) ? vRes.result[0] : (vRes.result || vRes.full?.ResultObject);
+      const liveNo = String(vd?.ShippingNo ?? vd?.shippingNo ?? vd?.ShippingFeeNo ?? vd?.DeliveryGroupNo ?? '').trim();
+      if (liveNo && liveNo !== String(shippingNo)) {
+        return { ok: false, error: `UpdateGoods가 ok를 반환했지만 재조회 결과 배송템플릿 미반영(QSM 실측 ShippingNo=${liveNo})`, res, verified: true, live: liveNo };
+      }
+      return { ok: true, res, verified: !!liveNo };
+    }
+  } catch (_) {}
+  return { ok: true, res, verified: false };   // 검증 조회 실패 — 반영 자체는 성공 응답이므로 성공 처리(단 verified=false)
 }
 
 /* ★ AddSRcode1(추가배송)엔 반드시 실제 요금(¥>0)이 있는 그룹만 넣는다.
@@ -4681,16 +4919,18 @@ async function _callShippingEdit(it, shippingNo) {
    이다(QSM 백엔드 제약, 값 일치 여부와 무관). 후보에서 다시 제외한다. */
 function _pickAddShipGroup(it, groups) {
   const all = groups || [];
-  const mGroups = all.filter(g => String(g.ShippingType || '').toUpperCase() === 'M');
+  // ★ v5.13.105: AddSRcode1(추가배송) 방식을 폐기하고 UpdateGoods.ShippingNo(메인 배송템플릿)
+  //   방식으로 전환하면서, "조건부무료(M)는 미지원" 제약도 함께 사라짐 — M타입은 AddSRcode1이
+  //   못 받는 것이었을 뿐, 메인 배송템플릿으로는 등록 시에도 정상 선택 가능한 타입이다.
+  //   따라서 이제 요금(fee>0) 있는 그룹은 타입 무관(F·M 모두) 후보에 포함한다.
   const fGroups = all.filter(g => {
     const type = String(g.ShippingType || '').toUpperCase();
-    if (type === 'M') return false;   // 조건부무료 — AddSRcode1 미지원(확인됨)
-    return (Math.round(+g.ShippingFee || 0) > 0) || type === 'F';
+    return (Math.round(+g.ShippingFee || 0) > 0) || type === 'F' || type === 'M';
   });
   const want = Math.round(+it.customerShipJpy || 0);
 
-  // 무료/0 → 추가배송(F) 대상 아님 (의도적, 정상 스킵)
-  if (want <= 0) return { group: null, skip: true, reason: '고객배송비 ¥0(무료) — 추가배송(F그룹) 미적용' };
+  // 무료/0 → 유료 배송템플릿 매칭 대상 아님 (의도적, 정상 스킵)
+  if (want <= 0) return { group: null, skip: true, reason: '고객배송비 ¥0(무료) — 유료 배송템플릿 미적용' };
   if (!fGroups.length) return { group: null, reason: '셀러 배송그룹에 요금 있는 그룹이 하나도 없음' };
 
   // ① 선택된 shippingNo가 지원되는(비-M) 타입이면 존중 (드롭다운 직접 선택).
@@ -4710,17 +4950,10 @@ function _pickAddShipGroup(it, groups) {
   if (byFee) return { group: byFee };
   if (cands.length === 1) return { group: cands[0] };   // 배송사 매칭 후 후보 유일 → 그것
 
-  // ⛔ v5.13.82: 요금이 정확히 일치하는 그룹이 "조건부무료"(M, 지원 안 됨)뿐이면 — 재시도해도
-  //   영원히 실패할 것이므로 "실패"가 아니라 명확한 사유의 스킵으로 처리한다(알람성 로그 방지).
-  const mOnly = mGroups.find(g => Math.round(+g.ShippingFee || 0) === want);
-  if (mOnly) {
-    return { group: null, skip: true, reason: `¥${want}에 맞는 그룹이 "조건부무료"(#${mOnly.ShippingNo})뿐 — 이 타입은 QSM API가 추가배송 설정을 지원하지 않음(null-ref 확인됨). QSM 판매자센터에서 이 상품의 배송비를 유료(F) 그룹으로 직접 변경하거나, 고객배송비 목표값을 유료 그룹 요금(${cands.slice(0,6).map(g=>Math.round(+g.ShippingFee||0)).join('/')}엔 등)에 맞게 조정해야 함` };
-  }
-
   // ⭐ v5.13.71 — 사장님 보고: "왜 자꾸 배송비 오류날까" — 원인 진단에 콘솔(DevTools)이
   //   필요 없도록, 매칭 후보 목록 자체를 화면 로그에 보이는 reason 문자열에 그대로 남긴다.
   const candList = cands.slice(0, 6).map(g => `#${g.ShippingNo}(¥${Math.round(+g.ShippingFee||0)}·${g.transcName||g.ShippingName||'?'})`).join(', ');
-  return { group: null, reason: `배송사=${it.carrier || '?'}${wantCarrier ? `(${wantCarrier})` : ''} · ¥${want}에 맞는 추가배송(F) 그룹 없음/모호(F후보 ${cands.length}개: ${candList})` };
+  return { group: null, reason: `배송사=${it.carrier || '?'}${wantCarrier ? `(${wantCarrier})` : ''} · ¥${want}에 맞는 배송템플릿 없음/모호(후보 ${cands.length}개: ${candList})` };
 }
 
 async function pushShippingForItems(items) {
@@ -4777,33 +5010,34 @@ async function pushShippingForItems(items) {
     //   QSM에 반영됨), 다르면만 실제로 전송한다. 상품당 API 호출이 1회 늘지만
     //   syncCustomerShipFees도 이미 동일 API를 상품당 1회씩 쓰고 있어 선례가 있고,
     //   정확성이 우선이다(CLAUDE.md §11 — "ok:true/캐시가 실제 반영을 의미하는지 항상 의심").
-    let liveShipNo = '';
+    let liveShipNo = '', liveDetail = null;
     try {
       const dRes = await qsmCall('ItemsLookup.GetItemDetailInfo', { ItemCode: String(it.code) }, '1.2');
       if (dRes?.ok) {
-        const d = Array.isArray(dRes.result) ? dRes.result[0] : (dRes.result || dRes.full?.ResultObject);
-        liveShipNo = String(d?.ShippingNo ?? d?.shippingNo ?? d?.ShippingFeeNo ?? d?.DeliveryGroupNo ?? d?.shippingFeeCode ?? '').trim();
+        liveDetail = Array.isArray(dRes.result) ? dRes.result[0] : (dRes.result || dRes.full?.ResultObject);
+        liveShipNo = String(liveDetail?.ShippingNo ?? liveDetail?.shippingNo ?? liveDetail?.ShippingFeeNo ?? liveDetail?.DeliveryGroupNo ?? liveDetail?.shippingFeeCode ?? '').trim();
       }
-    } catch (_) { /* 조회 실패 시 아래에서 그냥 진행(기존 동작 유지) */ }
+    } catch (_) { /* 조회 실패 시 _setMainShippingViaUpdateGoods 내부에서 재조회 시도 */ }
 
     console.log(`[QLens-Ship] 🔍 그룹선택 진단 ${it.code} — 로컬캐시it.shippingNo:${it.shippingNo||'(없음)'} / QSM실측:${liveShipNo||'(조회실패)'} → 전송예정 ShippingNo:${shippingNo}(¥${feeLabel}·${group.ShippingType})`);
 
     if (liveShipNo && String(shippingNo) === liveShipNo) {
       it.shippingNo = liveShipNo; // 로컬 캐시를 실측값으로 정정
       skipped++;
-      log(`⏭️ 배송비 반영 스킵(QSM 실측 확인·이미 동일) ${it.code}: ShippingNo ${shippingNo}·¥${feeLabel} — 실시간 조회 결과 QSM에 이미 같은 값이 걸려있음(추가배송 API로 재전송 시 중복설정 거부됨)`, 'info');
+      log(`⏭️ 배송비 반영 스킵(QSM 실측 확인·이미 동일) ${it.code}: ShippingNo ${shippingNo}·¥${feeLabel} — 실시간 조회 결과 QSM에 이미 같은 값이 걸려있음`, 'info');
       continue;
     }
 
-    const res = await _callShippingEdit(it, shippingNo);
-    console.log(`[QLens-Ship] ${it.code} → ShippingNo ${shippingNo}(¥${feeLabel}·${group.ShippingType}) 최종 응답:`, JSON.stringify(res)?.slice(0, 400));
-    if (res?.ok) { okN++; it.shippingNo = shippingNo; }
-    else {
+    // ★ v5.13.105: 폐기된 SetGoodsSubDeliveryGroup(항상 null-ref) 대신
+    //   검증된 UpdateGoods(v1.1)로 메인 배송템플릿(ShippingNo)을 교체 + read-back 검증.
+    const res = await _setMainShippingViaUpdateGoods(it, shippingNo, liveDetail);
+    console.log(`[QLens-Ship] ${it.code} → ShippingNo ${shippingNo}(¥${feeLabel}·${group.ShippingType}) 최종 결과:`, JSON.stringify({ ok: res?.ok, verified: res?.verified, error: res?.error })?.slice(0, 400));
+    if (res?.ok) {
+      okN++; it.shippingNo = shippingNo;
+      log(`✅ 배송비 반영 ${it.code}: ShippingNo ${shippingNo}·¥${feeLabel}${res.verified ? ' ✓실반영확인' : ''}`, 'ok');
+    } else {
       fail++;
-      // ⭐ 2026-07-27: "Object reference..." 에러 원인 후보를 좁히기 위해 실제 전송값을 화면에도 남김.
-      const selfRefFlag = liveShipNo && liveShipNo === String(shippingNo) ? ' ⚠️QSM실측과 동일코드(재확인필요)' : '';
-      const noPriorFlag = !liveShipNo ? ' ⚠️QSM 실측조회 실패/값없음' : '';
-      log(`⚠️ 배송비 반영 실패 ${it.code}: ${res?.msg || res?.error || res?._raw} [보낸값: ShippingNo=${shippingNo}, ¥${feeLabel}, type=${group.ShippingType || '?'}${selfRefFlag}${noPriorFlag}]`, 'warn');
+      log(`⚠️ 배송비 반영 실패 ${it.code}: ${res?.error || '실패'} [보낸값: ShippingNo=${shippingNo}, ¥${feeLabel}, type=${group.ShippingType || '?'}]`, 'warn');
     }
     await new Promise(r => setTimeout(r, 200));
   }
@@ -4903,31 +5137,31 @@ async function saveAndPushDirty() {
   const shipItems = dirtyItems.filter(it => it.code && (it.shippingNo || +it.customerShipJpy > 0));
   console.log('[QLens-Save] QSM 배송비 반영 대상(ShippingNo/custShip):', shipItems.length, '개');
 
-  // ① QSM 가격 + 배송비(옵션 배송 그룹) 푸시 (확인 후)
-  //   ★ 취소해도 시트 저장(②)은 항상 진행 — 소싱가·URL·메모 등은 시트 전용 값이라
-  //     QSM 푸시를 안 해도 시트엔 반드시 저장돼야 함 (과거: 취소 시 시트 저장까지 누락되던 버그)
+  // ① QSM 가격 + 배송비 푸시
+  //   ★ v5.13.106(사장님 확정): 저장 = 무조건 "시트 + QSM 동시 반영". 예전의 "[취소]=시트만 저장"
+  //     옵션은 "저장 눌렀는데 QSM에 안 갔다"는 혼동의 원인이라 제거 — 이제 [취소]하면 아무것도
+  //     안 하고 중단한다(변경분은 dirty로 유지되므로 다시 저장 누르면 됨).
+  //     QSM 반영 대상이 아예 없는 변경(소싱가·URL·메모 등 시트 전용)은 확인창 없이 바로 시트 저장.
   let qsmPushed = false;
   if (priceItems.length || shipItems.length) {
     const ok = confirm(
       `${currentMode === 'normal' ? `변경된 상품 ${dirtyItems.length}개` : `${modeLabel} 모드 일괄 반영`}\n\n` +
       `• QSM 가격 반영: ${priceItems.length}개 (화면 판매가 ¥)\n` +
-      `• QSM 배송비 반영: ${shipItems.length}개 (선택한 배송 그룹)\n\n` +
-      `[확인] QSM 반영 + 시트 저장\n[취소] 시트 저장만 (QSM 미반영)`
+      `• QSM 배송비 반영: ${shipItems.length}개 (선택한 배송 그룹)\n` +
+      `• 스프레드시트 저장: 수정분 전체\n\n` +
+      `진행할까요? (QSM과 시트에 동시 반영됩니다)`
     );
-    if (ok) {
-      if (priceItems.length) {
-        // ★ 대량 동기화 안전장치: 품절/단종/판매중지 상품은 재고·가격 업데이트에서 자동 제외
-        const pushRes = await setPriceAndQty(priceItems, { perItemPrice: true, skipBlocked: true });
-        console.log('[QLens-Save] QSM 가격 푸시 결과:', JSON.stringify(pushRes));
-      }
-      if (shipItems.length) {
-        const shipRes = await pushShippingForItems(shipItems);
-        console.log('[QLens-Save] QSM 배송비 푸시 결과:', JSON.stringify(shipRes));
-      }
-      qsmPushed = true;
-    } else {
-      console.log('[QLens-Save] QSM 푸시 취소 — 시트 저장만 진행');
+    if (!ok) { toast('저장 취소됨 — 변경분은 유지됩니다', 'info'); return; }
+    if (priceItems.length) {
+      // ★ 대량 동기화 안전장치: 품절/단종/판매중지 상품은 재고·가격 업데이트에서 자동 제외
+      const pushRes = await setPriceAndQty(priceItems, { perItemPrice: true, skipBlocked: true });
+      console.log('[QLens-Save] QSM 가격 푸시 결과:', JSON.stringify(pushRes));
     }
+    if (shipItems.length) {
+      const shipRes = await pushShippingForItems(shipItems);
+      console.log('[QLens-Save] QSM 배송비 푸시 결과:', JSON.stringify(shipRes));
+    }
+    qsmPushed = true;
   } else {
     console.warn('[QLens-Save] ⚠️ QSM 반영 대상 없음 — 소싱가/URL 등 시트 전용 변경만 저장');
   }
@@ -5908,7 +6142,7 @@ async function handleRestock(items) {
       `<div class="qty-modal-item">📦 ${it.code} | ${(it.brand ? it.brand + ' ' : '') + it.name.slice(0, 35)}</div>`
     ).join('') + (items.length > 8 ? `<div class="qty-modal-item" style="color:var(--text3)">…외 ${items.length - 8}개</div>` : '');
 
-  document.getElementById('qtyInput').value = '100';
+  document.getElementById('qtyInput').value = '11';   // ★ 2026-08-16 사장님 정책: 기본 재고 11
   modal.classList.add('show');
   document.getElementById('qtyInput').focus();
 
@@ -6031,9 +6265,9 @@ async function showPriceQtyModal(items) {
     ).join('') + (items.length > 6 ? `<div class="qty-modal-item" style="color:var(--text3)">…외 ${items.length - 6}개</div>` : '');
 
   document.getElementById('pqPrice').value = '';
-  // ★ 단일 상품이고 현재 재고를 알면 그 값으로, 모르면 기본 99 (품절 복구용)
+  // ★ 단일 상품이고 현재 재고를 알면 그 값으로, 모르면 기본 11 (2026-08-16 사장님 정책: 기본 재고 11)
   const curQty = (items.length === 1 && items[0].qty !== undefined && items[0].qty !== null) ? +items[0].qty : null;
-  document.getElementById('pqQty').value = curQty !== null ? String(curQty) : '99';
+  document.getElementById('pqQty').value = curQty !== null ? String(curQty) : '11';
   document.getElementById('pqExpire').value = '';
   modal.classList.add('show');
   document.getElementById('pqPrice').focus();
@@ -6180,7 +6414,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     applyFilter(); updateSummary();
     // ⚠️ v5.12.0: 미저장 임시저장분 복원 시 배너로 명확히 안내 (로컬 캐시일 뿐 시트 반영 아님 — 착각 방지)
     if (_dirty.size > 0) {
-      document.getElementById('draftBanner')?.classList.add('show');
+      // 배너 표시/숨김은 updateSummary()가 _dirty.size로 일괄 제어 (v5.13.108) — 여기선 안내 토스트만
       toast(`⚠️ 임시 저장분 ${_dirty.size}개 복원 — [💾 저장]으로 시트·QSM에 반영하세요`, 'info');
     } else {
       toast('캐시된 상품 목록 로드', 'info');
@@ -6203,14 +6437,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   //   시트 마진이 안 맞는다(유류할증 이중출처와 같은 문제).
   //   시트 값을 바꾸려면 시트에서 고치고 [🔄 유류할증 갱신]으로 다시 읽어오면 된다.
   renderCanonRateFields();
-  // rShipFee = 국제배송비 기본값(¥).
-  //  ★ 예전엔 shipFeeJpy가 없으면 calcSettings.shippingCost를 ÷9.5 해서 넣었는데,
-  //    shippingCost는 **국내배송비**(settings.js: setDomesticShipping, 기본 1,000₩)다.
-  //    국내배송비 1,000₩ → 105¥가 국제배송비로 둔갑하던 의미 버그. 폴백을 제거한다.
-  //    비워두면 무게×요율표(QS)로 상품별 산출된다 — 그게 정본이고 훨씬 정확하다.
-  if (cfg.calcSettings?.shipFeeJpy > 0) {
-    document.getElementById('rShipFee').value = cfg.calcSettings.shipFeeJpy;
-  }
+  // ★ v5.13.111: 국제배송비 기본값(#rShipFee) 입력칸 삭제 — 복원 코드도 제거.
+  //   배대지비용은 항상 상품별(실측 AE열 > I열 > 무게×요율표) 로만 산출한다.
+  //   예전에 저장돼 있던 calcSettings.shipFeeJpy 값이 남아 있어도 더는 읽지 않는다.
   if (cfg.calcSettings?.marginRate) document.getElementById('rMarginRate').value = cfg.calcSettings.marginRate;
   if (cfg.calcSettings?.qFeeRate)   document.getElementById('rQFeeRate').value   = cfg.calcSettings.qFeeRate;
 
@@ -6306,11 +6535,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       const res = await postToWebhook('LENS_FIX_HEADERS', {});
       if (!res.ok) throw new Error(res.error);
       toast('✅ 헤더 최신 컬럼으로 갱신 완료! 데이터는 유지됩니다.', 'ok');
-      log('헤더 갱신 완료 (A~AF)', 'ok');
+      log('헤더 갱신 완료 (A~AN)', 'ok');
     } catch(e) {
       toast('❌ ' + e.message, 'err');
     } finally {
-      btn.disabled = false; btn.textContent = '🔧 헤더 갱신';
+      btn.disabled = false; btn.textContent = '📋 헤더 갱신 (가벼움)';
     }
   });
   document.getElementById('btnModePon').addEventListener('click', () => setMode('megapon'));
@@ -6554,7 +6783,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   // 요율 변경 → 즉시 재계산 + **저장** (예전엔 renderTable만 하고 저장을 안 했다)
-  ['rExchangeRate','rShipFee','rMarginRate','rQFeeRate','rMegaponRate','rMegawariRate','rMegawariEventFee','rMegawariSellerRate'].forEach(id =>
+  // (v5.13.111: 'rShipFee' / v5.13.112: 'rMegawariRate' 제거 — 입력칸 삭제됨)
+  ['rExchangeRate','rMarginRate','rQFeeRate','rMegaponRate','rMegawariEventFee','rMegawariSellerRate'].forEach(id =>
     document.getElementById(id)?.addEventListener('input', () => {
       if (allProducts.length) renderTable();
       saveRatesToStorage();

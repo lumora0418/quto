@@ -283,9 +283,10 @@
      3단 차감). ══════════════════════════════════════════════════════════════ */
   QM.MEGA_DEFAULTS = {
     megaponSellerBurdenPct: 9.5,  // 메가포 셀러 실질부담 — 쿠폰5%+포인트환원4.5% 고정(공식문서 실측). 가변 아님.
-    megawariRate:           20,   // 메가와리 고객할인율(%)
-    megawariEventFee:       13,   // 메가와리 행사수수료율(%)
-    megawariSellerRate:     10,   // 메가와리 셀러부담율(%)
+    megawariRate:           20,   // 메가와리 고객할인율(%) — 이 중 절반은 Qoo10 부담(보상금으로 셀러에게 지급)
+    megawariEventFee:       13,   // 메가와리 행사수수료율(%) — 할인지원수수료로 셀러부담분만큼 감면됨
+    megawariSellerRate:     10,   // 메가와리 셀러부담율(%) — 고객할인의 절반
+    megawariSysFeePct:      1,    // 메가할인 시스템 이용료(%) — 구매자 결제금액 기준(공식 안내문)
   };
 
   // 상품가 몫 정산액(¥) — "정산 비교" 섹션(popup.js _megaponSettlement/_megawariSettlement)과
@@ -299,10 +300,43 @@
       return Math.floor(price - fee - pointCost);
     }
     if (mode === 'megawari') {
-      var customerPaid = price * (1 - m.megawariRate / 100);
-      var eventFee = customerPaid * (m.megawariEventFee / 100);
-      var sellerBurden = price * (m.megawariSellerRate / 100);
-      return Math.floor(customerPaid - eventFee - sellerBurden);
+      /* ★★ v5.13.110 최종 확정 (2026-08-16) — 두 번 고친 끝에 나온 정답이니 반드시 주석 전체를 읽을 것 ★★
+
+         [정답] 실질 정산 = 고객결제(0.8P) + Qoo10보상금(0.1P) − 총수수료(13%P) − 시스템이용료(결제액 1%)
+                          ≈ 0.762P  →  평상시(0.87P) 대비 권장 배수 ×1.14
+
+         [왜 이 형태인가 — 핵심은 "셀러 부담금은 주문 정산에서 안 빠진다"]
+           큐텐 공식 안내문:
+             "메가 할인 판매자 부담금액(20% 쿠폰의 10%)는 판매 후 다음 정산일에 판매자
+              Q통장(Qサイフ)에 정산된 정산금에서 자동으로 차감됩니다."
+           즉 셀러부담 10%는 **주문 단위 정산이 아니라 Q통장에서 나중에 별도 차감**된다.
+           그래서 sellingreport CSV의 `정산금액` 컬럼에는 아직 안 빠져 있다.
+           (CSV의 발생사유가 전부 '주문'뿐인 것도 같은 이유 — Q통장 차감은 주문 행으로 안 찍힌다)
+
+         [그러면 CSV의 Qoo10수수료할인(= −판매자할인금액)은 뭔가]
+           **보너스가 아니라, 나중에 빠질 셀러부담금을 미리 상계해 둔 것**이다. 둘이 정확히 지워진다:
+             주문정산 2,598 − Q통장차감 298 = 2,300
+             = 고객결제 2,384 + 보상금 298 − 총수수료 382     ← 감면·부담금 둘 다 생략한 것과 동일
+           그래서 이 식에는 할인지원수수료(감면)도, 셀러부담금 차감도 **둘 다 넣지 않는다.**
+           (하나만 넣으면 즉시 10%p 어긋난다)
+
+         [실측 대조 · P=2,980, 수수료 12.82%]
+           실질 수령 2,300 / 2,980 = 0.7718.  이 식(13% 기준)은 0.762 → 약간 보수적. 블로그 통설 0.758과도 일치.
+
+         [⚠️ 과거 오답 2개 — 같은 실수 반복 금지]
+           ① 0.596P (~v5.13.108): 고객할인 20%를 전액 손실로 잡고 셀러부담 10%를 **또** 차감(이중계상).
+              → 권장가 ×1.46으로 과대 인상.
+           ② 0.862P (v5.13.109, 폐기): CSV 정산금액만 보고 "셀러부담이 수수료 감면으로 상쇄돼
+              실질 부담 0"이라고 결론. Q통장 별도 차감을 놓쳐 정산을 10%p 과대평가 → ×1.01로
+              과소 인상(그대로 반영했으면 마진 12% 손실). **CSV의 정산금액 = 최종 수령액이 아니다.**
+
+         ⚠️ Qoo10 보상금 몫은 (고객할인율 − 셀러부담율)로 유도한다 — 할인율을 바꿔도 "절반씩 부담"
+            관계가 자동 유지되게 하기 위함. */
+      var customerPaid    = price * (1 - m.megawariRate / 100);                                    // 0.8P
+      var qooCompensation = price * (Math.max(0, m.megawariRate - m.megawariSellerRate) / 100);    // 0.1P
+      var grossFee        = price * (m.megawariEventFee / 100);                                    // 0.13P (감면 미적용 — 위 주석)
+      var sysFee          = customerPaid * (num(m.megawariSysFeePct, 0) / 100);                    // 결제액 1%
+      return Math.floor(customerPaid + qooCompensation - grossFee - sysFee);
     }
     return Math.floor(price * (1 - feeRatePct / 100));  // 평상시 폴백(직접 쓸 일은 없음)
   };
