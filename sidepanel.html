@@ -1728,29 +1728,9 @@
     <input type="file" id="designFileInput" accept="image/*">
     📁 직접 이미지 업로드 (JPG · PNG · WEBP)
   </label>
-  <label class="design-upload-label" id="nukkiMultiUploadLabel" style="background:var(--bg4)">
-    <input type="file" id="nukkiMultiFileInput" accept="image/png,image/webp" multiple>
-    ✂️📤 누끼 여러 장 한번에 업로드 (기획세트 A+B+C)
-  </label>
-  <div id="nukkiMultiList" style="display:none;font-size:10px;color:var(--text2);margin:-4px 0 8px;align-items:center;gap:8px;flex-wrap:wrap"></div>
-  <div id="designPreviewWrap" style="display:none; margin-bottom:10px">
-    <div class="design-section-head">
-      <span class="sec-lbl" style="margin:0">👁️ 선택된 이미지</span>
-      <span id="designPreviewStatus" style="font-size:10px; color:var(--green); font-weight:700"></span>
-    </div>
-    <div class="design-preview-box">
-      <img class="design-preview-img" id="designPreviewImg" src="" alt="">
-      <div class="design-preview-actions">
-        <button class="btn btn-sm btn-ghost" id="btnRemoveBg">✂️ 배경 제거 (Remove.bg)</button>
-        <label class="btn btn-sm btn-ghost" style="cursor:pointer;text-align:center" id="btnUploadNukkiLabel">
-          <input type="file" id="nukkiFileInput" accept="image/png,image/webp" style="display:none">
-          📤 직접 누끼 PNG 업로드
-        </label>
-        <div id="removeBgStatus" style="font-size:10px; color:var(--text3); line-height:1.5"></div>
-        <div style="font-size:9px; color:var(--text3)">투명 배경 PNG 권장 · Remove.bg 또는 직접 업로드</div>
-      </div>
-    </div>
-  </div>
+  <!-- ⛔ v5.13.114 삭제(썸네일 자동생성 폐지 · popup.html과 동일):
+       누끼 여러 장 업로드(기획세트 A+B+C) / 선택된 이미지 미리보기 + 배경제거(누끼).
+       위 이미지 선택 그리드는 AI 상세페이지 히어로 선택에 계속 쓰이므로 유지. -->
   <div class="sec-lbl" style="margin-top:4px">✏️ 텍스트 편집</div>
   <div class="brand-lang-selector">
     <span class="bls-lbl">🌐 일본어 페이지 브랜드명:</span>
@@ -1782,211 +1762,19 @@
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
       <span style="font-size:18px">🖼️</span>
       <div style="flex:1">
-        <div style="font-weight:800;font-size:14px;color:var(--green)">썸네일 만들기</div>
-        <div style="font-size:11px;color:var(--text3);margin-top:1px">누끼 확인 → 로고·후킹 문구 자동 배치 → 컬러 테두리까지 한 번에 자동 생성돼요</div>
+        <div style="font-weight:800;font-size:14px;color:var(--green)">썸네일 등록</div>
+        <div style="font-size:11px;color:var(--text3);margin-top:1px">캔바·미리캔버스 등에서 완성한 썸네일을 업로드하면 등록탭에 바로 반영돼요</div>
       </div>
     </div>
     <input type="file" id="thumbDirectInput" accept="image/*" style="display:none">
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <!-- ✨ [2026-08-10 통합] 기존 '내 스타일로 자동생성'(참고사진 5~10장 스타일복제) + '컬러 테두리 자동생성'을
-           하나의 원클릭 파이프라인으로 병합: ①누끼 확인(필요시 자동 배경제거) ②로고 자동 배치 ③AI 후킹카피
-           (실패 시 상품명 대체) ④색상 분석 기반 컬러 테두리 -->
-      <button type="button" class="btn btn-sm" id="btnAutoThumbGen" style="flex:1;min-width:150px;background:linear-gradient(135deg,#1fd96a,#3d9eff);border:none;color:#fff;font-weight:700" title="누끼 확인(필요시 자동 배경제거) → 로고 자동 배치 → AI 후킹 카피(또는 상품명) → 컬러 테두리까지 한 번에 생성">✨ 자동 썸네일 생성 (누끼+로고+문구+테두리)</button>
+      <!-- ⛔ v5.13.114 삭제: ✨자동 썸네일 생성 / 💾저장된 내 스타일로 바로 생성 -->
       <button type="button" class="btn btn-sm btn-ghost" id="btnThumbDirectUpload" style="flex:1;min-width:150px">📁 완성된 썸네일 직접 업로드</button>
-    </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-      <button type="button" class="btn btn-sm btn-ghost" id="btnAiThumbGenSaved" style="flex:1;min-width:150px;display:none">💾 저장된 내 스타일로 바로 생성</button>
     </div>
     <div id="aiThumbGenStatus" style="font-size:11px;color:var(--text2);margin-top:8px;line-height:1.5"></div>
   </div>
 
-  <div id="designResult" style="display:none; margin-top:14px">
-    <div class="design-result-block" id="designThumbResult" style="display:none">
-      <div class="design-result-lbl">🖼️ 썸네일 (800×800) — 드래그로 위치 조정</div>
-      <div class="thumb-canvas-wrap" id="thumbCanvasWrap">
-        <canvas id="thumbCanvas"></canvas>
-        <div class="thumb-overlay-layer" id="thumbOverlayLayer"></div>
-      </div>
-      <div class="thumb-lib-section">
-        <div class="thumb-lib-row">
-          <span class="thumb-lib-lbl">🖼️ 로고:</span>
-          <div class="thumb-lib-list" id="thumbLogoList"><span class="thumb-lib-empty">+ 버튼으로 추가</span></div>
-          <label class="thumb-lib-add-btn" title="회사 로고 업로드">
-            <input type="file" id="thumbLogoUpload" accept="image/png,image/jpeg,image/webp" style="display:none">➕
-          </label>
-        </div>
-        <div class="thumb-lib-row">
-          <span class="thumb-lib-lbl">💬 문구:</span>
-          <div class="thumb-lib-list" id="thumbPhraseList"><span class="thumb-lib-empty">⚡ 버튼 클릭</span></div>
-          <button type="button" class="thumb-lib-add-btn" id="btnLoadPhrasePresets" title="자주 쓰는 문구 프리셋 25개 추가">⚡</button>
-        </div>
-        <button class="btn btn-ghost btn-xs" id="btnAddCustomText" style="width:100%;margin-top:6px">✏️ 직접 문구 추가</button>
-      </div>
-      <div class="editor-toolbar">
-        <div class="toolbar-section">
-          <span class="toolbar-lbl">➕ 추가</span>
-          <button class="tool-btn" data-shape="rect" title="사각형">▭</button>
-          <button class="tool-btn" data-shape="circle" title="원">◯</button>
-          <button class="tool-btn" data-shape="star" title="별">★</button>
-          <button class="tool-btn" data-shape="heart" title="하트">♥</button>
-          <button class="tool-btn" data-shape="line" title="선">─</button>
-        </div>
-      </div>
-      <div class="thumb-overlay-ctrl" id="thumbOverlayCtrl" style="display:none">
-        <div class="thumb-ctrl-row">
-          <span class="thumb-ctrl-lbl">크기</span>
-          <input type="range" id="thumbOverlaySize" min="20" max="800" value="100" step="2">
-          <span id="thumbOverlaySizeVal" style="font-size:10px;color:var(--text2);min-width:32px;text-align:right">100</span>
-        </div>
-        <div class="thumb-ctrl-row">
-          <span class="thumb-ctrl-lbl">회전</span>
-          <input type="range" id="thumbOverlayRotation" min="-180" max="180" value="0" step="1">
-          <span id="thumbOverlayRotationVal" style="font-size:10px;color:var(--text2);min-width:32px;text-align:right">0°</span>
-        </div>
-        <div id="thumbTextCtrlRow" style="display:none">
-          <div class="thumb-ctrl-row">
-            <span class="thumb-ctrl-lbl">문구</span>
-            <textarea id="thumbOverlayText" placeholder="텍스트 입력&#10;Enter로 줄바꿈" rows="2"
-              style="flex:1;padding:6px 9px;background:var(--bg3);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:12px;font-family:var(--font-ko);resize:vertical;line-height:1.4"></textarea>
-          </div>
-          <div class="thumb-ctrl-row">
-            <span class="thumb-ctrl-lbl">폰트</span>
-            <select id="thumbOverlayFont" class="font-select">
-              <optgroup label="🇰🇷 한국어">
-                <option value="Noto Sans KR" style="font-family:var(--font-ko)">Noto Sans KR</option>
-              </optgroup>
-              <optgroup label="🇯🇵 日本語 (상업용 무료)">
-                <option value="Noto Sans JP" style="font-family:'Noto Sans JP',sans-serif">Noto Sans JP (고딕)</option>
-                <option value="Noto Serif JP" style="font-family:'Noto Serif JP',serif">Noto Serif JP (명조)</option>
-                <option value="M PLUS Rounded 1c" style="font-family:'M PLUS Rounded 1c',sans-serif">M PLUS Rounded</option>
-                <option value="Sawarabi Mincho" style="font-family:'Sawarabi Mincho',serif">Sawarabi 명조</option>
-                <option value="Kosugi Maru" style="font-family:'Kosugi Maru',sans-serif">Kosugi Maru</option>
-                <option value="Yuji Syuku" style="font-family:'Yuji Syuku',serif">Yuji 붓글씨</option>
-                <option value="DotGothic16" style="font-family:'DotGothic16',sans-serif">DotGothic16 (픽셀)</option>
-                <option value="RocknRoll One" style="font-family:'RocknRoll One',sans-serif">RocknRoll One</option>
-              </optgroup>
-            </select>
-          </div>
-          <div class="thumb-ctrl-row">
-            <span class="thumb-ctrl-lbl">스타일</span>
-            <select id="thumbOverlayWeight" class="weight-select">
-              <option value="300">얇게</option>
-              <option value="400">보통</option>
-              <option value="700" selected>굵게</option>
-              <option value="900">매우굵게</option>
-            </select>
-            <input type="color" id="thumbOverlayColor" value="#1a1a2e" title="글자색">
-          </div>
-          <div class="thumb-ctrl-row">
-            <span class="thumb-ctrl-lbl">정렬</span>
-            <div class="text-align-row">
-              <button class="text-align-btn selected" data-align="left" title="왼쪽">⬅</button>
-              <button class="text-align-btn" data-align="center" title="중앙">═</button>
-              <button class="text-align-btn" data-align="right" title="오른쪽">➡</button>
-            </div>
-            <input type="color" id="thumbOverlayBg" value="#ffffff" title="배경색">
-            <button class="tool-btn-mini" id="thumbBgClear" title="배경 제거">⊘</button>
-          </div>
-          <div class="thumb-ctrl-row">
-            <span class="thumb-ctrl-lbl">테두리</span>
-            <input type="color" id="thumbTextStroke" value="#ffffff" title="테두리 색">
-            <input type="number" id="thumbTextStrokeW" min="0" max="20" value="0" step="1" title="두께" style="width:60px;padding:5px 7px;background:var(--bg3);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:11px">
-            <span style="font-size:9px;color:var(--text3)">px</span>
-            <button class="tool-btn-mini" id="thumbStrokeClear" title="테두리 제거">⊘</button>
-          </div>
-          <div class="thumb-ctrl-row" style="flex-direction:column;align-items:stretch;gap:6px">
-            <span class="thumb-ctrl-lbl" style="margin-bottom:0">최근 문구</span>
-            <div id="thumbRecentTexts" class="recent-texts"></div>
-          </div>
-        </div>
-        <div id="thumbShapeCtrlRow" style="display:none">
-          <div class="thumb-ctrl-row">
-            <span class="thumb-ctrl-lbl">색상</span>
-            <input type="color" id="thumbShapeFill" value="#3d9eff" title="채우기">
-            <input type="color" id="thumbShapeStroke" value="#1a1a2e" title="테두리">
-            <input type="number" id="thumbShapeStrokeW" min="0" max="20" value="0" title="테두리" style="width:50px;padding:4px;background:var(--bg3);border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:11px">
-          </div>
-        </div>
-
-        <!-- 🌑 누끼/이미지 전용 그림자 컨트롤 -->
-        <div id="thumbImgCtrlRow" style="display:none">
-          <div class="thumb-ctrl-row" style="background:rgba(31,217,106,.06);padding:7px 9px;border-radius:7px;border:1px solid rgba(31,217,106,.25);flex-direction:column;align-items:stretch;gap:7px">
-            <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
-              <span class="thumb-ctrl-lbl" style="color:#1fd96a">🌑 그림자</span>
-              <label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text2);cursor:pointer">
-                <input type="checkbox" id="imgShadowOn" style="margin:0">사용
-              </label>
-              <input type="color" id="imgShadowColor" value="#000000" title="그림자 색" style="width:26px;height:26px;padding:0;border:1px solid var(--border);background:none;cursor:pointer;border-radius:4px">
-            </div>
-            <div id="imgShadowSliders" style="display:none;flex-direction:column;gap:5px">
-              <div class="thumb-ctrl-row" style="margin:0">
-                <span class="thumb-ctrl-lbl" style="font-size:10px">진하기</span>
-                <input type="range" id="imgShadowOpacity" min="0" max="100" value="35" step="5" style="flex:1">
-                <span id="imgShadowOpacityVal" style="font-size:10px;color:var(--text2);min-width:30px;text-align:right">35%</span>
-              </div>
-              <div class="thumb-ctrl-row" style="margin:0">
-                <span class="thumb-ctrl-lbl" style="font-size:10px">흐림</span>
-                <input type="range" id="imgShadowBlur" min="0" max="60" value="14" step="2" style="flex:1">
-                <span id="imgShadowBlurVal" style="font-size:10px;color:var(--text2);min-width:30px;text-align:right">14</span>
-              </div>
-              <div class="thumb-ctrl-row" style="margin:0">
-                <span class="thumb-ctrl-lbl" style="font-size:10px">Y 거리</span>
-                <input type="range" id="imgShadowY" min="-30" max="60" value="10" step="1" style="flex:1">
-                <span id="imgShadowYVal" style="font-size:10px;color:var(--text2);min-width:30px;text-align:right">10</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="thumb-ctrl-row align-row">
-          <span class="thumb-ctrl-lbl">위치</span>
-          <div class="align-grid-9">
-            <button class="align-btn" data-align="tl" title="좌상">↖</button>
-            <button class="align-btn" data-align="tc" title="상중">↑</button>
-            <button class="align-btn" data-align="tr" title="우상">↗</button>
-            <button class="align-btn" data-align="cl" title="좌중">←</button>
-            <button class="align-btn" data-align="cc" title="중앙">⊕</button>
-            <button class="align-btn" data-align="cr" title="우중">→</button>
-            <button class="align-btn" data-align="bl" title="좌하">↙</button>
-            <button class="align-btn" data-align="bc" title="하중">↓</button>
-            <button class="align-btn" data-align="br" title="우하">↘</button>
-          </div>
-        </div>
-        <div class="thumb-ctrl-row pos-row">
-          <span class="thumb-ctrl-lbl">XY</span>
-          <div class="pos-inputs">
-            <label>X<input type="number" id="thumbOverlayX" min="-100" max="900" step="1" value="0"></label>
-            <label>Y<input type="number" id="thumbOverlayY" min="-100" max="900" step="1" value="0"></label>
-          </div>
-        </div>
-        <div class="thumb-ctrl-row">
-          <span class="thumb-ctrl-lbl">레이어</span>
-          <div class="layer-btns">
-            <button class="tool-btn-mini" id="btnLayerUp" title="앞으로">▲</button>
-            <button class="tool-btn-mini" id="btnLayerDown" title="뒤로">▼</button>
-            <button class="tool-btn-mini" id="btnLayerDup" title="복제">⎘</button>
-            <button class="tool-btn-mini" id="btnLayerLock" title="잠금">🔓</button>
-          </div>
-        </div>
-        <div class="thumb-ctrl-row">
-          <button class="btn btn-red btn-xs" id="btnOverlayDel" style="flex:1">🗑️ 삭제</button>
-          <button class="btn btn-ghost btn-xs" id="btnOverlayDeselect" style="flex:1">선택 해제</button>
-        </div>
-        <div class="kbd-hint">🖱️ 드래그로 이동 · <kbd>Shift</kbd>+드래그=수직/수평 잠금 · <kbd>←↑→↓</kbd> 1px · <kbd>Shift</kbd>+화살표 10px · <kbd>Ctrl+D</kbd> 복제 · <kbd>Del</kbd> 삭제</div>
-      </div>
-      <div class="result-btn-row">
-        <button class="btn btn-green btn-sm" id="btnDownloadThumb">⬇️ 다운로드</button>
-        <button class="btn btn-blue btn-sm" id="btnDriveUploadThumb">📤 이미지 업로드</button>
-      </div>
-      <div id="driveThumbStatus" style="display:none;margin-top:6px;font-size:10px;padding:6px 10px;border-radius:6px;background:rgba(31,217,106,.1);border:1px solid rgba(31,217,106,.25)">
-        <div style="color:var(--green);font-weight:700;margin-bottom:3px">✅ 드라이브 업로드 완료 — QSM 등록 시 이 이미지가 썸네일로 등록됩니다</div>
-        <div style="display:flex;align-items:center;gap:6px">
-          <input id="driveThumbUrlDisplay" type="text" readonly style="flex:1;font-size:9px;padding:3px 6px;background:var(--bg3);border:1px solid var(--border);border-radius:4px;color:var(--text2);cursor:pointer" placeholder="업로드 후 URL이 표시됩니다" onclick="this.select()">
-          <button class="btn btn-ghost btn-xs" onclick="navigator.clipboard.writeText(document.getElementById('driveThumbUrlDisplay').value).then(()=>toast('URL 복사됨','ok'))">복사</button>
-        </div>
-      </div>
-    </div>
-  </div>
+  <!-- ⛔ v5.13.114 삭제: ⑤결과 영역(썸네일 캔버스·드라이브 업로드 상태) — 외부 툴 제작 + 직접 업로드로 대체 -->
   <!-- (이동됨) AI 상세페이지 빌더 — 디자인 캔버스 아래로 통합 -->
   <!-- ✨ v4.8: AI 상세페이지 빌더 (순차 워크플로우: 한국어 → 이미지 업로드 → 일본어) -->
   <div style="margin-top:14px;padding:10px;background:var(--bg3);border:1px solid var(--border);border-radius:10px">

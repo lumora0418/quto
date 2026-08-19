@@ -8,18 +8,50 @@
 // ============================================================================
 
 // ── 1. 환경 변수 ────────────────────────────────────────────────────────────
-const TELEGRAM_BOT_TOKEN = '__TELEGRAM_BOT_TOKEN_REMOVED__';
-const TELEGRAM_API_BASE  = 'https://api.telegram.org/bot' + TELEGRAM_BOT_TOKEN;
+/* ★★ 2026-08-16: 비밀값을 코드에서 제거하고 **스크립트 속성**으로 옮겼다.
+   (소스를 공개 저장소에 올려 외부 AI·협업자와 공유하기 위함)
 
-// ★ 배포 후 이 값을 채워 넣고 setupTelegramWebhook() 를 1회 실행하세요.
-//   (웹 앱 배포 URL — 확장 웹훅과 동일한 그 /exec URL)
-//
-// ⚠️ 2026-08-02 수정: 예전 값(AKfycbxV2tIy…)은 현재 살아있는 배포와 달랐다.
-//    아래 URL은 큐토 모바일 앱이 실제로 통신에 성공한, 검증된 주소다.
-//    ★ 배포 URL을 새로 만들면(= "새 배포") 이 값도 반드시 같이 고치고
-//      setupTelegramWebhook() 를 다시 실행해야 봇이 동작한다.
-//      (배포는 항상 "기존 배포 편집 → 새 버전"으로 하면 URL이 안 바뀐다)
-const GAS_WEB_APP_URL = 'https://script.google.com/macros/s/__GAS_DEPLOY_ID_REMOVED__/exec';
+   ⚠️ 봇 토큰과 웹앱 URL은 그 자체가 인증 수단이다:
+     · 봇 토큰이 유출되면 누구나 이 봇을 조종할 수 있다.
+     · 웹앱 URL은 액세스 권한이 "모든 사용자"라서, URL만 알면 상품관리시트를
+       읽고 쓸 수 있다. 절대 코드에 다시 하드코딩하지 말 것.
+
+   ▶ 설정 방법 (1회):
+     Apps Script 편집기 → ⚙️ 프로젝트 설정 → 스크립트 속성 → 속성 추가
+       TELEGRAM_BOT_TOKEN = <BotFather에서 발급받은 토큰>
+       GAS_WEB_APP_URL    = <이 프로젝트의 웹앱 /exec URL>
+     입력 후 setupTelegramWebhook() 을 1회 실행.
+
+   ▶ 배포 URL을 새로 만들면(= "새 배포") GAS_WEB_APP_URL 속성도 같이 고치고
+     setupTelegramWebhook() 을 다시 실행해야 봇이 동작한다.
+     (배포는 항상 "기존 배포 편집 → 새 버전"으로 하면 URL이 안 바뀐다) */
+function _tgProp_(key) {
+  var v = '';
+  try { v = PropertiesService.getScriptProperties().getProperty(key) || ''; } catch (e) {}
+  return String(v).trim();
+}
+// ⚠️ 값이 없으면 조용히 넘어가지 않고 명확히 던진다 — 예전에 telegram.gs 자체가 프로젝트에
+//    없어서 봇이 "아무 반응 없이" 죽었던 사건(2026-08-02)과 같은 무증상 실패를 막기 위함.
+function _tgToken_() {
+  var t = _tgProp_('TELEGRAM_BOT_TOKEN');
+  if (!t) throw new Error('스크립트 속성 TELEGRAM_BOT_TOKEN 미설정 — 프로젝트 설정 → 스크립트 속성에서 추가하세요.');
+  return t;
+}
+function _tgWebAppUrl_() {
+  var u = _tgProp_('GAS_WEB_APP_URL');
+  if (!u) throw new Error('스크립트 속성 GAS_WEB_APP_URL 미설정 — 웹앱 /exec URL을 추가하세요.');
+  return u;
+}
+
+/* ★ TELEGRAM_API_BASE 는 전역 상수로 유지한다 — mobile.gs가 이 이름을 직접 참조하고,
+     `typeof TELEGRAM_API_BASE === 'undefined'` 로 "telegram.gs 파일 자체가 프로젝트에
+     없음"을 감지하는 안전장치를 쓰고 있기 때문이다(2026-08-02 실종 사건 대책).
+     ⚠️ 여기서는 던지지 않는다 — 최상위 const가 로드 시점에 throw하면 GAS 프로젝트
+     **전체**가 못 뜬다. 토큰이 없으면 빈 문자열이 되고, 호출 지점에서 걸러낸다. */
+const TELEGRAM_API_BASE = (function () {
+  var t = _tgProp_('TELEGRAM_BOT_TOKEN');
+  return t ? ('https://api.telegram.org/bot' + t) : '';
+})();
 
 // ── 2. 범용 발송 함수 ───────────────────────────────────────────────────────
 /**
@@ -87,14 +119,19 @@ function handleTelegramUpdate(data){
  * 배포 후 GAS_WEB_APP_URL 을 채운 뒤 이 함수를 편집기에서 1회 실행.
  */
 function setupTelegramWebhook(){
-  if (!GAS_WEB_APP_URL){
-    Logger.log('❌ GAS_WEB_APP_URL 이 비어 있습니다. 배포된 /exec URL 을 먼저 입력하세요.');
-    return { ok:false, error:'GAS_WEB_APP_URL empty' };
+  // ★ 2026-08-16: 값은 스크립트 속성에서 읽는다. 미설정이면 무엇을 어디에 넣어야 하는지 그대로 알려준다.
+  var webAppUrl, apiBase;
+  try {
+    webAppUrl = _tgWebAppUrl_();
+    apiBase   = 'https://api.telegram.org/bot' + _tgToken_();
+  } catch (e) {
+    Logger.log('❌ ' + e.message);
+    return { ok:false, error:e.message };
   }
-  const res = UrlFetchApp.fetch(TELEGRAM_API_BASE + '/setWebhook', {
+  const res = UrlFetchApp.fetch(apiBase + '/setWebhook', {
     method: 'post',
     contentType: 'application/json',
-    payload: JSON.stringify({ url: GAS_WEB_APP_URL }),
+    payload: JSON.stringify({ url: webAppUrl }),
     muteHttpExceptions: true
   });
   const out = res.getContentText();

@@ -5848,8 +5848,11 @@ function _resetAllTabsData() {
 function _confirmDiscardExistingCombo() {
   const _existingCombo = S.bundle?.combo?.enabled && (S.bundle.combo.extras || []).length > 0;
   if (!_existingCombo) return true;
-  const _comboNames = [S.product?.title, ...S.bundle.combo.extras.map(e => e.title)]
-    .filter(Boolean).join(' + ');
+  // ★ v5.13.115: 예전엔 여기에 S.product?.title(= 지금 막 스캔한 새 상품)까지 끼워 넣어서,
+  //   경고창에 "예전 기획 세트"라며 **지금 상품 + 옛 구성품**이 뒤섞여 표시됐다
+  //   (사장님 캡처: 토리든을 스캔했는데 "토리든 + 어노브 …"로 보임 → 뭘 지운다는 건지 오해).
+  //   실제로 사라지는 건 옛 구성품(extras)뿐이므로 그것만 보여준다.
+  const _comboNames = S.bundle.combo.extras.map(e => e.title).filter(Boolean).join(' + ');
   const _keep = confirm(
     `⚠️ 지금 스캔과는 별개로, 이전에 만들어둔 A+B 기획 세트가 아직 메모리에 남아있습니다.\n(${_comboNames})\n\n` +
     `이대로 새로 스캔을 진행하면 이 예전 기획 세트는 사라지고, 지금 누르신 스캔이 깨끗하게 새로 시작됩니다.\n\n` +
@@ -23056,14 +23059,9 @@ function selectDesignImage(url, slotEl) {
   document.querySelectorAll('#designImgGrid .design-slot').forEach(s => s.classList.remove('selected'));
   if (slotEl) slotEl.classList.add('selected');
   DS.selectedUrl = url;
-  // ⭐ v5.13.92: 이 슬롯을 예전에 누끼 처리해둔 적 있으면 복원 (없으면 초기화)
-  const savedNukki = DS.slotNukki[url];
-  DS.removedBgUrl = savedNukki || null;
-  document.getElementById('designPreviewImg').src = savedNukki || url;
-  document.getElementById('designPreviewStatus').textContent = savedNukki ? '✅ 누끼 완료(저장됨)' : '원본 선택됨';
-  document.getElementById('removeBgStatus').textContent = savedNukki ? '이 상품은 누끼 처리가 이미 저장되어 있습니다.' : '';
-  document.getElementById('removeBgStatus').style.color = savedNukki ? 'var(--green)' : '';
-  document.getElementById('designPreviewWrap').style.display = 'block';
+  // ★ v5.13.114: 미리보기·누끼 UI 삭제 — 선택 표시는 그리드 하이라이트(.selected)로만 한다.
+  //   선택값(DS.selectedUrl)은 **AI 상세페이지 히어로 이미지**로 계속 쓰인다.
+  DS.removedBgUrl = DS.slotNukki?.[url] || null;   // 과거 저장된 누끼가 있으면 유지(상세페이지 폴백용)
 }
 
 // ── 파일 업로드 ─────────────────────────
@@ -23089,11 +23087,8 @@ function handleDesignUpload(e) {
 
     DS.selectedUrl = dataUrl;
     DS.removedBgUrl = null;
-    document.getElementById('designPreviewImg').src = dataUrl;
-    document.getElementById('designPreviewStatus').textContent = '업로드됨';
-    document.getElementById('removeBgStatus').textContent = '';
-    document.getElementById('designPreviewWrap').style.display = 'block';
-    toast('✅ 이미지 업로드 완료!', 'ok');
+    // ★ v5.13.114: 미리보기 UI 삭제 — 업로드된 슬롯이 그리드에서 selected로 표시된다.
+    toast('✅ 이미지 업로드 완료! (AI 상세페이지 대표이미지로 사용됩니다)', 'ok');
   };
   reader.readAsDataURL(file);
 }
@@ -31269,6 +31264,22 @@ async function doRegister() {
     syncToSpreadsheet(historyItem).catch(e => console.warn('[Q10-Sheet] 동기화 실패:', e.message));
     // 🎁 A+B콤보 등록이면 기존 "🎁 기획세트" 시트에 구성품 목록도 저장 (사장님 지적: 시트 재활용)
     if (qsmGoodsCode) _syncComboBundleToSheet(qsmGoodsCode).catch(e => console.warn('[Q10-Bundle] 동기화 실패:', e.message));
+
+    // ★★ v5.13.115: 등록까지 끝난 A+B 콤보는 메모리·저장소에서 즉시 정리한다.
+    //   근본원인(사장님 지적: "이미 업로드까지 완료됐으면 메모리에 남아있으면 안 되는 거 아님?"):
+    //   지금까지 콤보를 지우는 경로가 **새 스캔 시 경고창에서 [확인]을 누를 때뿐**이었다.
+    //   등록이 성공해도 q10_combo가 그대로 남아, 다음 상품을 스캔할 때마다 이미 끝난 세트를
+    //   두고 "예전 기획 세트가 남아있습니다" 경고가 반복됐다(= 경고가 제 역할을 못 하고 소음이 됨).
+    //   이제 등록 완료 시점에 정리하므로, 그 경고는 **진짜로 미완성인 세트가 남았을 때만** 뜬다.
+    try {
+      if (S.bundle?.combo?.enabled && (S.bundle.combo.extras || []).length > 0) {
+        const _doneNames = (S.bundle.combo.extras || []).map(e => e.title).filter(Boolean).join(' + ');
+        S.bundle.combo = { enabled: false, extras: [] };
+        chrome.storage.local.remove(['q10_combo']);
+        try { renderComboUI(); } catch (_) {}
+        console.log('[Q10-Register] 🎁 등록 완료 → A+B 콤보 정리됨:', _doneNames);
+      }
+    } catch (e) { console.warn('[Q10-Register] 콤보 정리 실패(등록은 성공):', e.message); }
 
     prog(100, '✅ 등록 완료!');
     await wait(300);

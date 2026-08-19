@@ -504,9 +504,15 @@ function mobileTestAlert(){
  */
 function mobileFindTelegramChatId(){
   try{
+    // ★ 2026-08-16: 토큰이 스크립트 속성으로 이관되면서 TELEGRAM_API_BASE가 빈 문자열일 수 있다
+    //   (파일은 있는데 속성 미설정). 두 경우를 구분해서 안내한다.
     if (typeof TELEGRAM_API_BASE === 'undefined'){
       const e1 = '❌ telegram.gs 가 이 프로젝트에 없습니다. 먼저 telegram.gs 를 추가하세요.';
       Logger.log(e1); return e1;
+    }
+    if (!TELEGRAM_API_BASE){
+      const e0 = '❌ 스크립트 속성 TELEGRAM_BOT_TOKEN 미설정 — 프로젝트 설정 → 스크립트 속성에서 추가하세요.';
+      Logger.log(e0); return e0;
     }
 
     const j = function(url, opt){
@@ -592,6 +598,10 @@ function mobileShowBotInfo(){
     if (typeof TELEGRAM_API_BASE === 'undefined'){
       const e1 = '❌ telegram.gs 가 이 프로젝트에 없습니다.';
       Logger.log(e1); return e1;
+    }
+    if (!TELEGRAM_API_BASE){
+      const e0 = '❌ 스크립트 속성 TELEGRAM_BOT_TOKEN 미설정 — 프로젝트 설정 → 스크립트 속성에서 추가하세요.';
+      Logger.log(e0); return e0;
     }
     const r = UrlFetchApp.fetch(TELEGRAM_API_BASE + '/getMe', { muteHttpExceptions:true });
     const j = JSON.parse(r.getContentText());
