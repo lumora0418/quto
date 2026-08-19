@@ -8,3 +8,21 @@ libs/transformers/*.wasm
 libs/transformers/*.mjs
 libs/models/**/*.onnx
 *.zip
+
+# ── 🔐 비밀정보 (공개 저장소 안전장치) ────────────────────────────────
+# GAS 비밀값(봇 토큰·웹앱 URL·시트 ID)은 코드가 아니라 Apps Script
+# "스크립트 속성"에 둔다. 아래는 혹시라도 로컬에 생기면 커밋되지 않게 하는 방어선.
+.clasp.json
+*.clasp.json
+.env
+.env.*
+secrets*.json
+credentials*.json
+
+# 실측 정산·소싱 데이터 (사업 데이터 — 공개 금지)
+sellingreport*.csv
+deliveryfeedetail*.csv
+BrandList.csv
+shipping_rates_full.csv
+가격재책정*.csv
+소싱가*.csv
